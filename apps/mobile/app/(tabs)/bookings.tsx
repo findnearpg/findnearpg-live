@@ -1,0 +1,305 @@
+import { useRouter } from 'expo-router';
+import type { Booking, BookingStatus } from '@findnearpg/shared';
+import { useState } from 'react';
+import { View } from 'react-native';
+import { endpoints, errorMessage } from '../../src/api';
+import { useAuth, signInPath } from '../../src/auth';
+import { bookingLabel, inr, longDate } from '../../src/format';
+import { isUnauthorized, useQuery } from '../../src/hooks';
+import { colors, radii, space } from '../../src/theme';
+import { TabGate } from '../../src/tab-gate';
+import {
+  AppText,
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  ErrorState,
+  Field,
+  LoadingList,
+  Notice,
+  Screen,
+} from '../../src/ui';
+
+const STATUS_TONE: Record<BookingStatus, 'accent' | 'success' | 'warning' | 'danger' | 'neutral'> = {
+  requested: 'warning',
+  accepted: 'success',
+  declined: 'danger',
+  completed: 'success',
+  cancelled: 'neutral',
+};
+
+function BookingsContent() {
+  const router = useRouter();
+  const { user, token, ready, signOut } = useAuth();
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [reviewFor, setReviewFor] = useState<string | null>(null);
+  const [rating, setRating] = useState(5);
+  const [reviewBody, setReviewBody] = useState('');
+  const [reviewed, setReviewed] = useState<string[]>([]);
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+
+  const { data, loading, error, reload } = useQuery(
+    (signal) => (token ? endpoints.bookings(token, signal) : Promise.resolve({ items: [] })),
+    [token, ready],
+  );
+
+  const items = data?.items ?? [];
+
+  const cancel = async (booking: Booking) => {
+    if (!token) return;
+    setBusyId(booking.id);
+    setNotice(null);
+    try {
+      await endpoints.cancelBooking(token, booking.id);
+      setNotice(`Cancelled your request for ${booking.propertyTitle}.`);
+      reload();
+    } catch (caught) {
+      if (isUnauthorized(caught)) {
+        setNotice('Your session expired. Sign in again to manage bookings.');
+      } else {
+        setNotice(errorMessage(caught));
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const submitReview = async (booking: Booking) => {
+    if (!token) return;
+    setReviewError(null);
+    if (reviewBody.trim().length < 10) {
+      setReviewError('Say a little more — at least 10 characters.');
+      return;
+    }
+    setReviewBusy(true);
+    try {
+      await endpoints.createReview(token, {
+        bookingId: booking.id,
+        rating,
+        body: reviewBody.trim(),
+      });
+      setReviewed((current) => [...current, booking.id]);
+      setReviewFor(null);
+      setReviewBody('');
+      setRating(5);
+      setNotice('Review published. Thank you for helping the next renter.');
+    } catch (caught) {
+      setReviewError(errorMessage(caught));
+    } finally {
+      setReviewBusy(false);
+    }
+  };
+
+  if (!ready) {
+    return (
+      <Screen title="My bookings">
+        <LoadingList rows={2} />
+      </Screen>
+    );
+  }
+
+  if (!user) {
+    return (
+      <Screen title="My bookings" testID="bookings-screen">
+        <View style={{ gap: 6, paddingTop: space.xs }}>
+          <AppText variant="display" accessibilityRole="header" style={{ fontSize: 32, lineHeight: 39 }}>
+            Every visit, in one place.
+          </AppText>
+          <AppText muted>
+            Sign in to send a visit request and follow the owner’s decision.
+          </AppText>
+        </View>
+        <Button label="Sign in to see bookings" onPress={() => router.push(signInPath('/bookings') as never)} />
+        <Button label="Create an account" variant="secondary" onPress={() => router.push('/auth/sign-up?next=%2Fbookings' as never)} />
+        <Notice tone="info">
+          A visit request is not a confirmed booking. The owner confirms the visit and the rent is
+          captured when you send the request.
+        </Notice>
+      </Screen>
+    );
+  }
+
+  return (
+    <Screen title="My bookings" testID="bookings-screen">
+      <View style={{ gap: 4, paddingTop: space.xs }}>
+        <AppText variant="display" accessibilityRole="header" style={{ fontSize: 32, lineHeight: 39 }}>
+          My bookings.
+        </AppText>
+        <AppText muted>
+          Visit requests and their status. Rents show what was agreed when you sent each request.
+        </AppText>
+      </View>
+
+      {notice ? <Notice tone="info">{notice}</Notice> : null}
+      {loading ? <LoadingList rows={2} /> : null}
+      {!loading && error ? (
+        <ErrorState title="Bookings did not load" message={error} onRetry={reload} />
+      ) : null}
+      {!loading && !error && items.length === 0 ? (
+        <EmptyState
+          title="No visit requests yet"
+          body="Open a PG, pick a room and send a visit request. You will see the owner’s reply here."
+          actionLabel="Search PGs"
+          onAction={() => router.push('/(tabs)/search')}
+        />
+      ) : null}
+
+      {!loading && !error && items.length > 0
+        ? items.map((booking) => {
+            const canCancel = booking.status === 'requested' || booking.status === 'accepted';
+            const canReview =
+              booking.status === 'completed' &&
+              !booking.hasReview &&
+              !reviewed.includes(booking.id);
+            return (
+              <Card key={booking.id} style={{ gap: space.sm, padding: space.md }}>
+                <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <AppText variant="subtitle" style={{ fontSize: 18 }}>
+                      {booking.propertyTitle}
+                    </AppText>
+                    <AppText muted style={{ fontSize: 13.5 }}>
+                      {booking.propertyArea} · {booking.roomTypeName}
+                    </AppText>
+                  </View>
+                  <Badge label={bookingLabel(booking.status)} tone={STATUS_TONE[booking.status]} />
+                </View>
+
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    flexWrap: 'wrap',
+                    gap: space.md,
+                    backgroundColor: colors.surfaceAlt,
+                    borderRadius: radii.sm,
+                    padding: space.sm,
+                  }}
+                >
+                  <View style={{ gap: 2 }}>
+                    <AppText variant="label">Rent at request</AppText>
+                    <AppText bold>{inr(booking.rentAtSubmission)}/mo</AppText>
+                  </View>
+                  <View style={{ gap: 2 }}>
+                    <AppText variant="label">Visit</AppText>
+                    <AppText>{longDate(booking.visitAt)}</AppText>
+                  </View>
+                  <View style={{ gap: 2 }}>
+                    <AppText variant="label">Requested</AppText>
+                    <AppText>{longDate(booking.createdAt)}</AppText>
+                  </View>
+                </View>
+
+                {booking.ownerNote ? (
+                  <Notice tone={booking.status === 'declined' ? 'danger' : 'info'} title="Note from the owner">
+                    {booking.ownerNote}
+                  </Notice>
+                ) : null}
+                {booking.message ? (
+                  <AppText muted style={{ fontSize: 13.5 }}>
+                    Your message: “{booking.message}”
+                  </AppText>
+                ) : null}
+
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  <Button
+                    label="View PG"
+                    variant="secondary"
+                    size="small"
+                    onPress={() => router.push(`/listing/${booking.propertyId}`)}
+                  />
+                  {canCancel ? (
+                    <Button
+                      label={busyId === booking.id ? 'Cancelling…' : 'Cancel request'}
+                      variant="danger"
+                      size="small"
+                      loading={busyId === booking.id}
+                      onPress={() => cancel(booking)}
+                    />
+                  ) : null}
+                  {canReview ? (
+                    <Button
+                      label="Write a review"
+                      variant="secondary"
+                      size="small"
+                      onPress={() => {
+                        setReviewFor(reviewFor === booking.id ? null : booking.id);
+                        setReviewError(null);
+                      }}
+                    />
+                  ) : null}
+                  {booking.hasReview || reviewed.includes(booking.id) ? (
+                    <Badge label="Review published" tone="success" />
+                  ) : null}
+                  {booking.status === 'accepted' ? (
+                    <AppText muted style={{ fontSize: 13 }}>
+                      Reviews open after the owner marks this visit completed.
+                    </AppText>
+                  ) : null}
+                  {booking.status === 'requested' ? (
+                    <AppText muted style={{ fontSize: 13 }}>
+                      You can review this PG once the visit is accepted and marked completed.
+                    </AppText>
+                  ) : null}
+                </View>
+
+                {reviewFor === booking.id ? (
+                  <View style={{ gap: space.sm, paddingTop: space.xs }}>
+                    <AppText variant="label">Your rating</AppText>
+                    <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+                      {[1, 2, 3, 4, 5].map((value) => (
+                        <Button
+                          key={value}
+                          label={`${value}`}
+                          size="small"
+                          variant={rating === value ? 'primary' : 'secondary'}
+                          onPress={() => setRating(value)}
+                          accessibilityHint={`Rate ${value} out of 5`}
+                        />
+                      ))}
+                    </View>
+                    <Field
+                      label="Your review"
+                      hint="What should the next renter know? At least 10 characters."
+                      placeholder="Rooms were clean, the owner answered quickly…"
+                      value={reviewBody}
+                      onChangeText={setReviewBody}
+                      multiline
+                      maxLength={800}
+                      error={reviewError}
+                    />
+                    <Button
+                      label={reviewBusy ? 'Publishing…' : 'Publish review'}
+                      onPress={() => submitReview(booking)}
+                      loading={reviewBusy}
+                    />
+                  </View>
+                ) : null}
+              </Card>
+            );
+          })
+        : null}
+
+      <View style={{ height: 8 }} />
+      <Button
+        label="Sign out"
+        variant="ghost"
+        onPress={async () => {
+          await signOut();
+          router.replace('/(tabs)');
+        }}
+      />
+    </Screen>
+  );
+}
+
+
+export default function BookingsScreen() {
+  return (
+    <TabGate>
+      <BookingsContent />
+    </TabGate>
+  );
+}

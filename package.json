@@ -1,0 +1,32 @@
+{
+  "name": "findnearpg",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "node scripts/serve-web.mjs",
+    "api": "npm --workspace @findnearpg/api run dev",
+    "api:start": "npm --workspace @findnearpg/api run start",
+    "db:migrate": "npm --workspace @findnearpg/api run db:migrate",
+    "db:seed": "npm --workspace @findnearpg/api run db:seed",
+    "db:seed:reset": "npm --workspace @findnearpg/api run db:seed:reset",
+    "db:setup": "npm run db:migrate && npm run db:seed",
+    "web:build": "npm --workspace @findnearpg/mobile run web:build",
+    "test": "npm --workspace @findnearpg/api run test",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.20.0",
+    "eslint": "^9.20.0",
+    "eslint-plugin-react-hooks": "^5.2.0",
+    "typescript": "~5.9.2",
+    "typescript-eslint": "^8.24.0"
+  }
+}

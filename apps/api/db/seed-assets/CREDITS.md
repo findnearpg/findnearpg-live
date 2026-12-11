@@ -1,0 +1,2 @@
+- single-room.jpg: Photo by 23555986 on Pixabay (https://pixabay.com/photos/bedroom-interior-design-modern-8260326/)
+- bedroom-two.jpg: Photo by StuBaileyPhoto on Pixabay (https://pixabay.com/photos/bedroom-interior-design-house-room-5772286/)

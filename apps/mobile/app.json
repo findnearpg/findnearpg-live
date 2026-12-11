@@ -1,0 +1,34 @@
+{
+  "expo": {
+    "name": "FindNearPG",
+    "slug": "findnearpg",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "findnearpg",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "platforms": ["android", "ios", "web"],
+    "android": {
+      "package": "in.findnearpg.app",
+      "versionCode": 1,
+      "softwareKeyboardLayoutMode": "resize",
+      "permissions": ["POST_NOTIFICATIONS"]
+    },
+    "ios": {
+      "bundleIdentifier": "in.findnearpg.app",
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSCameraUsageDescription": "FindNearPG uses the camera only when you add photos to your own listing.",
+        "NSPhotoLibraryUsageDescription": "FindNearPG needs access to your photos so you can add room pictures to your listing."
+      }
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single"
+    },
+    "plugins": ["expo-router", "expo-secure-store", "expo-image-picker"],
+    "experiments": {
+      "reactCompiler": false
+    }
+  }
+}

@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.expo/
+.env
+.env.*
+!.env.example
+var/uploads/
+var/test-uploads/
+*.log
+coverage/
+apps/mobile/android/
+apps/mobile/ios/
+*.apk
+*.aab
+.DS_Store

@@ -1,0 +1,618 @@
+import { Image } from 'expo-image';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import * as Linking from 'expo-linking';
+import { useEffect, useState } from 'react';
+import { Pressable, View } from 'react-native';
+import { endpoints, assetUrl, errorMessage } from '../../src/api';
+import { useAuth, signInPath } from '../../src/auth';
+import { stashBookingDraft, takeBookingDraft } from '../../src/pending-action';
+import {
+  bookingLabel,
+  dayMonth,
+  foodLabel,
+  genderLabel,
+  inr,
+  longDate,
+  ratingText,
+  rent,
+  visitOptions,
+} from '../../src/format';
+import { useLayoutWidth, useQuery, isUnauthorized } from '../../src/hooks';
+import { colors, radii, space } from '../../src/theme';
+import {
+  AppText,
+  Badge,
+  Button,
+  Card,
+  Chip,
+  ErrorState,
+  Field,
+  LoadingList,
+  Notice,
+  Screen,
+  SectionHeading,
+} from '../../src/ui';
+
+export default function ListingScreen() {
+  const params = useLocalSearchParams<{ id: string }>();
+  const id = typeof params.id === 'string' ? params.id : '';
+  const router = useRouter();
+  const { wide } = useLayoutWidth();
+  const { user, token } = useAuth();
+  const returnPath = `/listing/${id}`;
+
+  const [saved, setSaved] = useState(false);
+  const [saveBusy, setSaveBusy] = useState(false);
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [activePhoto, setActivePhoto] = useState(0);
+  const [selectedRoom, setSelectedRoom] = useState<string | null>(null);
+  const [visit, setVisit] = useState<string | null>(null);
+  const [message, setMessage] = useState('');
+  const [terms, setTerms] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [booking, setBooking] = useState<{ id: string; status: string } | null>(null);
+  const [restored, setRestored] = useState(false);
+  const [refreshing, setRefreshing] = useState(0);
+
+  const { data, loading, error, reload } = useQuery(
+    (signal) => endpoints.listing(id, signal),
+    [id, refreshing],
+  );
+  const listing = data?.listing;
+
+  useEffect(() => {
+    if (!token) {
+      setSaved(false);
+      return;
+    }
+    let active = true;
+    endpoints
+      .shortlist(token)
+      .then((result) => {
+        if (active) setSaved(result.items.some((item) => item.id === id));
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [id, token, refreshing]);
+
+  useEffect(() => {
+    if (!listing) return;
+    const firstOpen = listing.rooms.find((room) => room.availableBeds > 0);
+    setSelectedRoom((current) =>
+      current && listing.rooms.some((room) => room.id === current && room.availableBeds > 0)
+        ? current
+        : firstOpen?.id ?? null,
+    );
+  }, [listing]);
+
+  const toggleSave = async () => {
+    if (!user || !token) {
+      router.push(signInPath(returnPath));
+      return;
+    }
+    setSaveBusy(true);
+    setSaveNotice(null);
+    try {
+      if (saved) {
+        await endpoints.unsave(token, id);
+        setSaved(false);
+        setSaveNotice('Removed from your shortlist.');
+      } else {
+        await endpoints.save(token, id);
+        setSaved(true);
+        setSaveNotice('Saved. Find it under Saved any time.');
+      }
+    } catch (caught) {
+      setSaveNotice(errorMessage(caught));
+    } finally {
+      setSaveBusy(false);
+    }
+  };
+
+  const contact = async (channel: 'phone' | 'whatsapp') => {
+    if (!listing?.owner) return;
+    const digits = listing.owner.contactPhone.replace(/[^\d+]/g, '');
+    const url =
+      channel === 'phone'
+        ? `tel:${digits}`
+        : `https://wa.me/${listing.owner.whatsapp?.replace(/[^\d]/g, '') || digits.replace(/\D/g, '')}`;
+    const supported = await Linking.canOpenURL(url).catch(() => false);
+    if (supported || channel === 'whatsapp') {
+      await Linking.openURL(url).catch(() => undefined);
+    }
+  };
+
+  const submitBooking = async () => {
+    if (!user || !token) {
+      router.push(signInPath(returnPath));
+      return;
+    }
+    if (!selectedRoom) {
+      setSubmitError('Choose a room to request a visit.');
+      return;
+    }
+    if (!terms) {
+      setSubmitError('Accept the visit terms to send a request.');
+      return;
+    }
+    setSubmitting(true);
+    setSubmitError(null);
+    try {
+      const result = await endpoints.createBooking(token, {
+        propertyId: id,
+        roomTypeId: selectedRoom,
+        termsAccepted: true,
+        message: message.trim() || undefined,
+        visitAt: visit ?? undefined,
+      });
+      setBooking({ id: result.booking.id, status: result.booking.status });
+      setMessage('');
+      setTerms(false);
+      setRefreshing((value) => value + 1);
+    } catch (caught) {
+      if (isUnauthorized(caught)) {
+        stashBookingDraft({
+          propertyId: id,
+          roomTypeId: selectedRoom,
+          visitAt: visit ?? '',
+          message: message.trim(),
+          terms: true,
+        });
+        router.push(signInPath(returnPath, 'expired'));
+        return;
+      }
+      setSubmitError(errorMessage(caught));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // Coming back after signing in again: put the visit request back the way the
+  // renter left it and say so.
+  useEffect(() => {
+    if (!user || !token) return;
+    const draft = takeBookingDraft(id);
+    if (!draft) return;
+    setSelectedRoom(draft.roomTypeId);
+    setVisit(draft.visitAt || null);
+    setMessage(draft.message);
+    setTerms(draft.terms);
+    setSubmitError(null);
+    setRestored(true);
+  }, [id, user, token]);
+
+  if (loading) {
+    return (
+      <Screen title="PG details" back>
+        <LoadingList rows={2} />
+      </Screen>
+    );
+  }
+
+  if (error || !listing) {
+    return (
+      <Screen title="PG details" back>
+        <ErrorState
+          title="This PG could not be opened"
+          message={error ?? 'The listing may have been archived. Search for other PGs nearby.'}
+          onRetry={reload}
+        />
+      </Screen>
+    );
+  }
+
+  const photos = listing.photos;
+  const current = photos[Math.min(activePhoto, photos.length - 1)];
+  const hasBeds = listing.availableBeds > 0;
+  const owner = listing.owner;
+  const ownerVerified = owner?.verificationStatus === 'approved';
+  const selected = listing.rooms.find((room) => room.id === selectedRoom) ?? null;
+
+  return (
+    <Screen title="PG details" back testID="listing-screen">
+      <View style={{ gap: space.sm }}>
+        {current ? (
+          <Image
+            source={{ uri: assetUrl(current.url) }}
+            alt={current.alt || `Photo of ${listing.title}`}
+            contentFit="cover"
+            style={{
+              width: '100%',
+              aspectRatio: wide ? 16 / 9 : 4 / 3,
+              borderRadius: radii.md,
+              backgroundColor: colors.surfaceAlt,
+            }}
+          />
+        ) : (
+          <View
+            style={{
+              width: '100%',
+              aspectRatio: 16 / 9,
+              borderRadius: radii.md,
+              backgroundColor: colors.surfaceAlt,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <AppText muted>No photos yet</AppText>
+          </View>
+        )}
+        {photos.length > 1 ? (
+          <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+            {photos.map((photo, index) => (
+              <Pressable
+                key={photo.id}
+                accessibilityRole="button"
+                accessibilityLabel={`Show photo ${index + 1} of ${photos.length}`}
+                accessibilityState={{ selected: index === activePhoto }}
+                onPress={() => setActivePhoto(index)}
+                style={{
+                  width: 64,
+                  height: 48,
+                  borderRadius: radii.sm,
+                  overflow: 'hidden',
+                  borderWidth: index === activePhoto ? 2 : 1,
+                  borderColor: index === activePhoto ? colors.accent : colors.border,
+                }}
+              >
+                <Image
+                  source={{ uri: assetUrl(photo.url) }}
+                  alt=""
+                  contentFit="cover"
+                  style={{ width: '100%', height: '100%' }}
+                />
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
+        <AppText muted style={{ fontSize: 12.5 }}>
+          {listing.isDemo
+            ? 'Staging demo listing. Photos are licensed stock images, not the actual property.'
+            : 'Photos supplied by the owner.'}
+        </AppText>
+      </View>
+
+      <View style={{ gap: 8 }}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+          <Badge label={genderLabel(listing.genderPolicy)} tone="accent" />
+          <Badge label={foodLabel(listing.foodPolicy)} />
+          {listing.isDemo ? <Badge label="Demo listing" tone="warning" /> : null}
+          {hasBeds ? (
+            <Badge label={`${listing.availableBeds} beds free`} tone="success" />
+          ) : (
+            <Badge label="No beds free" tone="danger" />
+          )}
+        </View>
+        <AppText variant="display" accessibilityRole="header" style={{ fontSize: wide ? 36 : 28, lineHeight: wide ? 43 : 34 }}>
+          {listing.title}
+        </AppText>
+        <AppText muted>
+          {listing.area}, {listing.city}
+        </AppText>
+        <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
+          <AppText variant="title" style={{ fontSize: 24 }}>
+            From {inr(listing.minRent)}
+          </AppText>
+          <AppText muted style={{ fontSize: 14 }}>
+            per month, excluding deposit
+          </AppText>
+        </View>
+        <AppText muted style={{ fontSize: 14 }}>
+          {ratingText(listing.rating, listing.reviewCount)}
+        </AppText>
+      </View>
+
+      <View style={{ flexDirection: wide ? 'row' : 'column', gap: space.sm }}>
+        <Button
+          label={saved ? 'Saved to shortlist' : 'Save this PG'}
+          variant={saved ? 'secondary' : 'primary'}
+          loading={saveBusy}
+          onPress={toggleSave}
+        />
+        {owner && ownerVerified ? (
+          <Button
+            label="Contact owner"
+            variant="secondary"
+            onPress={() => contact('phone')}
+            accessibilityHint="Opens your phone app to call the verified owner"
+          />
+        ) : (
+          <Button
+            label="Contact after verification"
+            variant="secondary"
+            disabled
+            onPress={() => undefined}
+          />
+        )}
+      </View>
+      {saveNotice ? <Notice tone="info">{saveNotice}</Notice> : null}
+
+      {!hasBeds ? (
+        <Notice tone="warning" title="No beds free right now">
+          Every room in this PG is currently occupied. Shortlist it and we will show the next free
+          bed when the owner updates availability.
+        </Notice>
+      ) : null}
+
+      <Card style={{ gap: space.sm }}>
+        <AppText variant="label">Address</AppText>
+        <AppText>{listing.address}</AppText>
+        <AppText muted style={{ fontSize: 13 }}>
+          Exact contact details are shared with renters after the owner is verified.
+        </AppText>
+      </Card>
+
+      <View style={{ gap: space.sm }}>
+        <SectionHeading
+          title="Rooms and sharing"
+          description="Pick the room you want to visit. Rent is captured when you send the request."
+        />
+        {listing.rooms.length === 0 ? (
+          <Notice tone="warning">The owner is updating rooms and prices for this PG.</Notice>
+        ) : (
+          <View style={{ gap: 8 }}>
+            {listing.rooms.map((room) => {
+              const isSelected = room.id === selectedRoom;
+              const full = room.availableBeds <= 0;
+              return (
+                <Pressable
+                  key={room.id}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: isSelected, disabled: full }}
+                  accessibilityLabel={`${room.name}, ${inr(room.monthlyRent)} a month, ${
+                    full ? 'no beds free' : `${room.availableBeds} beds free`
+                  }`}
+                  disabled={full}
+                  onPress={() => setSelectedRoom(room.id)}
+                  style={({ pressed }) => ({
+                    borderWidth: isSelected ? 2 : 1,
+                    borderColor: isSelected ? colors.accent : colors.border,
+                    backgroundColor: full ? colors.surfaceAlt : colors.surface,
+                    borderRadius: radii.md,
+                    padding: space.md,
+                    opacity: pressed ? 0.9 : full ? 0.7 : 1,
+                    gap: 4,
+                  })}
+                >
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <AppText bold style={{ flex: 1 }}>
+                      {room.name}
+                    </AppText>
+                    <AppText bold>{rent(room.monthlyRent)}</AppText>
+                  </View>
+                  <AppText muted style={{ fontSize: 13 }}>
+                    {room.sharing}-sharing · Deposit {inr(room.deposit)} ·{' '}
+                    {full ? 'No beds free' : `${room.availableBeds} of ${room.totalBeds} beds free`}
+                  </AppText>
+                  {isSelected ? (
+                    <AppText bold style={{ fontSize: 12.5, color: colors.accentPressed }}>
+                      Selected for your visit request
+                    </AppText>
+                  ) : null}
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
+      </View>
+
+      {booking ? (
+        <Notice tone="success" title="Visit request sent">
+          Your request is with the owner. Reference {booking.id.slice(0, 8).toUpperCase()} · status{' '}
+          {bookingLabel(booking.status as never)}. You will see updates in My Bookings.
+          <View style={{ height: space.sm }} />
+          <Button
+            label="View my bookings"
+            size="small"
+            onPress={() => router.push('/(tabs)/bookings')}
+          />
+        </Notice>
+      ) : user ? (
+        <Card style={{ gap: space.md, padding: space.lg }}>
+          <View style={{ gap: 4 }}>
+            <AppText variant="title">Request a visit</AppText>
+            <AppText muted>
+              {selected
+                ? `${selected.name} · ${rent(selected.monthlyRent)} · ${selected.availableBeds} bed${
+                    selected.availableBeds === 1 ? '' : 's'
+                  } free`
+                : 'Choose a room above to continue.'}
+            </AppText>
+          </View>
+
+          <View style={{ gap: 6 }}>
+            <AppText variant="label">Preferred visit day</AppText>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              {visitOptions().map((option) => (
+                <Chip
+                  key={option.value}
+                  label={option.label}
+                  selected={visit === option.value}
+                  onPress={() => setVisit(visit === option.value ? null : option.value)}
+                />
+              ))}
+              <Chip
+                label="No preference"
+                selected={visit === null}
+                onPress={() => setVisit(null)}
+              />
+            </View>
+          </View>
+
+          <Field
+            label="Message to the owner"
+            hint="Optional. Mention your move-in date or questions."
+            placeholder="I am looking to move in next month…"
+            value={message}
+            onChangeText={setMessage}
+            multiline
+            maxLength={500}
+          />
+
+          <Pressable
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: terms }}
+            accessibilityLabel="I accept the visit terms"
+            onPress={() => setTerms(!terms)}
+            style={{ flexDirection: 'row', gap: 10, alignItems: 'flex-start' }}
+          >
+            <View
+              style={{
+                width: 22,
+                height: 22,
+                borderRadius: 5,
+                borderWidth: 2,
+                borderColor: terms ? colors.accent : colors.borderStrong,
+                backgroundColor: terms ? colors.accent : colors.surface,
+                alignItems: 'center',
+                justifyContent: 'center',
+                marginTop: 1,
+              }}
+            >
+              {terms ? (
+                <AppText style={{ color: colors.onAccent, fontSize: 13, fontWeight: '700' }}>✓</AppText>
+              ) : null}
+            </View>
+            <AppText style={{ flex: 1, fontSize: 14 }}>
+              A request is not a confirmed booking. The owner confirms the visit, and the rent shown
+              stays as captured when I send this request.
+            </AppText>
+          </Pressable>
+
+          {restored ? (
+            <Notice tone="success" title="Pick up where you left off">
+              You are signed in again. Your visit request is ready to send.
+            </Notice>
+          ) : null}
+          {submitError ? <Notice tone="danger">{submitError}</Notice> : null}
+
+          <Button
+            label="Send visit request"
+            onPress={submitBooking}
+            loading={submitting}
+            disabled={!selected || selected.availableBeds <= 0}
+          />
+          {selected && selected.availableBeds <= 0 ? (
+            <AppText muted style={{ fontSize: 13 }}>
+              This room has no free beds, so it cannot take a request today.
+            </AppText>
+          ) : null}
+        </Card>
+      ) : (
+        <Card style={{ gap: space.sm, padding: space.lg }}>
+          <AppText variant="title">Request a visit</AppText>
+          <AppText muted>
+            Sign in to send a booking request, keep your shortlist and follow the owner’s decision.
+          </AppText>
+          <Button label="Sign in to request a visit" onPress={() => router.push(signInPath(returnPath))} />
+          <Button
+            label="Create an account"
+            variant="secondary"
+            onPress={() => router.push(`/auth/sign-up?next=${encodeURIComponent(returnPath)}`)}
+          />
+        </Card>
+      )}
+
+      <View style={{ gap: space.sm }}>
+        <SectionHeading title="About this PG" />
+        <AppText>{listing.description}</AppText>
+        {listing.amenities.length > 0 ? (
+          <View style={{ gap: 6 }}>
+            <AppText variant="label">Amenities</AppText>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+              {listing.amenities.map((amenity) => (
+                <Badge key={amenity} label={amenity} />
+              ))}
+            </View>
+          </View>
+        ) : null}
+      </View>
+
+      <View style={{ gap: space.sm }}>
+        <SectionHeading title="Owner" />
+        {owner ? (
+          <Card style={{ gap: 6 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <AppText bold style={{ flex: 1 }}>
+                {owner.businessName}
+              </AppText>
+              {ownerVerified ? (
+                <Badge label="Verified owner" tone="success" />
+              ) : (
+                <Badge label="Verification in review" tone="warning" />
+              )}
+            </View>
+            <AppText muted style={{ fontSize: 14 }}>
+              {owner.area}, {owner.city}
+              {owner.verifiedAt ? ` · Verified ${longDate(owner.verifiedAt)}` : ''}
+            </AppText>
+            {owner.bio ? <AppText>{owner.bio}</AppText> : null}
+            {ownerVerified ? (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 }}>
+                <Button
+                  label="Call owner"
+                  variant="secondary"
+                  size="small"
+                  onPress={() => contact('phone')}
+                />
+                <Button
+                  label="WhatsApp"
+                  variant="secondary"
+                  size="small"
+                  onPress={() => contact('whatsapp')}
+                />
+              </View>
+            ) : (
+              <AppText muted style={{ fontSize: 13 }}>
+                Contact details appear after our team verifies this owner.
+              </AppText>
+            )}
+          </Card>
+        ) : (
+          <Notice tone="warning">Owner details are not available for this listing.</Notice>
+        )}
+      </View>
+
+      <View style={{ gap: space.sm }}>
+        <SectionHeading
+          title="Reviews"
+          description={
+            listing.reviewCount > 0
+              ? `${listing.rating?.toFixed(1) ?? '—'} from ${listing.reviewCount} verified visits`
+              : 'Reviews come only from renters whose visit was marked complete.'
+          }
+        />
+        {listing.reviews.length === 0 ? (
+          <Notice tone="info">No reviews yet. Be the first to visit and share your experience.</Notice>
+        ) : (
+          <View style={{ gap: 8 }}>
+            {listing.reviews.map((review) => (
+              <Card key={review.id} style={{ gap: 4 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <AppText bold style={{ flex: 1 }}>
+                    {review.author}
+                  </AppText>
+                  <Badge label={`${review.rating}/5`} tone="accent" />
+                </View>
+                <AppText muted style={{ fontSize: 12.5 }}>
+                  Visited · {dayMonth(review.createdAt)}
+                </AppText>
+                <AppText>{review.body}</AppText>
+              </Card>
+            ))}
+          </View>
+        )}
+      </View>
+
+      {ownerVerified ? null : (
+        <Notice tone="info">
+          This owner is still being verified. You can shortlist and request a visit; phone and
+          WhatsApp unlock once verification is approved.
+        </Notice>
+      )}
+    </Screen>
+  );
+}

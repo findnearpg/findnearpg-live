@@ -1,0 +1,227 @@
+import type { FastifyInstance } from 'fastify';
+import {
+  bookingCreateSchema,
+  reviewCreateSchema,
+  type Paginated,
+} from '@findnearpg/shared';
+import { requireUser } from '../auth.js';
+import { query, withUser } from '../db.js';
+import { notFound } from '../errors.js';
+import { iso, parse } from '../http.js';
+import {
+  BOOKING_FIELDS,
+  BOOKING_FROM,
+  LISTING_FIELDS,
+  LISTING_FROM,
+  mapBooking,
+  mapListing,
+  type BookingRow,
+  type ListingRow,
+} from '../sql.js';
+
+export async function tenantRoutes(app: FastifyInstance) {
+  app.get('/me/shortlist', async (request) => {
+    const user = await requireUser(request);
+    const rows = await withUser({ userId: user.id, role: user.role }, async (client) =>
+      client.query<ListingRow & { saved_at: Date }>(
+        `select ${LISTING_FIELDS}, s.created_at as saved_at
+         ${LISTING_FROM}
+         join shortlists s on s.property_id = p.id and s.tenant_id = $1
+         where p.status = 'approved' and p.archived_at is null
+         order by s.created_at desc`,
+        [user.id],
+      ),
+    );
+    return {
+      items: rows.rows.map((row) => ({ ...mapListing(row), savedAt: iso(row.saved_at) })),
+    };
+  });
+
+  app.post('/me/shortlist', async (request) => {
+    const user = await requireUser(request);
+    const { propertyId } = (request.body ?? {}) as { propertyId?: string };
+    if (!propertyId) throw notFound('Pick a listing to save');
+    await withUser({ userId: user.id, role: user.role }, async (client) => {
+      await client.query(
+        `insert into shortlists (tenant_id, property_id)
+         select $1, p.id from properties p
+         where p.id = $2 and p.status = 'approved' and p.archived_at is null
+         on conflict (tenant_id, property_id) do nothing`,
+        [user.id, propertyId],
+      );
+    });
+    const saved = await withUser({ userId: user.id, role: user.role }, async (client) =>
+      client.query('select 1 from shortlists where tenant_id = $1 and property_id = $2', [
+        user.id,
+        propertyId,
+      ]),
+    );
+    if (saved.rows.length === 0) throw notFound('This listing is not available to save');
+    return { ok: true, saved: true };
+  });
+
+  app.delete('/me/shortlist/:propertyId', async (request) => {
+    const user = await requireUser(request);
+    const { propertyId } = request.params as { propertyId: string };
+    await withUser({ userId: user.id, role: user.role }, async (client) => {
+      await client.query('delete from shortlists where tenant_id = $1 and property_id = $2', [
+        user.id,
+        propertyId,
+      ]);
+    });
+    return { ok: true, saved: false };
+  });
+
+  app.post('/bookings', async (request) => {
+    const user = await requireUser(request);
+    const input = parse(bookingCreateSchema, request.body);
+    const bookingId = await withUser({ userId: user.id, role: user.role }, async (client) => {
+      const created = await client.query<{ id: string }>(
+        `select (fn_create_booking($1, $2, $3, $4, $5)).id`,
+        [
+          input.propertyId,
+          input.roomTypeId,
+          input.termsAccepted,
+          input.message ?? null,
+          input.visitAt ?? null,
+        ],
+      );
+      return created.rows[0]!.id;
+    });
+    const rows = await withUser({ userId: user.id, role: user.role }, async (client) =>
+      client.query<BookingRow>(`select ${BOOKING_FIELDS} ${BOOKING_FROM} where b.id = $1`, [bookingId]),
+    );
+    return { booking: mapBooking(rows.rows[0]!) };
+  });
+
+  app.get('/me/bookings', async (request) => {
+    const user = await requireUser(request);
+    const rows = await withUser({ userId: user.id, role: user.role }, async (client) =>
+      client.query<BookingRow>(
+        `select ${BOOKING_FIELDS} ${BOOKING_FROM}
+         where b.tenant_id = $1 order by b.created_at desc`,
+        [user.id],
+      ),
+    );
+    return { items: rows.rows.map(mapBooking) } satisfies { items: ReturnType<typeof mapBooking>[] };
+  });
+
+  app.post('/bookings/:id/cancel', async (request) => {
+    const user = await requireUser(request);
+    const { id } = request.params as { id: string };
+    await withUser({ userId: user.id, role: user.role }, async (client) => {
+      await client.query('select fn_cancel_booking($1)', [id]);
+    });
+    return { ok: true };
+  });
+
+  app.post('/reviews', async (request) => {
+    const user = await requireUser(request);
+    const input = parse(reviewCreateSchema, request.body);
+    const review = await withUser({ userId: user.id, role: user.role }, async (client) => {
+      const created = await client.query<{ id: string }>(
+        'select (fn_create_review($1, $2, $3)).id',
+        [input.bookingId, input.rating, input.body],
+      );
+      return created.rows[0]!;
+    });
+    return { ok: true, reviewId: review.id };
+  });
+
+  app.get('/me/reviews', async (request) => {
+    const user = await requireUser(request);
+    const rows = await withUser({ userId: user.id, role: user.role }, async (client) =>
+      client.query<{ id: string; rating: number; body: string; created_at: Date; property_title: string }>(
+        `select rv.id, rv.rating, rv.body, rv.created_at, p.title as property_title
+         from reviews rv join properties p on p.id = rv.property_id
+         where rv.tenant_id = $1 order by rv.created_at desc`,
+        [user.id],
+      ),
+    );
+    return {
+      items: rows.rows.map((row) => ({
+        id: row.id,
+        rating: row.rating,
+        body: row.body,
+        propertyTitle: row.property_title,
+        createdAt: iso(row.created_at),
+      })),
+    };
+  });
+
+  app.get('/me/notifications', async (request) => {
+    const user = await requireUser(request);
+    const rows = await withUser({ userId: user.id, role: user.role }, async (client) =>
+      client.query<{
+        id: string;
+        kind: string;
+        title: string;
+        body: string;
+        entity_type: string | null;
+        entity_id: string | null;
+        read_at: Date | null;
+        created_at: Date;
+      }>(
+        `select id, kind, title, body, entity_type, entity_id, read_at, created_at
+         from notifications where user_id = $1 order by created_at desc limit 100`,
+        [user.id],
+      ),
+    );
+    return {
+      items: rows.rows.map((row) => ({
+        id: row.id,
+        kind: row.kind,
+        title: row.title,
+        body: row.body,
+        entityType: row.entity_type,
+        entityId: row.entity_id,
+        readAt: iso(row.read_at),
+        createdAt: iso(row.created_at) ?? new Date().toISOString(),
+      })),
+      unread: rows.rows.filter((row) => !row.read_at).length,
+    } satisfies { items: unknown[]; unread: number };
+  });
+
+  app.post('/me/notifications/:id/read', async (request) => {
+    const user = await requireUser(request);
+    const { id } = request.params as { id: string };
+    await withUser({ userId: user.id, role: user.role }, async (client) => {
+      await client.query(
+        'update notifications set read_at = coalesce(read_at, now()) where id = $1 and user_id = $2',
+        [id, user.id],
+      );
+    });
+    return { ok: true };
+  });
+
+  app.post('/me/notifications/read-all', async (request) => {
+    const user = await requireUser(request);
+    await withUser({ userId: user.id, role: user.role }, async (client) => {
+      await client.query(
+        'update notifications set read_at = now() where user_id = $1 and read_at is null',
+        [user.id],
+      );
+    });
+    return { ok: true };
+  });
+
+  app.get('/me/summary', async (request) => {
+    const user = await requireUser(request);
+    const rows = await query<{ saved: string; active: string; unread: string }>(
+      `select
+        (select count(*)::text from shortlists where tenant_id = $1) as saved,
+        (select count(*)::text from booking_requests where tenant_id = $1 and status in ('requested','accepted')) as active,
+        (select count(*)::text from notifications where user_id = $1 and read_at is null) as unread
+      `,
+      [user.id],
+    );
+    const row = rows[0]!;
+    return {
+      saved: Number(row.saved),
+      activeBookings: Number(row.active),
+      unreadNotifications: Number(row.unread),
+    } satisfies { saved: number; activeBookings: number; unreadNotifications: number };
+  });
+}
+
+export type TenantSummary = Paginated<unknown>;
