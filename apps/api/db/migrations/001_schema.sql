@@ -5,11 +5,15 @@ do $$
 begin
   if not exists (select 1 from pg_roles where rolname = 'findnearpg_api') then
     create role findnearpg_api nologin;
+    -- Supabase's postgres login is not a superuser. Allow SET LOCAL ROLE.
+    grant findnearpg_api to current_user;
+  elsif exists (select 1 from pg_roles where rolname = 'findnearpg_api'
+      and (rolcanlogin or rolsuper or rolbypassrls or rolcreaterole or rolcreatedb)) then
+    raise exception 'findnearpg_api must be a restricted, non-login role';
   end if;
+  execute format('grant usage on schema %I to findnearpg_api', current_schema());
 end
 $$;
-
-grant usage on schema public to findnearpg_api;
 
 -- ---------------------------------------------------------------------------
 -- Accounts

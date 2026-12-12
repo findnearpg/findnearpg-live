@@ -7,6 +7,7 @@
 const MAX_AGE_MS = 10 * 60 * 1000;
 
 export type BookingDraft = {
+  userId: string;
   propertyId: string;
   roomTypeId: string | null;
   visitAt: string;
@@ -21,9 +22,13 @@ export function stashBookingDraft(draftWithoutTime: Omit<BookingDraft, 'savedAt'
   draft = { ...draftWithoutTime, savedAt: Date.now() };
 }
 
-export function takeBookingDraft(propertyId: string): BookingDraft | null {
+export function takeBookingDraft(propertyId: string, userId: string): BookingDraft | null {
   if (!draft) return null;
-  if (draft.propertyId !== propertyId || Date.now() - draft.savedAt > MAX_AGE_MS) {
+  if (
+    draft.userId !== userId ||
+    draft.propertyId !== propertyId ||
+    Date.now() - draft.savedAt > MAX_AGE_MS
+  ) {
     draft = null;
     return null;
   }

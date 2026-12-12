@@ -11,7 +11,8 @@ import {
 import type { FoodPolicy, GenderPolicy, ListingDetail, PropertyStatus } from '@findnearpg/shared';
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
-import { assetUrl, endpoints, errorMessage } from '../../../src/api';
+import { ArrowLeft, ArrowRight } from '../../../src/icons';
+import { photoSource, endpoints, errorMessage } from '../../../src/api';
 import { useAuth, signInPath } from '../../../src/auth';
 import { foodLabel, genderLabel, ownerLabel, propertyLabel } from '../../../src/format';
 import { useQuery } from '../../../src/hooks';
@@ -20,6 +21,7 @@ import {
   AppText,
   Badge,
   Button,
+  ConfirmButton,
   Card,
   Chip,
   EmptyState,
@@ -32,14 +34,7 @@ import {
   Segmented,
 } from '../../../src/ui';
 
-type RoomDraft = {
-  name: string;
-  sharing: string;
-  monthlyRent: string;
-  deposit: string;
-  totalBeds: string;
-  availableBeds: string;
-};
+import { RoomFields, blankRoom, type RoomDraft } from '../../../src/RoomFields';
 
 const STATUS_TONE: Record<PropertyStatus, 'success' | 'warning' | 'danger' | 'neutral'> = {
   draft: 'neutral',
@@ -253,14 +248,6 @@ export default function EditListingScreen() {
     setBusy('upload');
     setNotice(null);
     try {
-      const permission =
-        process.env.EXPO_OS === 'web'
-          ? { granted: true }
-          : await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permission.granted) {
-        setNotice({ tone: 'danger', text: 'Photo access was denied in system settings.' });
-        return;
-      }
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         quality: 0.8,
@@ -273,7 +260,10 @@ export default function EditListingScreen() {
         return;
       }
       if ((asset.fileSize ?? 0) > MAX_PHOTO_BYTES) {
-        setNotice({ tone: 'danger', text: 'Photos must be 5 MB or smaller. Crop or compress it and try again.' });
+        setNotice({
+          tone: 'danger',
+          text: 'Photos must be 5 MB or smaller. Crop or compress it and try again.',
+        });
         return;
       }
       if (asset.mimeType && !ALLOWED_PHOTO_TYPES.includes(asset.mimeType)) {
@@ -303,7 +293,10 @@ export default function EditListingScreen() {
     setNotice(null);
     try {
       await endpoints.submitProperty(token, id);
-      setNotice({ tone: 'success', text: 'Listing sent for review. It appears in search once approved.' });
+      setNotice({
+        tone: 'success',
+        text: 'Listing sent for review. It appears in search once approved.',
+      });
       reload();
     } catch (caught) {
       setNotice({ tone: 'danger', text: errorMessage(caught) });
@@ -339,7 +332,10 @@ export default function EditListingScreen() {
     return (
       <Screen title="Edit listing" back>
         <Notice tone="info">Sign in with an owner account to edit this listing.</Notice>
-        <Button label="Owner sign in" onPress={() => router.push(signInPath(`/owner/listing/${id}`) as never)} />
+        <Button
+          label="Owner sign in"
+          onPress={() => router.push(signInPath(`/owner/listing/${id}`) as never)}
+        />
       </Screen>
     );
   }
@@ -364,7 +360,7 @@ export default function EditListingScreen() {
     );
   }
 
-  const canSubmit = listing.status !== 'pending' && listing.status !== 'archived';
+  const canSubmit = listing.status === 'draft' || listing.status === 'rejected';
 
   return (
     <Screen title="Edit listing" back testID="edit-listing-screen">
@@ -391,8 +387,8 @@ export default function EditListingScreen() {
       ) : null}
       {listing.status === 'approved' ? (
         <Notice tone="info">
-          Live in search. Saving content changes puts it back in moderation until an admin approves
-          the edit.
+          Live in search. Saving content changes puts it back in moderation until an admin approves the
+          edit.
         </Notice>
       ) : null}
 
@@ -412,7 +408,8 @@ export default function EditListingScreen() {
           onPress={() => router.replace('/owner')}
         />
         {listing.status === 'approved' || listing.status === 'pending' ? (
-          <Button
+          <ConfirmButton
+            confirmLabel="Confirm archive"
             label={busy === 'archive' ? 'Archiving…' : 'Archive listing'}
             variant="danger"
             size="small"
@@ -434,16 +431,27 @@ export default function EditListingScreen() {
             {listing.photos.map((photo, index) => (
               <Card key={photo.id} style={{ width: 160, gap: 6, padding: 8 }}>
                 <Image
-                  source={{ uri: assetUrl(photo.url) }}
-                  alt={photo.alt || `Photo ${index + 1} of ${listing.title}`}
+                  source={photoSource(photo.url, token)}
+                  cachePolicy="none"
+                  accessibilityLabel={photo.alt || `Photo ${index + 1} of ${listing.title}`}
                   contentFit="cover"
-                  style={{ width: '100%', height: 96, borderRadius: radii.sm, backgroundColor: colors.surfaceAlt }}
+                  style={{
+                    width: '100%',
+                    height: 96,
+                    borderRadius: radii.sm,
+                    backgroundColor: colors.surfaceAlt,
+                  }}
                 />
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                  <Badge label={photo.isCover ? 'Cover' : `#${index + 1}`} tone={photo.isCover ? 'accent' : 'neutral'} />
+                  <Badge
+                    label={photo.isCover ? 'Cover' : `#${index + 1}`}
+                    tone={photo.isCover ? 'accent' : 'neutral'}
+                  />
                   <View style={{ flex: 1 }} />
                   <Button
-                    label="◀"
+                    label="Move photo earlier"
+                    iconOnly
+                    icon={<ArrowLeft size={18} />}
                     size="small"
                     variant="ghost"
                     disabled={index === 0 || busy === 'photos'}
@@ -451,7 +459,9 @@ export default function EditListingScreen() {
                     accessibilityHint="Move this photo earlier"
                   />
                   <Button
-                    label="▶"
+                    label="Move photo later"
+                    iconOnly
+                    icon={<ArrowRight size={18} />}
                     size="small"
                     variant="ghost"
                     disabled={index === listing.photos.length - 1 || busy === 'photos'}
@@ -459,7 +469,8 @@ export default function EditListingScreen() {
                     accessibilityHint="Move this photo later"
                   />
                 </View>
-                <Button
+                <ConfirmButton
+                  confirmLabel="Confirm removal"
                   label="Remove"
                   size="small"
                   variant="danger"
@@ -492,28 +503,15 @@ export default function EditListingScreen() {
                 <AppText bold style={{ flex: 1 }}>
                   {room.name}
                 </AppText>
-                <Badge label={`${room.availableBeds}/${room.totalBeds} free`} tone={room.availableBeds > 0 ? 'success' : 'danger'} />
+                <Badge
+                  label={`${room.availableBeds}/${room.totalBeds} free`}
+                  tone={room.availableBeds > 0 ? 'success' : 'danger'}
+                />
               </View>
-              <Field label="Sharing name" value={draft.name} onChangeText={(value) => setRoomDrafts((current) => ({ ...current, [room.id]: { ...draft, name: value } }))} />
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
-                <View style={{ flexGrow: 1, minWidth: 100 }}>
-                  <Field label="People sharing" value={draft.sharing} keyboardType="number-pad" onChangeText={(value) => setRoomDrafts((current) => ({ ...current, [room.id]: { ...draft, sharing: value.replace(/\D/g, '') } }))} />
-                </View>
-                <View style={{ flexGrow: 1, minWidth: 120 }}>
-                  <Field label="Rent ₹/mo" value={draft.monthlyRent} keyboardType="number-pad" onChangeText={(value) => setRoomDrafts((current) => ({ ...current, [room.id]: { ...draft, monthlyRent: value.replace(/\D/g, '') } }))} />
-                </View>
-                <View style={{ flexGrow: 1, minWidth: 120 }}>
-                  <Field label="Deposit ₹" value={draft.deposit} keyboardType="number-pad" onChangeText={(value) => setRoomDrafts((current) => ({ ...current, [room.id]: { ...draft, deposit: value.replace(/\D/g, '') } }))} />
-                </View>
-              </View>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
-                <View style={{ flexGrow: 1, minWidth: 120 }}>
-                  <Field label="Total beds" value={draft.totalBeds} keyboardType="number-pad" onChangeText={(value) => setRoomDrafts((current) => ({ ...current, [room.id]: { ...draft, totalBeds: value.replace(/\D/g, '') } }))} />
-                </View>
-                <View style={{ flexGrow: 1, minWidth: 120 }}>
-                  <Field label="Beds free now" value={draft.availableBeds} keyboardType="number-pad" onChangeText={(value) => setRoomDrafts((current) => ({ ...current, [room.id]: { ...draft, availableBeds: value.replace(/\D/g, '') } }))} />
-                </View>
-              </View>
+              <RoomFields
+                room={draft}
+                change={(next) => setRoomDrafts((prev) => ({ ...prev, [room.id]: next }))}
+              />
               {errors[room.id] ? (
                 <AppText style={{ color: colors.danger, fontSize: 13 }}>{errors[room.id]}</AppText>
               ) : null}
@@ -525,7 +523,8 @@ export default function EditListingScreen() {
                   onPress={() => saveRoom(room.id)}
                 />
                 {listing.rooms.length > 1 ? (
-                  <Button
+                  <ConfirmButton
+                    confirmLabel="Confirm removal"
                     label="Remove room"
                     size="small"
                     variant="danger"
@@ -539,26 +538,7 @@ export default function EditListingScreen() {
         {newRoom ? (
           <Card style={{ gap: space.sm }}>
             <AppText bold>New room</AppText>
-            <Field label="Sharing name" value={newRoom.name} onChangeText={(value) => setNewRoom({ ...newRoom, name: value })} />
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
-              <View style={{ flexGrow: 1, minWidth: 100 }}>
-                <Field label="People sharing" value={newRoom.sharing} keyboardType="number-pad" onChangeText={(value) => setNewRoom({ ...newRoom, sharing: value.replace(/\D/g, '') })} />
-              </View>
-              <View style={{ flexGrow: 1, minWidth: 120 }}>
-                <Field label="Rent ₹/mo" value={newRoom.monthlyRent} keyboardType="number-pad" onChangeText={(value) => setNewRoom({ ...newRoom, monthlyRent: value.replace(/\D/g, '') })} />
-              </View>
-              <View style={{ flexGrow: 1, minWidth: 120 }}>
-                <Field label="Deposit ₹" value={newRoom.deposit} keyboardType="number-pad" onChangeText={(value) => setNewRoom({ ...newRoom, deposit: value.replace(/\D/g, '') })} />
-              </View>
-            </View>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
-              <View style={{ flexGrow: 1, minWidth: 120 }}>
-                <Field label="Total beds" value={newRoom.totalBeds} keyboardType="number-pad" onChangeText={(value) => setNewRoom({ ...newRoom, totalBeds: value.replace(/\D/g, '') })} />
-              </View>
-              <View style={{ flexGrow: 1, minWidth: 120 }}>
-                <Field label="Beds free now" value={newRoom.availableBeds} keyboardType="number-pad" onChangeText={(value) => setNewRoom({ ...newRoom, availableBeds: value.replace(/\D/g, '') })} />
-              </View>
-            </View>
+            <RoomFields room={newRoom} change={setNewRoom} />
             {errors.newRoom ? (
               <AppText style={{ color: colors.danger, fontSize: 13 }}>{errors.newRoom}</AppText>
             ) : null}
@@ -571,25 +551,32 @@ export default function EditListingScreen() {
           <Button
             label="Add another room"
             variant="secondary"
-            onPress={() =>
-              setNewRoom({
-                name: 'Double sharing',
-                sharing: '2',
-                monthlyRent: '8500',
-                deposit: '8500',
-                totalBeds: '4',
-                availableBeds: '2',
-              })
-            }
+            onPress={() => setNewRoom(blankRoom(1))}
           />
         )}
       </View>
 
       <View style={{ gap: space.md }}>
-        <SectionHeading title="Listing details" description="Edited content returns to moderation before renters see it." />
+        <SectionHeading
+          title="Listing details"
+          description="Edited content returns to moderation before renters see it."
+        />
         <Field label="Title" value={title} onChangeText={setTitle} error={errors.title} required />
-        <Field label="Description" value={description} onChangeText={setDescription} multiline error={errors.description} required />
-        <Field label="Address" value={address} onChangeText={setAddress} error={errors.address} required />
+        <Field
+          label="Description"
+          value={description}
+          onChangeText={setDescription}
+          multiline
+          error={errors.description}
+          required
+        />
+        <Field
+          label="Address"
+          value={address}
+          onChangeText={setAddress}
+          error={errors.address}
+          required
+        />
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
           <View style={{ flexGrow: 1, minWidth: 180 }}>
             <Field label="City" value={city} onChangeText={setCity} error={errors.city} required />
@@ -611,7 +598,12 @@ export default function EditListingScreen() {
           <AppText variant="label">Meals</AppText>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
             {FOOD_POLICIES.map((option) => (
-              <Chip key={option} label={foodLabel(option)} selected={food === option} onPress={() => setFood(option)} />
+              <Chip
+                key={option}
+                label={foodLabel(option)}
+                selected={food === option}
+                onPress={() => setFood(option)}
+              />
             ))}
           </View>
         </View>
@@ -642,8 +634,7 @@ export default function EditListingScreen() {
       </View>
 
       <AppText muted style={{ fontSize: 12.5 }}>
-        Availability changes are checked on the server; requests already accepted are never
-        overwritten.
+        Availability changes are checked on the server; requests already accepted are never overwritten.
       </AppText>
       <View style={{ height: space.sm }} />
     </Screen>

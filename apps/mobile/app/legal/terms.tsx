@@ -8,11 +8,11 @@ const SECTIONS = [
   },
   {
     title: 'Your account',
-    body: 'You must be 18 or older and give an email address you control. Keep your password to yourself; we sign you in with a six-digit code by email, and that code is as sensitive as your password. One account per person. Owner accounts are reviewed by our team before a listing goes live.',
+    body: 'You must be 18 or older and give an email address you control. Keep your password private. We email a six-digit code for verification or password recovery. Keep that code private too. One account per person. Owner accounts are reviewed by our team before a listing goes live.',
   },
   {
     title: 'Listings and accuracy',
-    body: 'Rents shown are monthly and exclude the deposit unless a listing says otherwise. Owners are responsible for the accuracy of beds, rent, deposit, food and house rules. The rent and deposit captured when you send a visit request are kept with that request, so later edits do not rewrite your record.',
+    body: 'Rents shown are monthly and exclude the deposit unless a listing says otherwise. Owners are responsible for the accuracy of beds, rent, deposit, food and house rules. The rent captured when you send a visit request is kept with that request, so later edits do not rewrite your record.',
   },
   {
     title: 'Visits and contact details',
@@ -28,7 +28,7 @@ const SECTIONS = [
   },
   {
     title: 'Changes and contact',
-    body: 'We may update these terms as the product changes and will note material changes in the app. Questions go through Help and support, or to the address given there.',
+    body: 'We may update these terms as the product changes and will note material changes in the app. Send questions through Help and support.',
   },
 ] as const;
 
@@ -39,7 +39,7 @@ export default function TermsScreen() {
         <AppText variant="display" accessibilityRole="header" style={{ fontSize: 30, lineHeight: 37 }}>
           Terms of use.
         </AppText>
-        <AppText muted>Last updated 11 December 2026 · applies to the FindNearPG app.</AppText>
+        <AppText muted>Last updated 12 December 2026 · applies to the FindNearPG app.</AppText>
       </View>
       {SECTIONS.map((section) => (
         <Card key={section.title} style={{ gap: 6 }}>

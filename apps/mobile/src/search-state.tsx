@@ -1,3 +1,4 @@
+import { usePathname } from 'expo-router';
 import type { GenderPolicy, ListingSummary, SortOption } from '@findnearpg/shared';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -40,6 +41,7 @@ type SearchContextValue = {
 const SearchContext = createContext<SearchContextValue | null>(null);
 
 export function SearchProvider({ children }: { children: ReactNode }) {
+  const visible = usePathname() === '/search';
   const [filters, setFiltersState] = useState<SearchFilters>(DEFAULT_FILTERS);
   const [items, setItems] = useState<ListingSummary[]>([]);
   const [total, setTotal] = useState(0);
@@ -64,6 +66,8 @@ export function SearchProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    if (!visible) return;
+    setLoadingMore(false);
     const controller = new AbortController();
     const id = requestId.current + 1;
     requestId.current = id;
@@ -87,16 +91,22 @@ export function SearchProvider({ children }: { children: ReactNode }) {
         setError(errorMessage(caught));
         setLoading(false);
       });
-    return () => controller.abort();
-  }, [filters, nonce, queryFor]);
+    return () => {
+      controller.abort();
+      requestId.current += 1;
+    };
+  }, [filters, nonce, queryFor, visible]);
 
   const loadMore = useCallback(() => {
     if (loading || loadingMore || !hasMore) return;
+    const id = requestId.current;
+    setError(null);
     const nextPage = page + 1;
     setLoadingMore(true);
     endpoints
       .search(queryFor(filters, nextPage))
       .then((result) => {
+        if (id !== requestId.current) return;
         setItems((current) => {
           const seen = new Set(current.map((item) => item.id));
           return [...current, ...result.items.filter((item) => !seen.has(item.id))];
@@ -106,9 +116,12 @@ export function SearchProvider({ children }: { children: ReactNode }) {
         setTotal(result.total);
       })
       .catch((caught: unknown) => {
+        if (id !== requestId.current) return;
         setError(errorMessage(caught));
       })
-      .finally(() => setLoadingMore(false));
+      .finally(() => {
+        if (id === requestId.current) setLoadingMore(false);
+      });
   }, [filters, hasMore, loading, loadingMore, page, queryFor]);
 
   const setFilters = useCallback((patch: Partial<SearchFilters>) => {

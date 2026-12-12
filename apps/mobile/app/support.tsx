@@ -1,3 +1,4 @@
+import { Plus, Minus } from '../src/icons';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
@@ -25,12 +26,12 @@ const FAQ = [
   {
     question: 'What happens after I send a visit request?',
     answer:
-      'The owner accepts or declines it. When they accept, the visit time and their contact details appear under My bookings, and you get a notification in the app.',
+      'The owner accepts or declines it. Check My bookings for their decision and open the listing to contact a verified owner.',
   },
   {
     question: 'When can I review a PG?',
     answer:
-      'Reviews open once the owner marks your visit as completed. One review per visit; it stays attached to that listing.',
+      'Reviews open once the owner marks your visit as completed. You can post one review per visit.',
   },
   {
     question: 'Why can I not see the owner’s phone number?',
@@ -55,6 +56,7 @@ function FaqItem({ question, answer }: { question: string; answer: string }) {
     <View>
       <Pressable
         accessibilityRole="button"
+        aria-expanded={open}
         accessibilityState={{ expanded: open }}
         onPress={() => setOpen((value) => !value)}
         style={({ pressed }) => ({
@@ -68,9 +70,7 @@ function FaqItem({ question, answer }: { question: string; answer: string }) {
         <AppText bold style={{ flex: 1, fontSize: 14.5 }}>
           {question}
         </AppText>
-        <AppText muted style={{ fontSize: 18 }}>
-          {open ? '−' : '+'}
-        </AppText>
+        {open ? <Minus size={18} /> : <Plus size={18} />}
       </Pressable>
       {open ? (
         <AppText muted style={{ fontSize: 13.5, paddingBottom: 10 }}>
@@ -126,9 +126,7 @@ export default function SupportScreen() {
         <AppText variant="display" accessibilityRole="header" style={{ fontSize: 30, lineHeight: 37 }}>
           Help and support.
         </AppText>
-        <AppText muted>
-          Answers to the questions renters ask most, and a way to reach a person.
-        </AppText>
+        <AppText muted>Answers to the questions renters ask most, and a way to reach a person.</AppText>
       </View>
 
       <Card style={{ paddingVertical: space.xs }}>
@@ -212,8 +210,7 @@ export default function SupportScreen() {
           {error ? <Notice tone="danger">{error}</Notice> : null}
           <Button label="Send message" onPress={send} loading={busy} />
           <AppText muted style={{ fontSize: 12.5 }}>
-            We only use these details to answer you. See how we handle data in the privacy policy
-            below.
+            We only use these details to answer you. See how we handle data in the privacy policy below.
           </AppText>
         </Card>
       )}

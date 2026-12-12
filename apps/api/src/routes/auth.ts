@@ -1,8 +1,10 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
   passwordRecoverySchema,
   otpRequestSchema,
   otpVerifySchema,
+  accountDeletionSchema,
+  accountDeletionStatusSchema,
   profileUpdateSchema,
   signInSchema,
   signUpSchema,
@@ -11,80 +13,159 @@ import {
 import {
   bearerToken,
   createSession,
-  ensureOwnerProfile,
+  createOtpCode,
   hashPassword,
   hashSecret,
+  passwordHashNeedsUpgrade,
   requireUser,
   resolveSession,
   verifyPassword,
 } from '../auth.js';
 import { config } from '../config.js';
-import { query, withUser } from '../db.js';
-import { badRequest, conflict, tooMany, unauthorized } from '../errors.js';
+import type { PoolClient } from 'pg';
+import { pool, adminQuery, withUser } from '../db.js';
+import { ApiError, badRequest, conflict, notFound, tooMany, unauthorized } from '../errors.js';
 import { parse } from '../http.js';
 import { otpMail, sendMail } from '../mailer.js';
+import { accountDeletionStatus, completeAccountDeletionJob } from '../account-deletion.js';
 
 const OTP_COOLDOWN_MS = 30_000;
 const OTP_COOLDOWN_SECONDS = OTP_COOLDOWN_MS / 1000;
 const OTP_ATTEMPTS = 5;
 
-async function issueOtp(email: string, purpose: 'signup_verify' | 'password_reset') {
-  const recent = await query<{ created_at: Date }>(
-    `select created_at from email_tokens
-     where lower(email) = lower($1) and purpose = $2
-     order by created_at desc limit 1`,
-    [email, purpose],
-  );
-  if (recent[0]) {
-    const elapsed = Date.now() - new Date(recent[0].created_at).getTime();
-    if (elapsed < OTP_COOLDOWN_MS) {
-      throw tooMany('A code was just sent. Wait a few seconds before trying again.', {
-        retryAfterSeconds: Math.max(1, Math.ceil((OTP_COOLDOWN_MS - elapsed) / 1000)),
-      });
-    }
+type Purpose = 'signup_verify' | 'password_reset';
+
+// All credential changes for one address use the same lock, including the
+// first signup, when there is no account row to lock yet.
+async function withAccount<T>(email: string, run: (client: PoolClient) => Promise<T>) {
+  const client = await pool.connect();
+  try {
+    await client.query('begin');
+    await client.query('select pg_advisory_xact_lock(hashtextextended(lower($1), 1))', [email]);
+    const result = await run(client);
+    await client.query('commit');
+    return result;
+  } catch (error) {
+    await client.query('rollback').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
   }
-  const code = String(Math.floor(Math.random() * 1_000_000)).padStart(6, '0');
-  await query(
-    `insert into email_tokens (email, purpose, code_hash, expires_at)
-     values ($1, $2, $3, now() + ($4 || ' minutes')::interval)`,
-    [email, purpose, hashSecret(code), String(config.otpTtlMinutes)],
-  );
-  const mail = otpMail(code, purpose);
-  await sendMail({ ...mail, to: email });
 }
 
-async function consumeOtp(email: string, code: string, purpose: 'signup_verify' | 'password_reset') {
-  const rows = await query<{
-    id: string;
-    code_hash: string;
-    attempts: number;
-    expires_at: Date;
-  }>(
-    `select id, code_hash, attempts, expires_at from email_tokens
-     where lower(email) = lower($1) and purpose = $2 and consumed_at is null
-     order by created_at desc limit 1`,
+async function issueOtp(client: PoolClient, email: string, purpose: Purpose) {
+  const recent = await client.query<{ created_at: Date; code_hash: string }>(
+    `select created_at, code_hash from email_tokens where lower(email) = lower($1)
+     and purpose = $2 order by created_at desc limit 1`,
     [email, purpose],
   );
-  const token = rows[0];
-  if (!token) throw badRequest('Request a new code to continue', { reason: 'no_code' });
-  if (new Date(token.expires_at).getTime() < Date.now()) {
-    throw badRequest('That code expired. Request a new one.', { reason: 'expired' });
+  const last = recent.rows[0];
+  if (last) {
+    const wait = last.created_at.getTime() + OTP_COOLDOWN_MS - Date.now();
+    if (wait > 0)
+      throw tooMany('A code was just sent. Wait before trying again.', {
+        retryAfterSeconds: Math.ceil(wait / 1000),
+      });
   }
-  if (token.attempts >= OTP_ATTEMPTS) {
-    throw tooMany('Too many attempts. Request a new code.', { reason: 'too_many_attempts' });
-  }
-  if (token.code_hash !== hashSecret(code)) {
-    await query('update email_tokens set attempts = attempts + 1 where id = $1', [token.id]);
-    throw badRequest('That code is not right. Check the email and try again.', {
-      reason: 'wrong_code',
-      attemptsLeft: OTP_ATTEMPTS - token.attempts - 1,
-    });
-  }
-  await query('update email_tokens set consumed_at = now() where id = $1', [token.id]);
+  let code = createOtpCode();
+  while (last?.code_hash === hashSecret(code)) code = createOtpCode();
+  await client.query(
+    `update email_tokens set consumed_at = now()
+     where lower(email) = lower($1) and purpose = $2 and consumed_at is null`,
+    [email, purpose],
+  );
+  await client.query(
+    `insert into email_tokens (email, purpose, code_hash, expires_at)
+     values ($1, $2, $3, now() + make_interval(mins => $4))`,
+    [email, purpose, hashSecret(code), config.otpTtlMinutes],
+  );
+  return { ...otpMail(code, purpose), to: email };
+}
+
+async function redeem(request: FastifyRequest, email: string, code: string, password?: string) {
+  const purpose = password ? 'password_reset' : 'signup_verify';
+  const result = await withAccount(email, async (client) => {
+    const {
+      rows: [token],
+    } = await client.query<{
+      id: string;
+      code_hash: string;
+      attempts: number;
+      expires_at: Date;
+    }>(
+      `select id, code_hash, attempts, expires_at from email_tokens
+        where lower(email) = lower($1) and purpose = $2 and consumed_at is null
+        order by created_at desc limit 1 for update`,
+      [email, purpose],
+    );
+    if (!token) throw badRequest('Request a new code to continue', { reason: 'no_code' });
+    if (token.expires_at.getTime() <= Date.now()) {
+      throw badRequest('That code expired. Request a new one.', { reason: 'expired' });
+    }
+    if (token.attempts >= OTP_ATTEMPTS) {
+      throw tooMany('Too many attempts. Request a new code.', { reason: 'too_many_attempts' });
+    }
+    if (token.code_hash !== hashSecret(code)) {
+      await client.query('update email_tokens set attempts = attempts + 1 where id = $1', [token.id]);
+      // Commit the failed attempt before reporting it to the client.
+      return badRequest('That code is not right. Check your email and try again.', {
+        reason: 'wrong_code',
+        attemptsLeft: OTP_ATTEMPTS - token.attempts - 1,
+      });
+    }
+    const {
+      rows: [user],
+    } = await client.query<{ id: string }>(
+      `update app_users set email_verified_at = coalesce(email_verified_at, now()),
+          password_hash = coalesce($2, password_hash)
+       where lower(email) = lower($1) and ($2::text is not null or email_verified_at is null)
+       returning id`,
+      [email, password ? await hashPassword(password) : null],
+    );
+    if (!user) throw badRequest('Request a new code to continue');
+    await client.query(
+      'update email_tokens set consumed_at = now() where lower(email) = lower($1) and consumed_at is null',
+      [email],
+    );
+    if (password) {
+      await client.query(
+        'update auth_sessions set revoked_at = now() where user_id = $1 and revoked_at is null',
+        [user.id],
+      );
+    }
+    return {
+      userId: user.id,
+      session: await createSession(user.id, request.headers['user-agent'] ?? null, client),
+    };
+  });
+  if (result instanceof ApiError) throw result;
+  return result;
+}
+
+function webCookie(reply: FastifyReply, token: string) {
+  const age = token ? config.sessionDays * 86400 : 0;
+  reply.header(
+    'set-cookie',
+    `fnpg_session=${token}; Path=/api; HttpOnly; SameSite=Strict; Max-Age=${age}${config.appEnv === 'local' ? '' : '; Secure'}`,
+  );
+}
+
+async function sessionResponse(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  { userId, session }: { userId: string; session: Awaited<ReturnType<typeof createSession>> },
+) {
+  const web = request.headers['x-findnearpg-client'] === 'web';
+  if (web) webCookie(reply, session.token);
+  return {
+    token: web ? 'cookie' : session.token,
+    expiresAt: session.expiresAt,
+    user: await loadAuthUser(userId),
+  };
 }
 
 async function loadAuthUser(userId: string): Promise<AuthUser> {
-  const rows = await query<{
+  const rows = await adminQuery<{
     id: string;
     email: string;
     full_name: string;
@@ -114,118 +195,106 @@ async function loadAuthUser(userId: string): Promise<AuthUser> {
 }
 
 export async function authRoutes(app: FastifyInstance) {
-  app.post('/auth/signup', async (request) => {
+  const limited = {
+    config: { rateLimit: { groupId: 'auth', max: config.appEnv === 'local' ? 60 : 12, timeWindow: '1 minute' } },
+  };
+  const timing = { expiresInMinutes: config.otpTtlMinutes, resendAfterSeconds: OTP_COOLDOWN_SECONDS };
+
+  app.post('/auth/signup', limited, async (request) => {
     const input = parse(signUpSchema, request.body);
-    const existing = await query<{ id: string; email_verified_at: Date | null }>(
-      'select id, email_verified_at from app_users where lower(email) = lower($1)',
-      [input.email],
-    );
     const passwordHash = await hashPassword(input.password);
-
-    if (existing[0]?.email_verified_at) {
-      throw conflict('That email already has an account. Sign in instead.');
-    }
-
-    let userId: string;
-    if (existing[0]) {
-      const updated = await query<{ id: string }>(
-        `update app_users set full_name = $2, password_hash = $3, role = $4
-         where id = $1 returning id`,
-        [existing[0].id, input.fullName, passwordHash, input.role],
-      );
-      userId = updated[0]!.id;
-    } else {
-      const inserted = await query<{ id: string }>(
+    const mail = await withAccount(input.email, async (client) => {
+      const {
+        rows: [user],
+      } = await client.query<{ id: string }>(
         `insert into app_users (email, full_name, role, password_hash)
-         values ($1, $2, $3, $4) returning id`,
+         values ($1, $2, $3, $4) on conflict (lower(email)) do update
+         set full_name = excluded.full_name, role = excluded.role, password_hash = excluded.password_hash
+         where app_users.email_verified_at is null returning id`,
         [input.email, input.fullName, input.role, passwordHash],
       );
-      userId = inserted[0]!.id;
-    }
-    if (input.role === 'owner') await ensureOwnerProfile(userId, input.fullName);
-
-    await issueOtp(input.email, 'signup_verify');
-    return {
-      ok: true,
-      email: input.email,
-      next: 'verify',
-      expiresInMinutes: config.otpTtlMinutes,
-      resendAfterSeconds: OTP_COOLDOWN_SECONDS,
-    };
+      if (!user) throw conflict('That email already has an account. Sign in instead.');
+      if (input.role === 'owner') {
+        await client.query(
+          `insert into owner_profiles (user_id, business_name, contact_phone, city, area)
+           values ($1, $2, '', 'Bengaluru', '') on conflict (user_id) do nothing`,
+          [user.id, `${input.fullName}'s PG`],
+        );
+      } else {
+        await client.query(
+          "delete from owner_profiles where user_id = $1 and verification_status = 'draft'",
+          [user.id],
+        );
+      }
+      return issueOtp(client, input.email, 'signup_verify');
+    });
+    await sendMail(mail);
+    return { ok: true, email: input.email, next: 'verify', ...timing };
   });
 
-  app.post('/auth/otp/request', async (request) => {
-    const input = parse(otpRequestSchema, request.body);
-    const users = await query<{ id: string; email_verified_at: Date | null }>(
-      'select id, email_verified_at from app_users where lower(email) = lower($1)',
-      [input.email],
-    );
-    const user = users[0];
-    if (user && (input.purpose === 'password_reset' || !user.email_verified_at)) {
-      await issueOtp(input.email, input.purpose);
-    }
-    // Always the same answer so the endpoint cannot be used to probe accounts.
+  app.post('/auth/otp/request', limited, async (request) => {
+    const { email, purpose } = parse(otpRequestSchema, request.body);
+    const mail = await withAccount(email, async (client) => {
+      const {
+        rows: [user],
+      } = await client.query('select email_verified_at from app_users where lower(email) = lower($1)', [
+        email,
+      ]);
+      if (!user || (purpose === 'signup_verify' && user.email_verified_at)) return null;
+      try {
+        return await issueOtp(client, email, purpose);
+      } catch (error) {
+        if (purpose === 'password_reset' && error instanceof ApiError && error.statusCode === 429)
+          return null;
+        throw error;
+      }
+    });
+    if (mail) await sendMail(mail);
     return {
       ok: true,
       message: 'If that email has an account, a 6-digit code is on its way.',
-      expiresInMinutes: config.otpTtlMinutes,
-      resendAfterSeconds: OTP_COOLDOWN_SECONDS,
+      ...timing,
     };
   });
 
-  app.post('/auth/otp/verify', async (request) => {
-    const input = parse(otpVerifySchema, request.body);
-    await consumeOtp(input.email, input.code, 'signup_verify');
-    const users = await query<{ id: string }>(
-      'select id from app_users where lower(email) = lower($1)',
-      [input.email],
-    );
-    const user = users[0];
-    if (!user) throw badRequest('Start again with your email to create an account');
-    await query('update app_users set email_verified_at = now() where id = $1 and email_verified_at is null', [
-      user.id,
-    ]);
-    const session = await createSession(user.id, request.headers['user-agent'] ?? null);
-    return { token: session.token, expiresAt: session.expiresAt, user: await loadAuthUser(user.id) };
+  app.post('/auth/otp/verify', limited, async (request, reply) => {
+    const { email, code } = parse(otpVerifySchema, request.body);
+    return sessionResponse(request, reply, await redeem(request, email, code));
   });
 
-  app.post('/auth/signin', async (request) => {
-    const input = parse(signInSchema, request.body);
-    const users = await query<{
-      id: string;
-      password_hash: string | null;
-      email_verified_at: Date | null;
-    }>('select id, password_hash, email_verified_at from app_users where lower(email) = lower($1)', [
-      input.email,
-    ]);
-    const user = users[0];
-    const valid = user ? await verifyPassword(input.password, user.password_hash) : false;
-    if (!user || !valid) throw unauthorized('Email or password is incorrect');
-    if (!user.email_verified_at) {
-      throw unauthorized('Verify your email first. Request a new code.');
-    }
-    const session = await createSession(user.id, request.headers['user-agent'] ?? null);
-    return { token: session.token, expiresAt: session.expiresAt, user: await loadAuthUser(user.id) };
+  app.post('/auth/signin', limited, async (request, reply) => {
+    const { email, password } = parse(signInSchema, request.body);
+    const result = await withAccount(email, async (client) => {
+      const {
+        rows: [user],
+      } = await client.query<{ id: string; password_hash: string | null; email_verified_at: Date | null }>(
+        'select id, password_hash, email_verified_at from app_users where lower(email) = lower($1)',
+        [email],
+      );
+      // A missing account should still incur the current password derivation cost.
+      if (!user?.password_hash) {
+        await hashPassword(password);
+        throw unauthorized('Email or password is incorrect');
+      }
+      if (!(await verifyPassword(password, user.password_hash))) throw unauthorized('Email or password is incorrect');
+      if (!user.email_verified_at) throw unauthorized('Verify your email first. Request a new code.');
+      if (passwordHashNeedsUpgrade(user.password_hash)) {
+        await client.query('update app_users set password_hash = $1 where id = $2', [
+          await hashPassword(password),
+          user.id,
+        ]);
+      }
+      return {
+        userId: user.id,
+        session: await createSession(user.id, request.headers['user-agent'] ?? null, client),
+      };
+    });
+    return sessionResponse(request, reply, result);
   });
 
-  app.post('/auth/recover', async (request) => {
-    const input = parse(passwordRecoverySchema, request.body);
-    await consumeOtp(input.email, input.code, 'password_reset');
-    const users = await query<{ id: string }>(
-      'select id from app_users where lower(email) = lower($1)',
-      [input.email],
-    );
-    const user = users[0];
-    if (!user) throw badRequest('Start again from the sign-in screen');
-    await query('update app_users set password_hash = $2, email_verified_at = coalesce(email_verified_at, now()) where id = $1', [
-      user.id,
-      await hashPassword(input.password),
-    ]);
-    await query('update auth_sessions set revoked_at = now() where user_id = $1 and revoked_at is null', [
-      user.id,
-    ]);
-    const session = await createSession(user.id, request.headers['user-agent'] ?? null);
-    return { token: session.token, expiresAt: session.expiresAt, user: await loadAuthUser(user.id) };
+  app.post('/auth/recover', limited, async (request, reply) => {
+    const { email, code, password } = parse(passwordRecoverySchema, request.body);
+    return sessionResponse(request, reply, await redeem(request, email, code, password));
   });
 
   app.get('/auth/me', async (request) => {
@@ -247,11 +316,46 @@ export async function authRoutes(app: FastifyInstance) {
     return { user: await loadAuthUser(user.id) };
   });
 
-  app.post('/auth/logout', async (request) => {
+  app.delete('/auth/me/account', limited, async (request, reply) => {
+    const user = await requireUser(request);
+    const input = parse(accountDeletionSchema, request.body);
+    const [account] = await adminQuery<{ password_hash: string | null }>(
+      'select password_hash from app_users where id = $1',
+      [user.id],
+    );
+    if (!account || !(await verifyPassword(input.password, account.password_hash))) {
+      throw new ApiError(401, 'Current password did not match.', 'reauthentication_failed');
+    }
+
+    const job = await withUser({ userId: user.id, role: user.role }, async (client) => {
+      const result = await client.query<{ id: string }>('select fn_delete_my_account() as id');
+      return result.rows[0]?.id;
+    });
+    if (!job) throw notFound('Account deletion request was not created.');
+    if (request.headers['x-findnearpg-client'] === 'web') webCookie(reply, '');
+    await completeAccountDeletionJob(job);
+    const status = await accountDeletionStatus(job);
+    return reply.code(status === 'completed' ? 200 : 202).send({
+      ok: true,
+      status: status ?? 'pending',
+      requestId: job,
+    });
+  });
+
+  app.post('/auth/account-deletion/status', limited, async (request) => {
+    const { requestId } = parse(accountDeletionStatusSchema, request.body);
+    await completeAccountDeletionJob(requestId);
+    const status = await accountDeletionStatus(requestId);
+    if (!status) throw notFound('Deletion request not found.');
+    return { ok: true, status, requestId };
+  });
+
+  app.post('/auth/logout', async (request, reply) => {
+    if (request.headers['x-findnearpg-client'] === 'web') webCookie(reply, '');
     const token = bearerToken(request);
     const session = await resolveSession(token);
     if (token && session) {
-      await query('update auth_sessions set revoked_at = now() where token_hash = $1', [
+      await adminQuery('update auth_sessions set revoked_at = now() where token_hash = $1', [
         hashSecret(token),
       ]);
     }

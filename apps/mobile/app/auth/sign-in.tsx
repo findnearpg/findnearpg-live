@@ -2,30 +2,14 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
 import { errorMessage } from '../../src/api';
-import { useAuth } from '../../src/auth';
+import { returnPath, useAuth } from '../../src/auth';
 import { colors, space } from '../../src/theme';
-import {
-  AppText,
-  Badge,
-  BrandMark,
-  Button,
-  Card,
-  Chip,
-  Field,
-  Notice,
-  Screen,
-} from '../../src/ui';
-
-const DEMO_ACCOUNTS = [
-  { label: 'Renter', email: 'tenant@findnearpg.test', password: 'TenantDemo123!' },
-  { label: 'Owner', email: 'priya@findnearpg.test', password: 'OwnerDemo123!' },
-  { label: 'Admin', email: 'admin@findnearpg.test', password: 'AdminDemo123!' },
-];
+import { AppText, BrandMark, Button, Card, Field, Notice, Screen } from '../../src/ui';
 
 export default function SignInScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ next?: string; reason?: string }>();
-  const next = typeof params.next === 'string' && params.next.startsWith('/') ? params.next : null;
+  const next = returnPath(params.next);
   const expired = params.reason === 'expired';
   const { signIn } = useAuth();
 
@@ -47,10 +31,12 @@ export default function SignInScreen() {
       setFocusedField('password');
       return;
     }
+    setFocusedField(null);
     setBusy(true);
     try {
       const user = await signIn(email.trim(), password);
-      const destination = next ?? (user.role === 'owner' ? '/owner' : '/account');
+      const destination =
+        next ?? (user.role === 'owner' ? '/owner' : user.role === 'admin' ? '/admin' : '/account');
       router.replace(destination as never);
     } catch (caught) {
       setError(errorMessage(caught));
@@ -59,10 +45,8 @@ export default function SignInScreen() {
     }
   };
 
-  const signUpPath = next
-    ? `/auth/sign-up?next=${encodeURIComponent(next)}`
-    : '/auth/sign-up';
-  const recoverPath = `/auth/recover?email=${encodeURIComponent(email.trim())}`;
+  const signUpPath = next ? `/auth/sign-up?next=${encodeURIComponent(next)}` : '/auth/sign-up';
+  const recoverPath = `/auth/recover?email=${encodeURIComponent(email.trim())}${next ? '&next=' + encodeURIComponent(next) : ''}`;
 
   return (
     <Screen title="Sign in" back testID="sign-in-screen">
@@ -110,40 +94,18 @@ export default function SignInScreen() {
         {error && !focusedField ? <Notice tone="danger">{error}</Notice> : null}
         <Button label={busy ? 'Signing in…' : 'Sign in'} onPress={submit} loading={busy} />
         <View style={{ flexDirection: 'row', gap: 12, flexWrap: 'wrap' }}>
-          <Button label="Forgot password?" variant="ghost" size="small" onPress={() => router.push(recoverPath as never)} />
+          <Button
+            label="Forgot password?"
+            variant="ghost"
+            size="small"
+            onPress={() => router.push(recoverPath as never)}
+          />
           <Button
             label="Create an account"
             variant="ghost"
             size="small"
             onPress={() => router.push(signUpPath as never)}
           />
-        </View>
-      </Card>
-
-      <Card tone="alt" style={{ gap: space.sm }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <AppText variant="label" style={{ flex: 1 }}>
-            Staging demo accounts
-          </AppText>
-          <Badge label="Demo" tone="warning" />
-        </View>
-        <AppText muted style={{ fontSize: 13 }}>
-          Tap a role to fill the form. These accounts exist only in local and staging data.
-        </AppText>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-          {DEMO_ACCOUNTS.map((account) => (
-            <Chip
-              key={account.email}
-              label={account.label}
-              onPress={() => {
-                setEmail(account.email);
-                setPassword(account.password);
-                setError(null);
-                setFocusedField(null);
-              }}
-              accessibilityHint={`Fills the ${account.label.toLowerCase()} demo account`}
-            />
-          ))}
         </View>
       </Card>
 

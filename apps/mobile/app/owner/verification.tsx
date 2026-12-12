@@ -7,16 +7,7 @@ import { useAuth, signInPath } from '../../src/auth';
 import { ownerLabel } from '../../src/format';
 import { useQuery } from '../../src/hooks';
 import { space } from '../../src/theme';
-import {
-  AppText,
-  Badge,
-  Button,
-  Card,
-  Field,
-  LoadingList,
-  Notice,
-  Screen,
-} from '../../src/ui';
+import { AppText, Badge, Button, Card, Field, LoadingList, Notice, Screen } from '../../src/ui';
 
 export default function OwnerVerificationScreen() {
   const router = useRouter();
@@ -63,7 +54,9 @@ export default function OwnerVerificationScreen() {
     const documents = [
       idRef.trim() ? { docType: 'id_proof' as const, reference: idRef.trim() } : null,
       propertyRef.trim() ? { docType: 'property_proof' as const, reference: propertyRef.trim() } : null,
-    ].filter((doc): doc is { docType: 'id_proof' | 'property_proof'; reference: string } => doc !== null);
+    ].filter(
+      (doc): doc is { docType: 'id_proof' | 'property_proof'; reference: string } => doc !== null,
+    );
 
     const parsed = ownerVerificationSchema.safeParse({
       businessName,
@@ -110,7 +103,10 @@ export default function OwnerVerificationScreen() {
     return (
       <Screen title="Owner verification" back>
         <Notice tone="info">Sign in with an owner account to complete verification.</Notice>
-        <Button label="Owner sign in" onPress={() => router.push(signInPath('/owner/verification') as never)} />
+        <Button
+          label="Owner sign in"
+          onPress={() => router.push(signInPath('/owner/verification') as never)}
+        />
       </Screen>
     );
   }
@@ -152,8 +148,8 @@ export default function OwnerVerificationScreen() {
           Tell us who runs this PG.
         </AppText>
         <AppText muted>
-          Admins check these details before renters can call or message you. Only reference numbers
-          are stored here; do not upload ID images to the app in this release.
+          Admins check these details before renters can call or message you. Only reference numbers are
+          stored here; do not upload ID images to the app in this release.
         </AppText>
         {profile ? (
           <Badge
@@ -232,6 +228,7 @@ export default function OwnerVerificationScreen() {
         </View>
         <Field
           label="About your PG"
+          error={errors.bio}
           hint="Optional. What should renters know about the building or house rules?"
           value={bio}
           onChangeText={setBio}
@@ -248,24 +245,20 @@ export default function OwnerVerificationScreen() {
         </AppText>
         <Field
           label="ID proof reference"
-          placeholder="Aadhaar last 4 … 4821"
+          placeholder="Last four digits only"
           value={idRef}
           onChangeText={setIdRef}
           error={errors.documents}
         />
         <Field
           label="Property proof reference"
-          placeholder="Electricity bill account … 0091"
+          placeholder="Partial utility reference"
           value={propertyRef}
           onChangeText={setPropertyRef}
         />
       </Card>
 
-      <Button
-        label={busy ? 'Submitting…' : 'Submit for verification'}
-        onPress={submit}
-        loading={busy}
-      />
+      <Button label={busy ? 'Submitting…' : 'Submit for verification'} onPress={submit} loading={busy} />
       <Button label="Back to dashboard" variant="ghost" onPress={() => router.replace('/owner')} />
       <View style={{ height: space.sm }} />
     </Screen>

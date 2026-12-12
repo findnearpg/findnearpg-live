@@ -2,11 +2,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 
-/**
- * Bearer sessions live in the OS keychain (expo-secure-store) on Android and
- * iOS. expo-secure-store has no web implementation, so the web export falls
- * back to AsyncStorage, which is the only storage the browser profile offers.
- */
+/** Native tokens use the OS keychain. The browser stores only a marker.
+ * The session itself is a same-origin HttpOnly cookie. */
 const SESSION_KEY = 'findnearpg.session.v1';
 const SECURE = Platform.OS !== 'web';
 
@@ -23,7 +20,9 @@ export async function readSessionValue(): Promise<string | null> {
     }
     return null;
   }
-  return AsyncStorage.getItem(SESSION_KEY);
+  const stored = await AsyncStorage.getItem(SESSION_KEY);
+  if (stored && stored !== 'cookie') await AsyncStorage.removeItem(SESSION_KEY);
+  return stored === 'cookie' ? JSON.stringify({ token: 'cookie' }) : null;
 }
 
 export async function writeSessionValue(value: string): Promise<void> {
@@ -31,7 +30,7 @@ export async function writeSessionValue(value: string): Promise<void> {
     await SecureStore.setItemAsync(SESSION_KEY, value);
     return;
   }
-  await AsyncStorage.setItem(SESSION_KEY, value);
+  await AsyncStorage.setItem(SESSION_KEY, 'cookie');
 }
 
 export async function clearSessionValue(): Promise<void> {

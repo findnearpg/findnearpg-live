@@ -14,19 +14,33 @@
     "api": "npm --workspace @findnearpg/api run dev",
     "api:start": "npm --workspace @findnearpg/api run start",
     "db:migrate": "npm --workspace @findnearpg/api run db:migrate",
+    "db:schema:copy": "npm --workspace @findnearpg/api run db:schema:copy --",
     "db:seed": "npm --workspace @findnearpg/api run db:seed",
     "db:seed:reset": "npm --workspace @findnearpg/api run db:seed:reset",
     "db:setup": "npm run db:migrate && npm run db:seed",
     "web:build": "npm --workspace @findnearpg/mobile run web:build",
     "test": "npm --workspace @findnearpg/api run test",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "lint": "npm run lint --workspaces --if-present"
+    "lint": "npm run lint --workspaces --if-present",
+    "mobile": "npm --workspace @findnearpg/mobile run start",
+    "test:e2e": "playwright test"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.10.2",
     "@eslint/js": "^9.20.0",
-    "eslint": "^9.20.0",
-    "eslint-plugin-react-hooks": "^5.2.0",
+    "@playwright/test": "^1.66.0",
+    "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^16.3.0",
     "typescript": "~5.9.2",
     "typescript-eslint": "^8.24.0"
+  },
+  "overrides": {
+    "css-select": {
+      "css-what": "^8.1.0"
+    },
+    "@expo/fingerprint": {
+      "minimatch": "^11.0.12"
+    }
   }
 }

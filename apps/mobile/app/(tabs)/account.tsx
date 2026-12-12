@@ -1,20 +1,16 @@
+import { SignOutButton } from '../../src/SignOutButton';
+import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
-import { View } from 'react-native';
-import { ROLE_LABELS } from '../../src/api';
+import { profileUpdateSchema } from '@findnearpg/shared';
+import { useState } from 'react';
+import { ChevronRight } from '../../src/icons';
+import { Pressable, View } from 'react-native';
+import { ROLE_LABELS, endpoints, errorMessage, type AccountDeletionResult } from '../../src/api';
 import { useAuth } from '../../src/auth';
 import { ownerLabel } from '../../src/format';
 import { space } from '../../src/theme';
 import { TabGate } from '../../src/tab-gate';
-import {
-  AppText,
-  Badge,
-  BrandMark,
-  Button,
-  Card,
-  Divider,
-  Notice,
-  Screen,
-} from '../../src/ui';
+import { AppText, Badge, BrandMark, Button, Card, Divider, Field, Notice, Screen } from '../../src/ui';
 
 function Row({
   label,
@@ -28,26 +24,132 @@ function Row({
   hint?: string;
 }) {
   return (
-    <View>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityHint={hint}
+      onPress={onPress}
+      style={{ minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 12 }}
+    >
+      <View style={{ flex: 1, gap: 2 }}>
+        <AppText bold>{label}</AppText>
+        {value ? (
+          <AppText muted variant="caption">
+            {value}
+          </AppText>
+        ) : null}
+      </View>
+      <ChevronRight size={18} color="#606762" />
+    </Pressable>
+  );
+}
+
+function ProfileEditor() {
+  const { user, token, refresh } = useAuth();
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const save = async () => {
+    const parsed = profileUpdateSchema.safeParse({ fullName: name, phone });
+    if (!parsed.success) {
+      setError(parsed.error.issues[0]?.message ?? 'Check the form.');
+      return;
+    }
+    if (!token) return;
+    setBusy(true);
+    try {
+      await endpoints.updateProfile(token, parsed.data.fullName, parsed.data.phone ?? '');
+      await refresh();
+      setEditing(false);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!user) return null;
+  if (!editing)
+    return (
       <Button
-        label={label}
-        variant="ghost"
-        onPress={onPress}
-        accessibilityHint={hint}
-        fullWidth
+        label="Edit profile"
+        size="small"
+        variant="secondary"
+        onPress={() => {
+          setName(user.fullName);
+          setPhone(user.phone ?? '');
+          setEditing(true);
+          setError('');
+        }}
       />
-      {value ? (
-        <AppText muted style={{ fontSize: 13, paddingHorizontal: 4 }}>
-          {value}
-        </AppText>
-      ) : null}
+    );
+  return (
+    <View style={{ gap: 12 }}>
+      <Field label="Full name" value={name} onChangeText={setName} maxLength={80} required />
+      <Field
+        label="Mobile number"
+        hint="Optional. Shared with owners when you request a visit."
+        value={phone}
+        onChangeText={setPhone}
+        keyboardType="phone-pad"
+      />
+      {error && <Notice tone="danger">{error}</Notice>}
+      <Button label="Save profile" loading={busy} onPress={save} />
+      <Button label="Cancel" variant="ghost" disabled={busy} onPress={() => setEditing(false)} />
     </View>
   );
 }
 
 function AccountContent() {
   const router = useRouter();
-  const { user, ready, signOut } = useAuth();
+  const { user, ready, deleteAccount, checkAccountDeletion } = useAuth();
+  const [deletionOpen, setDeletionOpen] = useState(false);
+  const [deletionPassword, setDeletionPassword] = useState('');
+  const [deletionPhrase, setDeletionPhrase] = useState('');
+  const [deletionBusy, setDeletionBusy] = useState(false);
+  const [deletionStatusBusy, setDeletionStatusBusy] = useState(false);
+  const [deletionError, setDeletionError] = useState('');
+  const [deletionResult, setDeletionResult] = useState<AccountDeletionResult | null>(null);
+
+  const submitDeletion = async () => {
+    if (deletionPhrase !== 'DELETE MY ACCOUNT' || !deletionPassword) return;
+    setDeletionBusy(true);
+    setDeletionError('');
+    try {
+      setDeletionResult(await deleteAccount(deletionPassword));
+      setDeletionOpen(false);
+      setDeletionPassword('');
+      setDeletionPhrase('');
+    } catch (error) {
+      setDeletionError(errorMessage(error));
+    } finally {
+      setDeletionBusy(false);
+    }
+  };
+
+  const checkDeletion = async () => {
+    if (!deletionResult) return;
+    setDeletionStatusBusy(true);
+    try {
+      setDeletionResult(await checkAccountDeletion(deletionResult.requestId));
+    } catch (error) {
+      setDeletionError(errorMessage(error));
+    } finally {
+      setDeletionStatusBusy(false);
+    }
+  };
+
+  const deletionReport = deletionResult ? (
+    <Card tone="alt" style={{ gap: space.sm }}>
+      <Notice tone="info" title={deletionResult.status === 'completed' ? 'Account deletion complete' : 'Account deletion is processing'}>
+        Your account sessions are revoked. Contact details, profile documents and listing photos are removed. Historical visit receipts are kept without your account details so the other participant can retain their history.
+      </Notice>
+      <AppText muted variant="caption">Request ID: {deletionResult.requestId}</AppText>
+      {deletionResult.status === 'pending' ? (
+        <Button label="Check deletion status" loading={deletionStatusBusy} variant="secondary" onPress={checkDeletion} />
+      ) : null}
+    </Card>
+  ) : null;
 
   if (!ready) {
     return (
@@ -60,14 +162,14 @@ function AccountContent() {
   if (!user) {
     return (
       <Screen title="Account" testID="account-screen">
+        {deletionReport}
         <View style={{ paddingTop: space.xs, gap: 4 }}>
           <BrandMark />
           <AppText variant="display" accessibilityRole="header" style={{ fontSize: 32, lineHeight: 39 }}>
             Your account.
           </AppText>
           <AppText muted>
-            Search and browse without an account. Sign in when you want to save PGs or request a
-            visit.
+            Search and browse without an account. Sign in when you want to save PGs or request a visit.
           </AppText>
         </View>
         <Card style={{ gap: space.sm, padding: space.lg }}>
@@ -92,6 +194,12 @@ function AccountContent() {
           <Row label="Terms of use" onPress={() => router.push('/legal/terms')} />
           <Divider />
           <Row label="Privacy policy" onPress={() => router.push('/legal/privacy')} />
+          <Divider />
+          <Row
+            label="Delete account"
+            value="Request removal of your FindNearPG account"
+            onPress={() => router.push('/account-deletion')}
+          />
         </Card>
 
         <Card tone="alt" style={{ gap: space.sm }}>
@@ -114,8 +222,8 @@ function AccountContent() {
         </Card>
 
         <Notice tone="info" title="Plans and payments">
-          Booking requests and verified owner contact are included in this release. Online payments
-          and automatic plan activation are not enabled yet.
+          Booking requests and verified owner contact are included in this release. Online payments and
+          automatic plan activation are not enabled yet.
         </Notice>
       </Screen>
     );
@@ -134,17 +242,24 @@ function AccountContent() {
       <Card style={{ gap: space.sm }}>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           <Badge label={ROLE_LABELS[user.role]} tone="accent" />
-          <Badge label={user.emailVerified ? 'Email confirmed' : 'Email not confirmed'} tone={user.emailVerified ? 'success' : 'warning'} />
+          <Badge
+            label={user.emailVerified ? 'Email confirmed' : 'Email not confirmed'}
+            tone={user.emailVerified ? 'success' : 'warning'}
+          />
           {user.ownerStatus ? (
             <Badge
               label={ownerLabel(user.ownerStatus)}
-              tone={user.ownerStatus === 'approved' ? 'success' : user.ownerStatus === 'rejected' ? 'danger' : 'warning'}
+              tone={
+                user.ownerStatus === 'approved'
+                  ? 'success'
+                  : user.ownerStatus === 'rejected'
+                    ? 'danger'
+                    : 'warning'
+              }
             />
           ) : null}
         </View>
-        <AppText muted style={{ fontSize: 13.5 }}>
-          Session restored on this device. Signing out clears it here only.
-        </AppText>
+        <ProfileEditor />
       </Card>
 
       <Card style={{ gap: 2 }}>
@@ -202,7 +317,7 @@ function AccountContent() {
           <AppText variant="subtitle">Run a PG?</AppText>
           <AppText muted>
             Owner accounts need their own signup so listings and verification stay with the owner
-            profile. Create one with the same email if you also rent out rooms.
+            profile. Create one with a different email if you also rent out rooms.
           </AppText>
           <Button
             label="Create an owner account"
@@ -214,26 +329,74 @@ function AccountContent() {
 
       <Notice tone="info" title="Policies">
         Rents shown are monthly and exclude the deposit. A visit request is not a confirmed booking.
-        Owner contact details are shared only after verification, and both owners and renters agree
-        to keep them private.
+        Owner contact details are shared only after verification, and both owners and renters agree to
+        keep them private.
       </Notice>
 
-      <Button
-        label="Sign out"
-        variant="danger"
-        onPress={async () => {
-          await signOut();
-          router.replace('/(tabs)');
-        }}
-      />
+      <SignOutButton variant="danger" />
+      <Card tone="alt" style={{ gap: space.sm }}>
+        <AppText variant="subtitle">Delete account</AppText>
+        <AppText muted>
+          Deletion revokes your sessions, removes personal profile and upload data, and cancels active visit requests. Past visit receipts remain anonymized for the other participant.
+        </AppText>
+        {!deletionOpen ? (
+          <Button
+            label="Delete my account"
+            variant="danger"
+            onPress={() => {
+              setDeletionOpen(true);
+              setDeletionError('');
+            }}
+          />
+        ) : (
+          <View style={{ gap: space.sm }}>
+            <Field
+              label="Current password"
+              value={deletionPassword}
+              onChangeText={setDeletionPassword}
+              secureTextEntry
+              autoCapitalize="none"
+              autoComplete="current-password"
+              textContentType="password"
+              editable={!deletionBusy}
+            />
+            <Field
+              label="Type DELETE MY ACCOUNT to confirm"
+              value={deletionPhrase}
+              onChangeText={setDeletionPhrase}
+              autoCapitalize="characters"
+              autoCorrect={false}
+              editable={!deletionBusy}
+            />
+            {deletionError ? <Notice tone="danger">{deletionError}</Notice> : null}
+            <Button
+              label="Permanently delete account"
+              variant="danger"
+              loading={deletionBusy}
+              disabled={deletionPhrase !== 'DELETE MY ACCOUNT' || !deletionPassword}
+              onPress={submitDeletion}
+            />
+            <Button
+              label="Keep account"
+              variant="ghost"
+              disabled={deletionBusy}
+              onPress={() => {
+                setDeletionOpen(false);
+                setDeletionPassword('');
+                setDeletionPhrase('');
+                setDeletionError('');
+              }}
+            />
+          </View>
+        )}
+      </Card>
       <AppText muted center style={{ fontSize: 12.5 }}>
-        FindNearPG · Bengaluru · App version 0.1.0
+        FindNearPG · Bengaluru · App version {Constants.expoConfig?.version}
       </AppText>
       <View style={{ height: 8 }} />
     </Screen>
   );
 }
-
 
 export default function AccountScreen() {
   return (

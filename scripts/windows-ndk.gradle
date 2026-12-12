@@ -1,0 +1,29 @@
+// CMake can shorten clang++.exe to CLANG_~1.EXE when the SDK path
+// contains spaces. Clang then links shared libraries as C and omits
+// the C++ runtime. Restore the driver's C++ mode at link time only.
+if (System.getProperty('os.name').startsWith('Windows')) {
+    allprojects { project ->
+        ['com.android.library', 'com.android.application'].each { pluginId ->
+            project.pluginManager.withPlugin(pluginId) {
+                project.extensions.getByName('androidComponents').finalizeDsl { android ->
+                    // React Native supplies the app CMake path after this callback.
+                    if (pluginId == 'com.android.application' || android.externalNativeBuild.cmake.path != null) {
+                        android.defaultConfig.externalNativeBuild.cmake.arguments.add(
+                            '-DCMAKE_SHARED_LINKER_FLAGS=--driver-mode=g++'
+                        )
+                        // Ninja's working directory plus absolute source names can exceed MAX_PATH.
+                        // Ask CMake to shorten object paths before invoking the SDK's Ninja.
+                        if (pluginId == 'com.android.application') {
+                            // Leave room for React Native's generated target names before the hash.
+                            def staging = new File(rootProject.projectDir, '../../../.cxx').canonicalFile
+                            android.externalNativeBuild.cmake.buildStagingDirectory = staging
+                            android.defaultConfig.externalNativeBuild.cmake.arguments.add('-DCMAKE_OBJECT_PATH_MAX=250')
+                        } else if (project.name == 'react-native-reanimated') {
+                            android.defaultConfig.externalNativeBuild.cmake.arguments.add('-DCMAKE_OBJECT_PATH_MAX=235')
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

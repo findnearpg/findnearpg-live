@@ -23,8 +23,8 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
       return;
     }
     try {
-      const result = await endpoints.notifications(token);
-      setUnread(result.unread);
+      const result = await endpoints.summary(token);
+      setUnread(result.unreadNotifications);
     } catch {
       // A failed count should never break navigation; the inbox shows its own error.
     }

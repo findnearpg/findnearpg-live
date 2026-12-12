@@ -207,6 +207,7 @@ export type BookingRow = {
   tenant_name?: string;
   tenant_phone?: string | null;
   review_id: string | null;
+  is_live?: boolean;
 };
 
 export function mapBooking(row: BookingRow) {
@@ -224,6 +225,7 @@ export function mapBooking(row: BookingRow) {
     createdAt: iso(row.created_at) ?? new Date().toISOString(),
     tenantName: row.tenant_name,
     tenantPhone: row.tenant_phone ?? null,
+    isLive: row.is_live ?? true,
     hasReview: Boolean(row.review_id),
   };
 }
@@ -231,12 +233,12 @@ export function mapBooking(row: BookingRow) {
 export const BOOKING_FIELDS = `
   b.id, b.status, b.rent_at_submission, b.property_id, b.message, b.owner_note,
   b.visit_at, b.created_at, p.title as property_title, p.area as property_area,
-  r.name as room_type_name, rv.id as review_id
+  coalesce(r.name, 'Room option removed') as room_type_name, rv.id as review_id
 `;
 
 export const BOOKING_FROM = `
   from booking_requests b
   join properties p on p.id = b.property_id
-  join room_types r on r.id = b.room_type_id
+  left join room_types r on r.id = b.room_type_id
   left join reviews rv on rv.booking_id = b.id
 `;

@@ -4,19 +4,19 @@ import { AppText, Card, Screen } from '../../src/ui';
 const SECTIONS = [
   {
     title: 'What we collect',
-    body: 'Your name, email address, role and email-confirmation state. Renters: shortlisted listings, visit requests and reviews. Owners: the PG details, photos, rooms, prices, verification details and visit decisions you provide. Everyone: support messages and the notifications we send you.',
+    body: 'We store your name, email, optional phone, account role, sign-in records, shortlists, visit requests, reviews, support messages and notifications. Owners also provide listing details, photos, verification references and visit decisions.',
   },
   {
     title: 'Why we hold it',
-    body: 'To run your account, show listings, pass a visit request to the right owner, keep the rent and deposit as they were when you asked, let you review a completed visit, and answer support messages. We do not sell personal data and we do not use it for advertising.',
+    body: 'To run your account, show listings, pass a visit request to the right owner, keep the rent as it was when you asked, let you review a completed visit, and answer support messages. We do not sell personal data and we do not use it for advertising.',
   },
   {
     title: 'Who can see what',
-    body: 'Search results show PG details, never your account. An owner sees the name and the message of a renter who requested a visit on their listing. Other renters see only your review text, not your email. Moderators see listings and verification documents to approve or reject them.',
+    body: 'Search results show PG details, never your account. An owner sees the name, optional phone number and message of a renter who requested a visit on their listing. Other renters see your first name, rating and review. Moderators see listings and verification documents to approve or reject them.',
   },
   {
     title: 'Contact details',
-    body: 'Owner phone numbers and addresses appear in the app only after verification and an accepted visit. Do not store or pass them on.',
+    body: 'A published listing shows the property address. The verified owner’s contact details are public on the listing, including before a visit request. Use them only to arrange a visit.',
   },
   {
     title: 'Passwords and codes',
@@ -24,15 +24,15 @@ const SECTIONS = [
   },
   {
     title: 'Photos and files',
-    body: 'Uploads are limited to JPEG, PNG or WebP images up to 5 MB and are checked by file signature, not just the name. Other file types are refused.',
+    body: 'Uploads are limited to JPEG, PNG or WebP images up to 5 MB and 25 megapixels. The service decodes and resizes new uploads and removes image metadata. Other file types are refused.',
   },
   {
     title: 'Keeping and removing data',
-    body: 'We keep records needed for an open visit request, an owner verification or a moderation decision after it is closed. Ask us to remove your account through Help and support; we delete what is not needed for those records and tell you what stays and why.',
+    body: 'Delete your account in Account → Delete account in the app, or visit /account-deletion on the FindNearPG website. We verify your password, revoke sessions, remove contact and verification data and uploaded files, and cancel active visit requests. To preserve the other participant’s history, booking receipts remain with your identity removed and owner listings are archived without owner details. The deletion screen reports when file cleanup is complete.',
   },
   {
     title: 'Where it is processed',
-    body: 'The app talks to the FindNearPG API over HTTPS. Production data lives in the project’s Postgres database in the region configured for that environment. Support replies come from the address shown in Help and support.',
+    body: 'The app talks to the FindNearPG API over HTTPS. Production data lives in the project’s Postgres database in the region configured for that environment. Support uses the reply address you enter in the form.',
   },
 ] as const;
 
@@ -43,7 +43,7 @@ export default function PrivacyScreen() {
         <AppText variant="display" accessibilityRole="header" style={{ fontSize: 30, lineHeight: 37 }}>
           Privacy policy.
         </AppText>
-        <AppText muted>Last updated 11 December 2026 · FindNearPG, Bengaluru.</AppText>
+        <AppText muted>Last updated 12 December 2026 · FindNearPG, Bengaluru.</AppText>
       </View>
       {SECTIONS.map((section) => (
         <Card key={section.title} style={{ gap: 6 }}>

@@ -3,25 +3,16 @@ import { signUpSchema } from '@findnearpg/shared';
 import { useState } from 'react';
 import { View } from 'react-native';
 import { errorMessage } from '../../src/api';
-import { useAuth } from '../../src/auth';
+import { returnPath, useAuth } from '../../src/auth';
 import { space } from '../../src/theme';
-import {
-  AppText,
-  BrandMark,
-  Button,
-  Card,
-  Field,
-  Notice,
-  Screen,
-  Segmented,
-} from '../../src/ui';
+import { AppText, BrandMark, Button, Card, Field, Notice, Screen, Segmented } from '../../src/ui';
 
 type Role = 'tenant' | 'owner';
 
 export default function SignUpScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ role?: string; next?: string }>();
-  const next = typeof params.next === 'string' && params.next.startsWith('/') ? params.next : null;
+  const next = returnPath(params.next);
   const { signUp } = useAuth();
 
   const [role, setRole] = useState<Role>(params.role === 'owner' ? 'owner' : 'tenant');

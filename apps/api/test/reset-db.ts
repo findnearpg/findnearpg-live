@@ -1,11 +1,15 @@
-import { readdir, readFile } from 'node:fs/promises';
-import path from 'node:path';
 import { Client } from 'pg';
+import { migrate } from '../scripts/migrations.js';
 
 /** Recreates the test database from migrations. Runs against the real Postgres. */
 export async function resetTestDatabase(): Promise<void> {
   const url = new URL(process.env.DATABASE_URL!);
-  const database = decodeURIComponent(url.pathname.replace(/^\//, ''));
+  if (!['postgres:', 'postgresql:'].includes(url.protocol) ||
+      !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) ||
+      url.pathname !== '/findnearpg_test' || url.search || url.hash || process.env.APP_ENV !== 'local') {
+    throw new Error('Tests only reset findnearpg_test on loopback, without connection overrides');
+  }
+  const database = 'findnearpg_test';
   const adminUrl = new URL(process.env.DATABASE_URL!);
   adminUrl.pathname = '/postgres';
 
@@ -17,21 +21,11 @@ export async function resetTestDatabase(): Promise<void> {
        where datname = $1 and pid <> pg_backend_pid()`,
       [database],
     );
-    await admin.query(`drop database if exists ${JSON.stringify(database).replace(/"/g, '"')}`);
-    await admin.query(`create database ${JSON.stringify(database).replace(/"/g, '"')}`);
+    await admin.query(`drop database if exists findnearpg_test`);
+    await admin.query(`create database findnearpg_test`);
   } finally {
     await admin.end();
   }
 
-  const { pool } = await import('../src/db.js');
-  await pool.query('drop schema public cascade');
-  await pool.query('create schema public');
-  await pool.query('grant usage on schema public to public');
-
-  const migrationsDir = path.resolve(import.meta.dirname, '../db/migrations');
-  const files = (await readdir(migrationsDir)).filter((file) => file.endsWith('.sql')).sort();
-  for (const file of files) {
-    const sql = await readFile(path.join(migrationsDir, file), 'utf8');
-    await pool.query(sql);
-  }
+  await migrate();
 }

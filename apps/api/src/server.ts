@@ -1,22 +1,43 @@
 import { mkdir } from 'node:fs/promises';
 import { buildApp } from './app.js';
 import { config } from './config.js';
-import { closePool } from './db.js';
+import { adminQuery, closePool, verifyDatabaseBoundaries } from './db.js';
+import { cleanupRateLimitBuckets } from './rate-limit-store.js';
+import { retryPendingAccountDeletions } from './account-deletion.js';
 
 const app = buildApp();
 
 await mkdir(config.uploadDir, { recursive: true });
 
+const rateLimitCleanup = setInterval(() => {
+  void cleanupRateLimitBuckets().catch((error: Error) => {
+    console.error('[rate-limit] shared bucket cleanup failed', error.name);
+  });
+}, 10 * 60 * 1000).unref();
+const accountDeletionWorker = setInterval(() => {
+  void retryPendingAccountDeletions().catch((error: Error) => {
+    console.error('[account-deletion] cleanup retry failed', error.name);
+  });
+}, 60 * 1000).unref();
+
 try {
-  await app.listen({ port: config.port, host: '0.0.0.0' });
+  await verifyDatabaseBoundaries();
+  if (config.isProduction) {
+    const demo = await adminQuery(`select 1 from properties where is_demo
+      union all select 1 from app_users where lower(email) like '%@findnearpg.test' limit 1`);
+    if (demo.length) throw new Error('Refusing to serve demo accounts or listings in production');
+  }
+  await app.listen({ port: config.port, host: process.env.API_HOST ?? (config.appEnv === 'local' ? '127.0.0.1' : '0.0.0.0') });
   console.log(`FindNearPG API listening on :${config.port} (${config.appEnv})`);
 } catch (error) {
-  console.error('Failed to start API', error);
+  console.error('Failed to start API', error instanceof Error ? error.name : 'unknown error');
   process.exit(1);
 }
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, async () => {
+    clearInterval(rateLimitCleanup);
+    clearInterval(accountDeletionWorker);
     await app.close();
     await closePool();
     process.exit(0);

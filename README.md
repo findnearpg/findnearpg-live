@@ -2,7 +2,9 @@
 
 FindNearPG is a mobile-first way to find and shortlist paying-guest (PG) rooms in Bengaluru, request a visit, and let verified owners manage listings through moderation.
 
-The app is Expo + React Native + Expo Router in strict TypeScript. The backend is a Fastify API on PostgreSQL with migrations, row-level security and transactional booking rules. Contracts are shared between both.
+The Expo app calls a Fastify API backed by Supabase Postgres. The API handles authentication, file access and booking requests. Only the server connects to Postgres.
+
+See the [audit and implementation plan](docs/AUDIT.md), [delivery and test report](docs/DELIVERY.md) and [release runbook](docs/RELEASE.md).
 
 ## Repository layout
 
@@ -14,30 +16,35 @@ scripts          serve-web.mjs: static web export + /api proxy for one-origin pr
 PLAN.md          phased build plan and verification notes
 ```
 
-## Local setup
+## Connect the API to Supabase
 
-Requirements: Node 22+, PostgreSQL 15, npm.
+Use Node 22+ and npm. A local PostgreSQL server is only needed for integration tests or offline development.
 
 1. Install dependencies at the repository root:
 
    ```bash
-   npm install
+   npm ci
    ```
 
-2. Copy the environment template and set `DATABASE_URL`, `AUTH_SECRET`, `APP_ENV=local`, `PORT` and `API_PORT`:
+2. Copy `.env.example` to `.env` if it doesn't exist. The template points at loopback. Create a disposable local development database and generate a unique `AUTH_SECRET` for the API.
 
    ```bash
-   cp .env.example .env
+   node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
    ```
 
-3. Create the database and run migrations, then seed Bengaluru demo inventory:
+   For authorized staging, follow [the release runbook](docs/RELEASE.md) and configure both database logins, their secrets and the explicit schema in the server environment. Keep credentials out of Expo settings, logs and version control.
+
+   The API validates the server certificate with [Supabase's root CA](https://supabase.com/docs/guides/platform/ssl-enforcement) in `apps/api/db/prod-ca-2021.crt`. If the direct host is unreachable over IPv6, use the [Session pooler URI](https://supabase.com/docs/guides/database/connecting-to-postgres) on port 5432 from the project's Connect panel. Preserve its `postgres.<project-ref>` username. The API sets a schema search path per connection and requires session mode.
+
+3. Install the tables, functions, policies and plan definitions.
 
    ```bash
-   npm run migrate
-   npm run seed
+   npm run db:migrate
    ```
 
-   The seed refuses to run when `APP_ENV=production`.
+   Local migrations default to `public`. Set `DATABASE_SCHEMA=findnearpg` for a fresh private schema. Keep it outside the Data API's exposed schemas. The migration login needs permission to create the schema and the restricted roles. User transactions switch to `findnearpg_api` for row-level security. Existing local data and uploaded files are not copied by this command.
+
+   Use `npm run db:seed` only on a disposable loopback database with `APP_ENV=local`. It adds accounts with known passwords. Keep `APP_ENV=local` for private development only.
 
 4. Start the API and the app:
 
@@ -46,15 +53,15 @@ Requirements: Node 22+, PostgreSQL 15, npm.
    npm run dev        # builds the Expo web export and serves it on http://localhost:3000
    ```
 
-   `npm run dev` starts the API too when it is not already running, and proxies `/api` to it so the browser uses one origin. For a phone or emulator:
+   Check [health](http://localhost:4000/api/health) and [plans](http://localhost:4000/api/plans). The plans endpoint should return three plans on a new database. `npm run dev` can also start the API and proxies `/api` to it. For a phone or emulator:
 
    ```bash
    npm run mobile
    ```
 
-   The app calls `http://10.0.2.2:4000/api` on Android emulators by default; set `EXPO_PUBLIC_API_URL` to reach another host. iOS simulators use the same setting.
+   The app calls `http://10.0.2.2:4000/api` on Android emulators by default. The iOS simulator uses loopback. On an Android USB device, use `adb reverse tcp:4000 tcp:4000` and set `EXPO_PUBLIC_API_URL=http://127.0.0.1:4000` in the development build environment. Enable the development inbox UI only with `EXPO_PUBLIC_APP_ENV=local` against an isolated local database.
 
-## Demo accounts (local and staging only)
+## Demo accounts for isolated local testing
 
 | Role   | Email                     | Password         |
 | ------ | ------------------------- | ---------------- |
@@ -65,7 +72,7 @@ Requirements: Node 22+, PostgreSQL 15, npm.
 
 Every seeded listing is flagged `is_demo` and marked in the app. Photos in `apps/api/db/seed-assets` are licensed stock images (see `CREDITS.md`), not photos of the demo properties. Demo inventory is never seeded in production.
 
-Email and OTP delivery writes to a local mail sink. The verify screen can read the latest local code from `/api/dev/outbox`; that route returns 404 in production.
+Local development writes OTPs to a mail sink accessible through `/api/dev/outbox`. Staging and production require SMTP and disable the development inbox.
 
 ## Checks
 
@@ -75,19 +82,22 @@ npm test                       # API integration suite (uses an isolated findnea
 npm run web:build              # Expo web export
 ```
 
-`npm test` runs from the repo root and loads `.env` itself (it points the suite at a separate
-`findnearpg_test` database, reset on every run).
+Use a disposable loopback cluster. Set `TEST_DATABASE_URL` and `TEST_APP_DATABASE_URL` to the same host, port and `findnearpg_test` database using separate logins. The suite recreates that database. The first login needs database and role creation privileges. After migrating a separate local development database on that cluster, provision the second login as a restricted member of `findnearpg_runtime` using local authentication. Keep both test URLs separate from hosted configuration.
 
-`npm run lint` runs ESLint 9 with `eslint.config.mjs` (TypeScript + React Hooks rules).
+`npm run lint` runs ESLint 10 with `eslint.config.mjs` (TypeScript + React Hooks rules).
 
-## Status and known gaps
+## Browser regression tests
 
-- Verified on local Postgres 15 and the Expo web build on 11 Dec 2026: API suite 25/25, `npm run lint` clean, both typechecks clean, browser checks at 390/768/1440 px for guest search, listing detail, sign-in, shortlist, booking, owner dashboard/create, owner listing edit, owner plan, notifications, support, admin moderation, owner document review and stats.
-- Phase 4 moderation path checked against the running API: owner submits a listing with a photo, admin approves it, guest search returns it, and another owner gets 404 on it for both read and write.
-- Supabase project, Auth and Storage are not connected. The schema, policies and functions are written for Supabase Postgres but verified against local Postgres. Storage is a restricted local volume served from `/api/files`; swap in Supabase Storage before staging.
-- No Android SDK in this environment and `dl.google.com` is unreachable, so there is no APK/AAB and no device run. Android build checks are not run.
-- Owners can order photos, edit rooms and sharing prices, update availability and archive listings; edited content returns to moderation. Notifications cover moderation and booking events with read state and an unread badge.
-- Online payments and automatic plan activation are not enabled; visit requests and owner contact are the release features.
+Use a separate local PostgreSQL instance with a disposable database and upload directory. The tests create real accounts, listings, support tickets, visits and reviews. Run `npm run db:setup` only on that loopback database. For a second run, use `npm run db:seed:reset` there to restore the fixture accounts. It intentionally removes their demo history.
+
+1. Set `APP_ENV=local`, `PORT=3312`, `API_PORT=4312` and `CORS_ORIGINS=http://127.0.0.1:3312` for the preview process. Leave SMTP disabled for this test. Keep database credentials in the server environment only.
+2. Run `npm run web:build` and then `npm run dev`. If an export exists, the preview uses it until rebuilt.
+3. In a second terminal, set `E2E_DISPOSABLE=1`. Set `PW_CHANNEL=msedge` for installed Edge or install the Playwright browser using `npx playwright install chromium`. Run `npm run test:e2e`. Use `E2E_PORT` to override 3312.
+4. Stop the preview. Destroy disposable databases and uploads according to the local test policy. The API suite has a different reset target, `findnearpg_test`.
+
+## Release scope
+
+FindNearPG supports discovery, verified owner contact and visit requests. Plans are informational. Payments, automatic plan activation, push notifications and live chat are outside this release. The API handles authentication and serves photos from a restricted volume. See the [release checklist](docs/RELEASE.md) before using a shared environment.
 
 ## Product rules
 

@@ -1,10 +1,14 @@
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
 import multipart from '@fastify/multipart';
 import rateLimit from '@fastify/rate-limit';
 import { config } from './config.js';
+import { bearerToken, resolveSession } from './auth.js';
+import { withUser } from './db.js';
+import { PostgresRateLimitStore } from './rate-limit-store.js';
 import { ApiError } from './errors.js';
 import { adminRoutes } from './routes/admin.js';
 import { authRoutes } from './routes/auth.js';
@@ -23,10 +27,17 @@ const CONTENT_TYPES: Record<string, string> = {
 export function buildApp(): FastifyInstance {
   const app = Fastify({
     logger: config.isProduction || process.env.API_DEBUG === '1' ? { level: 'error' } : false,
-    bodyLimit: 6 * 1024 * 1024,
-    trustProxy: true,
+    genReqId: () => randomUUID(),
+    bodyLimit: 128 * 1024,
+    trustProxy: config.trustProxy?.length ? config.trustProxy : false,
+    requestTimeout: 30_000,
   });
 
+  app.addHook('onRequest', async (request, reply) => {
+    reply.header('cache-control', 'no-store')
+      .header('x-content-type-options', 'nosniff')
+      .header('x-request-id', request.id);
+  });
   app.register(cors, {
     origin: (origin, callback) => {
       if (!origin || config.corsOrigins.includes(origin)) return callback(null, true);
@@ -37,8 +48,9 @@ export function buildApp(): FastifyInstance {
   });
   app.register(multipart, { limits: { fileSize: 5 * 1024 * 1024, files: 1 } });
   app.register(rateLimit, {
-    max: config.isProduction ? 120 : 2000,
+    max: config.appEnv === 'local' ? 2000 : 180,
     timeWindow: '1 minute',
+    store: PostgresRateLimitStore,
   });
 
   app.setErrorHandler((error: FastifyError, request, reply) => {
@@ -64,44 +76,65 @@ export function buildApp(): FastifyInstance {
       '23505': [409, 'conflict'],
       '23503': [409, 'conflict'],
       '22P02': [400, 'validation'],
-      'LIMIT_FILE_SIZE': [400, 'validation'],
-      'FST_REQ_FILE_TOO_LARGE': [400, 'validation'],
+      LIMIT_FILE_SIZE: [400, 'validation'],
+      FST_REQ_FILE_TOO_LARGE: [400, 'validation'],
     };
-    const mapped = code ? pgMap[code] : undefined;
+    const mapped = code && Object.hasOwn(pgMap, code) ? pgMap[code] : undefined;
     if (mapped) {
       const message =
         code === 'LIMIT_FILE_SIZE' || code === 'FST_REQ_FILE_TOO_LARGE'
           ? 'Photos must be 5 MB or smaller'
-          : error.message;
+          : code?.startsWith('FN') || code === '22000'
+            ? error.message
+            : mapped[0] === 409
+              ? 'This change conflicts with existing data.'
+              : mapped[0] === 403
+                ? 'This action is not allowed.'
+                : 'Check the details you entered.';
       return reply.status(mapped[0]).send({ error: message, code: mapped[1] });
     }
-    request.log.error(error);
+    if (error.statusCode && error.statusCode >= 400 && error.statusCode < 500) {
+      const limited = error.statusCode === 429;
+      return reply.status(error.statusCode).send({
+        error: limited ? 'Too many requests. Try again shortly.' : 'Check the request and try again.',
+        code: limited ? 'rate_limited' : 'validation',
+      });
+    }
+    request.log.error({ code, route: request.routeOptions.url, type: error.name }, 'Request failed');
     return reply.status(500).send({
       error: 'Something went wrong on our side. Try again in a moment.',
       code: 'server_error',
     });
   });
 
-  app.setNotFoundHandler((request, reply) =>
-    reply.status(404).send({ error: `No route for ${request.method} ${request.url}`, code: 'not_found' }),
+  app.setNotFoundHandler((_request, reply) =>
+    reply
+      .status(404)
+      .send({ error: 'This endpoint was not found.', code: 'not_found' }),
   );
 
   app.get('/api/files/*', async (request, reply) => {
     const wildcard = (request.params as { '*': string })['*'] ?? '';
-    const safe = path.normalize(wildcard).replace(/^([./\\])+/, '');
+    const safe = wildcard;
     if (!/^[0-9a-f-]{36}\/[0-9a-f-]{36}\.(jpg|jpeg|png|webp)$/.test(safe)) {
       return reply.status(404).send({ error: 'Photo not found', code: 'not_found' });
     }
-    const absolute = path.join(config.uploadDir, safe);
-    if (!absolute.startsWith(config.uploadDir)) {
+    const user = await resolveSession(bearerToken(request));
+    const visible = await withUser({ userId: user?.id ?? null, role: user?.role ?? 'anon' }, (client) =>
+      client.query('select 1 from property_photos where property_id = $1 and storage_path = $2', [
+        safe.split('/')[0],
+        safe,
+      ]),
+    );
+    if (!visible.rowCount)
       return reply.status(404).send({ error: 'Photo not found', code: 'not_found' });
-    }
+    const absolute = path.join(config.uploadDir, safe);
     try {
       const file = await readFile(absolute);
       const ext = safe.split('.').pop() ?? 'jpg';
       return reply
         .header('content-type', CONTENT_TYPES[ext] ?? 'application/octet-stream')
-        .header('cache-control', 'public, max-age=86400')
+        .header('cache-control', user ? 'private, no-store' : 'public, max-age=300, must-revalidate')
         .send(file);
     } catch {
       return reply.status(404).send({ error: 'Photo not found', code: 'not_found' });

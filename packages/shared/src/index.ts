@@ -87,7 +87,7 @@ export const SUPPORT_CATEGORIES = ['account', 'listing', 'booking', 'payment', '
 // ---------------------------------------------------------------------------
 // Validation shared by the app (inline errors) and the API (server enforcement)
 // ---------------------------------------------------------------------------
-export const emailSchema = z.string().trim().toLowerCase().email('Enter a valid email address');
+export const emailSchema = z.string().trim().max(254).toLowerCase().email('Enter a valid email address');
 
 export const passwordSchema = z
   .string()
@@ -104,7 +104,7 @@ export type SignUpInput = z.infer<typeof signUpSchema>;
 
 export const signInSchema = z.object({
   email: emailSchema,
-  password: z.string().min(1, 'Enter your password'),
+  password: z.string().min(1, 'Enter your password').max(72),
 });
 
 export const otpRequestSchema = z.object({
@@ -131,6 +131,16 @@ export const profileUpdateSchema = z.object({
     .or(z.literal('')),
 });
 
+export const accountDeletionSchema = z.object({
+  password: z.string().min(1, 'Enter your password').max(72),
+  confirmation: z.literal('DELETE MY ACCOUNT'),
+});
+export type AccountDeletionInput = z.infer<typeof accountDeletionSchema>;
+
+export const accountDeletionStatusSchema = z.object({
+  requestId: z.string().uuid(),
+});
+
 export const searchParamsSchema = z.object({
   city: z.string().trim().max(60).optional(),
   area: z.string().trim().max(80).optional(),
@@ -149,6 +159,8 @@ export const roomTypeInputSchema = z.object({
   deposit: z.coerce.number().int().min(0).max(1000000).default(0),
   totalBeds: z.coerce.number().int().min(1).max(200),
   availableBeds: z.coerce.number().int().min(0).max(200),
+}).refine(room => room.availableBeds <= room.totalBeds, {
+  path: ['availableBeds'], message: 'Free beds cannot exceed total beds',
 });
 export type RoomTypeInput = z.infer<typeof roomTypeInputSchema>;
 
@@ -203,9 +215,9 @@ export type OwnerVerificationInput = z.infer<typeof ownerVerificationSchema>;
 export const bookingCreateSchema = z.object({
   propertyId: z.string().uuid(),
   roomTypeId: z.string().uuid(),
-  termsAccepted: z.literal(true, { errorMap: () => ({ message: 'Accept the visit terms' }) }),
+  termsAccepted: z.literal(true, { error: 'Accept the visit terms' }),
   message: z.string().trim().max(400).optional(),
-  visitAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Pick a visit date').optional(),
+  visitAt: z.iso.date('Pick a valid visit date').optional(),
 });
 export type BookingCreateInput = z.infer<typeof bookingCreateSchema>;
 
@@ -312,6 +324,7 @@ export type Booking = {
   tenantName?: string;
   tenantPhone?: string | null;
   hasReview: boolean;
+  isLive?: boolean;
 };
 
 export type Notification = {

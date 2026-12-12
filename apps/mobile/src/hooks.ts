@@ -63,7 +63,7 @@ export function useQuery<T>(run: (signal: AbortSignal) => Promise<T>, deps: unkn
     failed: false,
   });
   const [nonce, setNonce] = useState(0);
-  const [focusCount, setFocusCount] = useState(0);
+  const firstFocus = useRef(true);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -89,16 +89,15 @@ export function useQuery<T>(run: (signal: AbortSignal) => Promise<T>, deps: unkn
       controller.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [...deps, nonce, focusCount]);
+  }, [...deps, nonce]);
 
   const reload = useCallback(() => setNonce((value) => value + 1), []);
 
   useFocusEffect(
     useCallback(() => {
-      if (focusCount === 0) return;
-      setFocusCount((value) => value + 1);
-      return undefined;
-    }, [focusCount]),
+      if (firstFocus.current) firstFocus.current = false;
+      else reload();
+    }, [reload]),
   );
 
   return { ...state, reload, isAuthError: state.error !== null && state.failed };

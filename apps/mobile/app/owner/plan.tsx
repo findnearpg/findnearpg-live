@@ -3,32 +3,23 @@ import { useQuery } from '../../src/hooks';
 import { endpoints } from '../../src/api';
 import { inr } from '../../src/format';
 import { space } from '../../src/theme';
-import {
-  AppText,
-  Badge,
-  Button,
-  Card,
-  ErrorState,
-  LoadingList,
-  Notice,
-  Screen,
-} from '../../src/ui';
+import { AppText, Badge, Button, Card, ErrorState, LoadingList, Notice, Screen } from '../../src/ui';
 import { useAuth } from '../../src/auth';
 import { View } from 'react-native';
 
 export default function OwnerPlanScreen() {
-  const { user } = useAuth();
+  const { user, ready } = useAuth();
   const router = useRouter();
-  const ready = Boolean(user);
+
   const { data, loading, error, reload } = useQuery(
     (signal) => {
-      if (!ready) return Promise.reject(new Error('Signed out'));
+      if (user?.role !== 'owner') return Promise.resolve(null);
       return endpoints.plans(signal);
     },
     [user?.id],
   );
 
-  if (loading || (!ready && !error)) {
+  if (!ready) {
     return (
       <Screen title="Owner plans" back>
         <LoadingList rows={3} />
@@ -36,12 +27,16 @@ export default function OwnerPlanScreen() {
     );
   }
 
-  if (!user) {
+  if (user?.role !== 'owner') {
     return (
       <Screen title="Owner plans" back>
         <Notice tone="info" title="Sign in as an owner">
           Plans are for PG owners. Sign in with an owner account to see what each plan includes.
         </Notice>
+        <Button
+          label="Owner sign in"
+          onPress={() => router.push('/auth/sign-in?next=%2Fowner%2Fplan')}
+        />
       </Screen>
     );
   }
@@ -74,9 +69,8 @@ export default function OwnerPlanScreen() {
 
       {!data.paymentsEnabled ? (
         <Notice tone="info" title="Payments are not active yet">
-          Online payment and automatic plan activation are switched off in this release. Every
-          account currently runs on the free Listed plan. To change plan, contact support from the
-          Help screen.
+          Online payment and automatic plan activation are switched off in this release. Every account
+          currently runs on the free Listed plan. To change plan, contact support from the Help screen.
         </Notice>
       ) : null}
 
@@ -102,14 +96,12 @@ export default function OwnerPlanScreen() {
                 </AppText>
               ))}
             </View>
-            {!plan.isPurchasable ? (
-              <Badge label="Included in this release" tone="neutral" />
-            ) : null}
+            {!plan.isPurchasable ? <Badge label="Unavailable for purchase" tone="neutral" /> : null}
           </Card>
         ))}
       </View>
 
-      <Button label="Back to dashboard" variant="ghost" onPress={() => router.back()} />
+      <Button label="Back to dashboard" variant="ghost" onPress={() => router.replace('/owner')} />
       <View style={{ height: space.sm }} />
     </Screen>
   );

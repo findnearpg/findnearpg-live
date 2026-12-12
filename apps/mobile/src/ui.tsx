@@ -5,6 +5,9 @@ import {
   ActivityIndicator,
   Animated,
   Platform,
+  Image,
+  useWindowDimensions,
+  KeyboardAvoidingView,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -18,6 +21,20 @@ import type { TextInputProps } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Text } from 'react-native';
 import { colors, fonts, layout, radii, shadow, space, type } from './theme';
+import {
+  ArrowLeft,
+  House,
+  Search,
+  Heart,
+  CalendarDays,
+  CircleUserRound,
+  Building2,
+  Info,
+  TriangleAlert,
+  CircleCheck,
+  CircleAlert,
+} from './icons';
+import { useNotifications } from './notifications';
 import { useReducedMotion } from './hooks';
 import { signInPath, useAuth } from './auth';
 
@@ -26,7 +43,6 @@ type TextVariant = keyof typeof type | 'eyebrow' | 'label';
 type AppTextProps = {
   children: ReactNode;
   variant?: TextVariant;
-  serif?: boolean;
   muted?: boolean;
   bold?: boolean;
   center?: boolean;
@@ -41,7 +57,6 @@ type AppTextProps = {
 export function AppText({
   children,
   variant = 'body',
-  serif,
   muted,
   bold,
   center,
@@ -53,24 +68,21 @@ export function AppText({
   testID,
 }: AppTextProps) {
   const base = variant === 'eyebrow' || variant === 'label' ? type.caption : type[variant];
-  const useSerif =
-    serif ?? (variant === 'display' || variant === 'title' || variant === 'subtitle');
+  const title = ['display', 'title', 'subtitle'].includes(variant);
   const override: TextStyle = {};
   if (variant === 'eyebrow') {
     Object.assign(override, {
       textTransform: 'uppercase',
       letterSpacing: 1.4,
-      fontWeight: '700',
       color: colors.accentPressed,
-      fontFamily: fonts.text,
+      fontFamily: fonts.strong,
     });
   }
   if (variant === 'label') {
     Object.assign(override, {
-      letterSpacing: 0.6,
-      fontWeight: '600',
-      fontFamily: fonts.text,
-      color: colors.muted,
+      letterSpacing: 0,
+      fontFamily: fonts.strong,
+      color: colors.text,
     });
   }
   return (
@@ -85,8 +97,7 @@ export function AppText({
           lineHeight: base.lineHeight,
           letterSpacing: 'letterSpacing' in base ? base.letterSpacing : undefined,
           color: accent ? colors.accent : muted ? colors.muted : colors.text,
-          fontFamily: useSerif ? fonts.display : fonts.text,
-          fontWeight: bold ? '700' : variant === 'title' || variant === 'display' ? '600' : '400',
+          fontFamily: title ? fonts.display : bold ? fonts.strong : fonts.text,
         },
         center ? { textAlign: 'center' } : null,
         override,
@@ -112,6 +123,9 @@ export function focusRing(focused: boolean): ViewStyle | null {
 }
 
 type ButtonProps = {
+  icon?: ReactNode;
+  iconOnly?: boolean;
+  expanded?: boolean;
   label: string;
   onPress: () => void;
   variant?: 'primary' | 'secondary' | 'ghost' | 'danger';
@@ -124,6 +138,9 @@ type ButtonProps = {
 };
 
 export function Button({
+  icon,
+  iconOnly,
+  expanded,
   label,
   onPress,
   variant = 'primary',
@@ -151,14 +168,18 @@ export function Button({
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityHint={accessibilityHint}
-      accessibilityState={{ disabled: isDisabled, busy: loading }}
+      aria-busy={loading}
+      aria-expanded={expanded}
+      accessibilityState={{ disabled: isDisabled, busy: loading, expanded }}
       disabled={isDisabled}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
       onPress={onPress}
       style={({ pressed }) => [
         styles.button,
+        { gap: 8, flexShrink: 1 },
         size === 'small' ? styles.buttonSmall : null,
+        iconOnly ? { paddingHorizontal: 10, minWidth: 44 } : null,
         fullWidth ? { alignSelf: 'stretch' } : null,
         {
           backgroundColor: pressed && variant === 'primary' ? colors.accentPressed : palette.bg,
@@ -169,14 +190,19 @@ export function Button({
         focusRing(focused),
       ]}
     >
+      {!loading && icon}
       {loading ? (
-        <ActivityIndicator size="small" color={variant === 'primary' ? colors.onAccent : colors.accent} />
-      ) : (
+        <ActivityIndicator
+          size="small"
+          color={variant === 'primary' ? colors.onAccent : colors.accent}
+        />
+      ) : iconOnly ? null : (
         <Text
           style={{
             color: palette.text,
-            fontFamily: fonts.text,
-            fontWeight: '600',
+            fontFamily: fonts.strong,
+            flexShrink: 1,
+            textAlign: 'center',
             fontSize: size === 'small' ? 14 : 16,
           }}
         >
@@ -194,12 +220,30 @@ type ChipProps = {
   accessibilityHint?: string;
 };
 
+export function ConfirmButton({ confirmLabel, ...props }: ButtonProps & { confirmLabel: string }) {
+  const [confirming, setConfirming] = useState(false);
+  if (!confirming) return <Button {...props} onPress={() => setConfirming(true)} />;
+  return (
+    <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+      <Button
+        {...props}
+        label={confirmLabel}
+        onPress={() => {
+          setConfirming(false);
+          props.onPress();
+        }}
+      />
+      <Button size="small" label="Go back" variant="secondary" onPress={() => setConfirming(false)} />
+    </View>
+  );
+}
+
 export function Chip({ label, selected = false, onPress, accessibilityHint }: ChipProps) {
   const [focused, setFocused] = useState(false);
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityState={{ selected }}
+      aria-pressed={selected}
       accessibilityLabel={label}
       accessibilityHint={accessibilityHint}
       onFocus={() => setFocused(true)}
@@ -218,8 +262,8 @@ export function Chip({ label, selected = false, onPress, accessibilityHint }: Ch
       <Text
         style={{
           color: selected ? colors.accentPressed : colors.text,
-          fontWeight: selected ? '700' : '500',
-          fontFamily: fonts.text,
+
+          fontFamily: selected ? fonts.strong : fonts.medium,
           fontSize: 14,
         }}
       >
@@ -267,9 +311,9 @@ export function Segmented<T extends string>({
               style={{
                 color: selected ? colors.onAccent : colors.text,
                 fontSize: 14,
-                fontWeight: selected ? '700' : '500',
+
                 textAlign: 'center',
-                fontFamily: fonts.text,
+                fontFamily: selected ? fonts.strong : fonts.medium,
               }}
             >
               {option.label}
@@ -297,9 +341,7 @@ export function Badge({
   }[tone];
   return (
     <View style={[styles.badge, { backgroundColor: palette.bg }]}>
-      <Text style={{ color: palette.fg, fontSize: 12, fontWeight: '700', letterSpacing: 0.2 }}>
-        {label}
-      </Text>
+      <Text style={{ color: palette.fg, fontSize: 12, fontFamily: fonts.strong }}>{label}</Text>
     </View>
   );
 }
@@ -341,23 +383,33 @@ export function Notice({
   action?: ReactNode;
 }) {
   const palette = {
-    info: { bg: colors.surfaceAlt, border: colors.border, fg: colors.text },
+    info: { bg: colors.infoSoft, border: colors.border, fg: colors.info },
     success: { bg: colors.successSoft, border: '#B7D2C1', fg: colors.success },
     warning: { bg: colors.warningSoft, border: '#E4CF9B', fg: colors.warning },
     danger: { bg: colors.dangerSoft, border: '#E7BDB6', fg: colors.danger },
   }[tone];
+  const Icon = { info: Info, warning: TriangleAlert, success: CircleCheck, danger: CircleAlert }[tone];
   return (
     <View
       accessibilityRole="alert"
       style={[styles.notice, { backgroundColor: palette.bg, borderColor: palette.border }]}
     >
-      {title ? (
-        <Text style={{ color: palette.fg, fontWeight: '700', fontSize: 14, marginBottom: 2 }}>
-          {title}
-        </Text>
-      ) : null}
-      <Text style={{ color: palette.fg, fontSize: 14, lineHeight: 20 }}>{children}</Text>
-      {action ? <View style={{ marginTop: space.sm }}>{action}</View> : null}
+      <View style={{ flexDirection: 'row', gap: 10 }}>
+        <Icon size={18} color={palette.fg} />
+        <View style={{ flex: 1, gap: 5 }}>
+          {title ? (
+            <Text style={{ color: palette.fg, fontFamily: fonts.strong, fontSize: 14 }}>{title}</Text>
+          ) : null}
+          {Array.isArray(children) || typeof children !== 'object' ? (
+            <Text style={{ color: palette.fg, fontFamily: fonts.text, fontSize: 14, lineHeight: 21 }}>
+              {children}
+            </Text>
+          ) : (
+            children
+          )}
+          {action}
+        </View>
+      </View>
     </View>
   );
 }
@@ -375,8 +427,8 @@ export function Field({ label, hint, error, required, style, ...inputProps }: Fi
     <View style={{ gap: 6 }}>
       <Text
         style={{
-          fontSize: 13,
-          fontWeight: '600',
+          fontSize: 14,
+          fontFamily: fonts.strong,
           color: colors.text,
           letterSpacing: 0.2,
         }}
@@ -386,7 +438,9 @@ export function Field({ label, hint, error, required, style, ...inputProps }: Fi
       </Text>
       {hint ? <Text style={{ fontSize: 12.5, color: colors.muted }}>{hint}</Text> : null}
       <TextInput
+        {...inputProps}
         accessibilityLabel={label}
+        aria-invalid={!!error}
         placeholderTextColor={colors.muted}
         onFocus={(event) => {
           setFocused(true);
@@ -396,7 +450,6 @@ export function Field({ label, hint, error, required, style, ...inputProps }: Fi
           setFocused(false);
           inputProps.onBlur?.(event);
         }}
-        {...inputProps}
         style={[
           styles.input,
           style,
@@ -453,6 +506,8 @@ export function SessionExpiredNotice() {
 }
 
 export function Screen({
+  wide = false,
+  bleed = false,
   children,
   title,
   back = false,
@@ -465,12 +520,33 @@ export function Screen({
   back?: boolean;
   actions?: ReactNode;
   scroll?: boolean;
+  wide?: boolean;
+  bleed?: boolean;
   testID?: string;
 }) {
   const router = useRouter();
   const [focused, setFocused] = useState(false);
+  const path = usePathname();
+  const { width } = useWindowDimensions();
+  const desktop = width >= 900;
+  const maxWidth = wide
+    ? layout.maxWidth
+    : path.startsWith('/auth') || path === '/account'
+      ? layout.form
+      : layout.reading;
+  useEffect(() => {
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      document.title = (title || 'Paying guest rooms in Bengaluru') + ' | FindNearPG';
+    }
+  }, [title, path]);
   const content = (
-    <View style={styles.content}>
+    <View
+      style={[
+        styles.content,
+        { maxWidth, paddingHorizontal: width < 380 ? 14 : layout.gutter },
+        bleed && { maxWidth: '100%', paddingHorizontal: 0, paddingTop: 0, gap: 0 },
+      ]}
+    >
       {title || back ? (
         <View style={styles.bar}>
           {back ? (
@@ -486,8 +562,7 @@ export function Screen({
                 focusRing(focused),
               ]}
             >
-              <Text style={{ color: colors.text, fontSize: 18, lineHeight: 20 }}>‹</Text>
-              <Text style={{ color: colors.text, fontSize: 14, fontWeight: '600' }}>Back</Text>
+              <ArrowLeft size={19} color={colors.heading} />
             </Pressable>
           ) : null}
           {title ? (
@@ -505,46 +580,146 @@ export function Screen({
   );
 
   return (
-    <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']} testID={testID}>
-      {scroll ? (
-        <ScrollView
-          contentContainerStyle={styles.scrollContent}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-        >
-          {content}
-        </ScrollView>
-      ) : (
-        <View style={{ flex: 1 }}>{content}</View>
-      )}
+    <SafeAreaView
+      style={styles.safe}
+      edges={back ? ['top', 'left', 'right', 'bottom'] : ['top', 'left', 'right']}
+      testID={testID}
+    >
+      {desktop || bleed ? <Header desktop={desktop} /> : null}
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        {scroll ? (
+          <ScrollView
+            contentContainerStyle={styles.scrollContent}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={Platform.OS === 'web'}
+          >
+            {content}
+          </ScrollView>
+        ) : (
+          <View style={{ flex: 1 }}>{content}</View>
+        )}
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
 
 export function BrandMark({ compact = false }: { compact?: boolean }) {
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+      <Image
+        accessibilityLabel="FindNearPG"
+        source={require('../assets/favicon.png')}
+        style={{ width: compact ? 29 : 34, height: compact ? 29 : 34 }}
+      />
       <Text
-        accessibilityRole="header"
         style={{
           fontFamily: fonts.display,
-          fontSize: compact ? 20 : 22,
-          fontWeight: '700',
+          fontSize: compact ? 19 : 23,
+          letterSpacing: -0.9,
           color: colors.heading,
-          letterSpacing: -0.3,
         }}
       >
-        FindNearPG
+        FindNear<Text style={{ color: colors.accent }}>PG</Text>
       </Text>
+    </View>
+  );
+}
+
+const destinations = [
+  ['Home', '/', House],
+  ['Search', '/search', Search],
+  ['Saved', '/saved', Heart],
+  ['Bookings', '/bookings', CalendarDays],
+] as const;
+function Header({ desktop }: { desktop: boolean }) {
+  const { user } = useAuth();
+  const { unread } = useNotifications();
+  const pathname = usePathname();
+  const router = useRouter();
+  const { width } = useWindowDimensions();
+  const owner = user?.role === 'owner';
+  return (
+    <View
+      style={{ backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border }}
+    >
       <View
         style={{
-          width: 7,
-          height: 7,
-          borderRadius: 4,
-          backgroundColor: colors.accent,
-          transform: [{ translateY: -2 }],
+          width: '100%',
+          maxWidth: layout.maxWidth,
+          alignSelf: 'center',
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          minHeight: desktop ? 76 : 64,
+          paddingHorizontal: width < 380 ? 14 : 20,
         }}
-      />
+      >
+        <Pressable
+          accessibilityRole="link"
+          accessibilityLabel="FindNearPG home"
+          onPress={() => router.navigate('/')}
+        >
+          <BrandMark compact={!desktop} />
+        </Pressable>
+        {desktop && (
+          <View
+            accessibilityRole="navigation"
+            style={{ flexDirection: 'row', gap: width > 1080 ? 28 : 14 }}
+          >
+            {destinations.map(([label, path, Icon]) => {
+              const active = pathname === path;
+              return (
+                <Pressable
+                  key={path}
+                  accessibilityRole="link"
+                  accessibilityLabel={label}
+                  onPress={() => router.navigate(path)}
+                  style={({ pressed }) => ({
+                    minHeight: 76,
+                    alignItems: 'center',
+                    flexDirection: 'row',
+                    gap: 7,
+                    paddingTop: 3,
+                    borderBottomWidth: 3,
+                    borderBottomColor: active ? colors.accent : 'transparent',
+                    opacity: pressed ? 0.65 : 1,
+                  })}
+                >
+                  <Icon size={18} color={active ? colors.accent : colors.muted} strokeWidth={1.9} />
+                  <AppText variant="small" bold accent={active}>
+                    {label}
+                  </AppText>
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: width > 1024 ? 22 : 10 }}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() =>
+              router.push(
+                owner ? '/owner' : user?.role === 'admin' ? '/admin' : '/auth/sign-up?role=owner',
+              )
+            }
+            style={{ alignItems: 'center', flexDirection: 'row', gap: 6, minHeight: 44 }}
+          >
+            {width > 355 && <Building2 size={17} color={colors.accent} />}
+            <AppText bold accent variant="small">
+              {owner ? 'Dashboard' : user?.role === 'admin' ? 'Moderation' : 'List your PG'}
+            </AppText>
+          </Pressable>
+          {desktop && (
+            <Button
+              variant="secondary"
+              size="small"
+              label={user ? 'Account' + (unread ? ' (' + unread + ')' : '') : 'Sign in'}
+              icon={<CircleUserRound size={18} color={colors.text} />}
+              onPress={() => router.push(user ? '/account' : '/auth/sign-in')}
+            />
+          )}
+        </View>
+      </View>
     </View>
   );
 }
@@ -642,7 +817,7 @@ export function ErrorState({
   onRetry: () => void;
 }) {
   return (
-    <View style={styles.stateBlock}>
+    <View style={styles.stateBlock} accessibilityRole="alert">
       <AppText variant="subtitle">{title}</AppText>
       <AppText muted>{message}</AppText>
       <View style={{ marginTop: space.sm }}>
@@ -679,25 +854,25 @@ const styles = StyleSheet.create({
   scrollContent: { paddingBottom: space.xxxl, flexGrow: 1 },
   content: {
     width: '100%',
-    maxWidth: layout.maxWidth,
+
     alignSelf: 'center',
     paddingHorizontal: layout.gutter,
-    paddingTop: space.md,
+    paddingTop: space.lg,
     gap: space.lg,
   },
-  bar: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 40 },
+  bar: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44 },
   backButton: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    minHeight: 40,
-    paddingHorizontal: 10,
-    borderRadius: radii.pill,
+    minHeight: 44,
+    paddingHorizontal: 11,
+    borderRadius: radii.sm,
     borderWidth: 1,
   },
   button: {
     minHeight: layout.touch,
-    paddingHorizontal: 20,
+    paddingHorizontal: 18,
     paddingVertical: 12,
     borderRadius: radii.md,
     borderWidth: 1,
@@ -705,9 +880,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     flexDirection: 'row',
   },
-  buttonSmall: { minHeight: 40, paddingVertical: 8, paddingHorizontal: 14 },
+  buttonSmall: { minHeight: 44, paddingVertical: 8, paddingHorizontal: 14 },
   chip: {
-    minHeight: 40,
+    maxWidth: '100%',
+    minHeight: 44,
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: radii.pill,
@@ -724,17 +900,17 @@ const styles = StyleSheet.create({
   },
   segment: {
     flex: 1,
-    minHeight: 40,
+    minHeight: 44,
     borderRadius: radii.sm,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 6,
+    paddingHorizontal: 2,
   },
   badge: {
     paddingHorizontal: 8,
     paddingVertical: 3,
-    borderRadius: radii.pill,
+    borderRadius: 6,
     alignSelf: 'flex-start',
   },
   card: {

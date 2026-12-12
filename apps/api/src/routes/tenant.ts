@@ -1,12 +1,8 @@
 import type { FastifyInstance } from 'fastify';
-import {
-  bookingCreateSchema,
-  reviewCreateSchema,
-  type Paginated,
-} from '@findnearpg/shared';
+import { bookingCreateSchema, reviewCreateSchema, type Paginated } from '@findnearpg/shared';
 import { requireUser } from '../auth.js';
-import { query, withUser } from '../db.js';
-import { notFound } from '../errors.js';
+import { withUser } from '../db.js';
+import { badRequest, notFound } from '../errors.js';
 import { iso, parse } from '../http.js';
 import {
   BOOKING_FIELDS,
@@ -75,6 +71,12 @@ export async function tenantRoutes(app: FastifyInstance) {
   app.post('/bookings', async (request) => {
     const user = await requireUser(request);
     const input = parse(bookingCreateSchema, request.body);
+    if (
+      input.visitAt &&
+      input.visitAt < new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10)
+    ) {
+      throw badRequest('Choose a visit date today or later.');
+    }
     const bookingId = await withUser({ userId: user.id, role: user.role }, async (client) => {
       const created = await client.query<{ id: string }>(
         `select (fn_create_booking($1, $2, $3, $4, $5)).id`,
@@ -97,11 +99,7 @@ export async function tenantRoutes(app: FastifyInstance) {
   app.get('/me/bookings', async (request) => {
     const user = await requireUser(request);
     const rows = await withUser({ userId: user.id, role: user.role }, async (client) =>
-      client.query<BookingRow>(
-        `select ${BOOKING_FIELDS} ${BOOKING_FROM}
-         where b.tenant_id = $1 order by b.created_at desc`,
-        [user.id],
-      ),
+      client.query<BookingRow>('select * from fn_my_bookings()'),
     );
     return { items: rows.rows.map(mapBooking) } satisfies { items: ReturnType<typeof mapBooking>[] };
   });
@@ -119,10 +117,11 @@ export async function tenantRoutes(app: FastifyInstance) {
     const user = await requireUser(request);
     const input = parse(reviewCreateSchema, request.body);
     const review = await withUser({ userId: user.id, role: user.role }, async (client) => {
-      const created = await client.query<{ id: string }>(
-        'select (fn_create_review($1, $2, $3)).id',
-        [input.bookingId, input.rating, input.body],
-      );
+      const created = await client.query<{ id: string }>('select (fn_create_review($1, $2, $3)).id', [
+        input.bookingId,
+        input.rating,
+        input.body,
+      ]);
       return created.rows[0]!;
     });
     return { ok: true, reviewId: review.id };
@@ -131,7 +130,13 @@ export async function tenantRoutes(app: FastifyInstance) {
   app.get('/me/reviews', async (request) => {
     const user = await requireUser(request);
     const rows = await withUser({ userId: user.id, role: user.role }, async (client) =>
-      client.query<{ id: string; rating: number; body: string; created_at: Date; property_title: string }>(
+      client.query<{
+        id: string;
+        rating: number;
+        body: string;
+        created_at: Date;
+        property_title: string;
+      }>(
         `select rv.id, rv.rating, rv.body, rv.created_at, p.title as property_title
          from reviews rv join properties p on p.id = rv.property_id
          where rv.tenant_id = $1 order by rv.created_at desc`,
@@ -159,10 +164,11 @@ export async function tenantRoutes(app: FastifyInstance) {
         body: string;
         entity_type: string | null;
         entity_id: string | null;
+        unread: number;
         read_at: Date | null;
         created_at: Date;
       }>(
-        `select id, kind, title, body, entity_type, entity_id, read_at, created_at
+        `select id, kind, title, body, entity_type, entity_id, read_at, created_at, (count(*) filter (where read_at is null) over ())::int as unread
          from notifications where user_id = $1 order by created_at desc limit 100`,
         [user.id],
       ),
@@ -178,7 +184,7 @@ export async function tenantRoutes(app: FastifyInstance) {
         readAt: iso(row.read_at),
         createdAt: iso(row.created_at) ?? new Date().toISOString(),
       })),
-      unread: rows.rows.filter((row) => !row.read_at).length,
+      unread: rows.rows[0]?.unread ?? 0,
     } satisfies { items: unknown[]; unread: number };
   });
 
@@ -207,14 +213,16 @@ export async function tenantRoutes(app: FastifyInstance) {
 
   app.get('/me/summary', async (request) => {
     const user = await requireUser(request);
-    const rows = await query<{ saved: string; active: string; unread: string }>(
+    const rows = await withUser({ userId: user.id, role: user.role }, async (client) => (
+      await client.query<{ saved: string; active: string; unread: string }>(
       `select
         (select count(*)::text from shortlists where tenant_id = $1) as saved,
         (select count(*)::text from booking_requests where tenant_id = $1 and status in ('requested','accepted')) as active,
         (select count(*)::text from notifications where user_id = $1 and read_at is null) as unread
       `,
-      [user.id],
-    );
+        [user.id],
+      )
+    ).rows);
     const row = rows[0]!;
     return {
       saved: Number(row.saved),

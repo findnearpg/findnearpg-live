@@ -16,8 +16,18 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
 const mobileDir = path.join(root, 'apps', 'mobile');
-const apiDir = path.join(root, 'apps', 'api');
+for (const name of ['.env.local', '.env']) {
+  const file = path.join(root, name);
+  if (existsSync(file)) process.loadEnvFile(file);
+}
 const distDir = path.join(mobileDir, 'dist');
+
+function npmCliArgs(args) {
+  if (!process.env.npm_execpath) {
+    throw new Error('Run this server with `npm run dev` so npm can resolve workspace commands.');
+  }
+  return [process.env.npm_execpath, ...args];
+}
 
 const PORT = Number(process.env.PORT ?? 3000);
 const API_PORT = Number(process.env.API_PORT ?? 4000);
@@ -36,17 +46,35 @@ const MIME = {
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
   '.ttf': 'font/ttf',
+  '.otf': 'font/otf',
   '.map': 'application/json; charset=utf-8',
   '.txt': 'text/plain; charset=utf-8',
 };
 
 function buildWeb() {
   console.log('[web] building Expo web export…');
-  const result = spawnSync('npx', ['expo', 'export', '--platform', 'web', '--output-dir', 'dist'], {
-    cwd: mobileDir,
-    stdio: 'inherit',
-    env: { ...process.env, EXPO_PUBLIC_API_URL: '' },
-  });
+  const env = { ...process.env, EXPO_PUBLIC_API_URL: '' };
+  for (const key of [
+    'DATABASE_URL',
+    'APP_DATABASE_URL',
+    'APP_DATABASE_PASSWORD',
+    'SUPABASE_DB_PASSWORD',
+    'TEST_DATABASE_URL',
+    'TEST_APP_DATABASE_URL',
+    'AUTH_SECRET',
+    'SMTP_URL',
+  ]) {
+    delete env[key];
+  }
+  const result = spawnSync(
+    process.execPath,
+    npmCliArgs(['run', 'web:build', '--workspace=@findnearpg/mobile']),
+    {
+      cwd: root,
+      stdio: 'inherit',
+      env,
+    },
+  );
   if (result.status !== 0) {
     console.error('[web] expo export failed');
     process.exit(result.status ?? 1);
@@ -56,10 +84,11 @@ function buildWeb() {
 function apiIsUp() {
   return new Promise((resolve) => {
     const req = httpRequest(
-      { host: '127.0.0.1', port: API_PORT, path: '/api/health', method: 'GET', timeout: 800 },
+      // The first health check opens a TLS connection and verifies the database role.
+      { host: '127.0.0.1', port: API_PORT, path: '/api/health', method: 'GET', timeout: 15_000 },
       (res) => {
         res.resume();
-        resolve(true);
+        resolve(res.statusCode === 200);
       },
     );
     req.on('error', () => resolve(false));
@@ -77,51 +106,81 @@ async function ensureApi() {
     return null;
   }
   console.log(`[api] starting on ${API_PORT}…`);
-  const child = spawn('npx', ['tsx', 'src/server.ts'], {
-    cwd: apiDir,
+  const child = spawn(process.execPath, npmCliArgs(['run', 'start', '--workspace=@findnearpg/api']), {
+    cwd: root,
     stdio: 'inherit',
     env: { ...process.env, API_PORT: String(API_PORT) },
   });
-  await new Promise((resolve) => setTimeout(resolve, 1500));
-  return child;
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline && child.exitCode === null) {
+    if (await apiIsUp()) return child;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  child.kill();
+  throw new Error('Local API failed its health check. Check PostgreSQL and API configuration.');
 }
 
-async function serveFile(res, filePath) {
+async function serveFile(req, res, filePath) {
   const extension = path.extname(filePath).toLowerCase();
-  const info = await stat(filePath);
+  const encoded =
+    extension === '.js' &&
+    /(?:^|,)\s*br\s*(?:,|$)/i.test(req.headers['accept-encoding'] ?? '') &&
+    existsSync(filePath + '.br');
+  const source = encoded ? filePath + '.br' : filePath;
+  const info = await stat(source);
+  if (extension === '.js') res.setHeader('Vary', 'Accept-Encoding');
+  if (encoded) res.setHeader('Content-Encoding', 'br');
   res.writeHead(200, {
     'content-type': MIME[extension] ?? 'application/octet-stream',
     'content-length': info.size,
-    'cache-control': extension === '.html' ? 'no-cache' : 'public, max-age=3600',
+    'cache-control':
+      extension === '.html'
+        ? 'no-cache'
+        : /[a-f\d]{32}\.[a-z0-9]+$/.test(filePath)
+          ? 'public, max-age=31536000, immutable'
+          : 'public, max-age=3600',
   });
-  createReadStream(filePath).pipe(res);
+  if (req.method === 'HEAD') return res.end();
+  createReadStream(source)
+    .on('error', () => res.destroy())
+    .pipe(res);
 }
 
 async function handleStatic(req, res) {
-  const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
-  const decoded = decodeURIComponent(url.pathname);
+  let decoded;
+  try {
+    decoded = decodeURIComponent(new URL(req.url ?? '/', 'http://localhost').pathname);
+  } catch {
+    res.writeHead(400).end('Invalid path');
+    return;
+  }
+  if (decoded.includes('\\') || decoded.includes(':') || decoded.includes('\0')) {
+    res.writeHead(400).end('Invalid path');
+    return;
+  }
   const candidate = path.normalize(path.join(distDir, decoded));
-  if (!candidate.startsWith(distDir)) {
+  const relative = path.relative(distDir, candidate);
+  if (relative.startsWith('..') || path.isAbsolute(relative)) {
     res.writeHead(403).end('Forbidden');
     return;
   }
   if (existsSync(candidate)) {
     const info = await stat(candidate);
     if (info.isFile()) {
-      if (candidate.endsWith('.js') && req.method === 'HEAD') {
-        res.writeHead(200).end();
-        return;
-      }
-      await serveFile(res, candidate);
+      await serveFile(req, res, candidate);
       return;
     }
+  }
+  if (decoded.startsWith('/_expo/') || decoded.startsWith('/assets/')) {
+    res.writeHead(404).end('Missing asset');
+    return;
   }
   const index = path.join(distDir, 'index.html');
   if (!existsSync(index)) {
     res.writeHead(503, { 'content-type': 'text/plain' }).end('Web build missing');
     return;
   }
-  await serveFile(res, index);
+  await serveFile(req, res, index);
 }
 
 function proxyApi(req, res) {
@@ -130,6 +189,7 @@ function proxyApi(req, res) {
       host: '127.0.0.1',
       port: API_PORT,
       path: req.url,
+      timeout: 30_000,
       method: req.method,
       headers: { ...req.headers, host: `127.0.0.1:${API_PORT}` },
     },
@@ -138,7 +198,12 @@ function proxyApi(req, res) {
       upstreamRes.pipe(res);
     },
   );
+  upstream.on('timeout', () => upstream.destroy());
   upstream.on('error', () => {
+    if (res.headersSent) {
+      res.destroy();
+      return;
+    }
     res.writeHead(502, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ error: 'The API is not reachable. Start it with npm run api.' }));
   });
@@ -152,7 +217,13 @@ if (!existsSync(path.join(distDir, 'index.html'))) {
 const apiChild = await ensureApi();
 
 const server = createServer((req, res) => {
-  const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' blob: data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+  );
+  const pathname = req.url?.split('?')[0] || '/';
   if (pathname === '/api' || pathname.startsWith('/api/')) {
     proxyApi(req, res);
     return;
@@ -163,7 +234,7 @@ const server = createServer((req, res) => {
   });
 });
 
-server.listen(PORT, '0.0.0.0', () => {
+server.listen(PORT, process.env.WEB_HOST ?? '127.0.0.1', () => {
   console.log(`[web] FindNearPG on http://localhost:${PORT} (API proxied at /api)`);
 });
 

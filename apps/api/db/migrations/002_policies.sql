@@ -14,7 +14,7 @@ $$;
 
 -- Security definer so policies on app_users never recurse.
 create or replace function is_admin() returns boolean
-language sql stable security definer set search_path = public, pg_temp as $$
+language sql stable security definer set search_path from current as $$
   select exists (
     select 1 from app_users
     where id = current_app_user() and role = 'admin'
@@ -177,8 +177,6 @@ grant update (status) on support_requests to findnearpg_api;
 grant update (read_at) on notifications to findnearpg_api;
 grant select on auth_sessions to findnearpg_api;
 grant delete on auth_sessions to findnearpg_api;
-
-grant execute on all functions in schema public to findnearpg_api;
 
 -- ---------------------------------------------------------------------------
 -- Policies

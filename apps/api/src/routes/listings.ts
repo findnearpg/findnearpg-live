@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { searchParamsSchema, type Paginated } from '@findnearpg/shared';
 import { bearerToken, resolveSession } from '../auth.js';
-import { query, withUser, type SessionContext } from '../db.js';
+import { withUser, type SessionContext } from '../db.js';
 import { notFound } from '../errors.js';
 import { parse } from '../http.js';
 import {
@@ -55,12 +55,12 @@ export async function listingRoutes(app: FastifyInstance) {
     const rows = await withUser(ctx, async (client) => {
       const list = await client.query<ListingRow>(
         `select ${LISTING_FIELDS} ${LISTING_FROM} ${where}
-         order by ${orderBy}
+         order by ${orderBy}, p.id
          limit $5 offset $6`,
         [...filters, params.pageSize, (params.page - 1) * params.pageSize],
       );
       const total = await client.query<{ count: string }>(
-        `select count(*)::text as count ${LISTING_FROM} ${where}`,
+        `select count(*)::text as count from properties p ${where} and exists (select 1 from room_types r where r.property_id = p.id)`,
         filters,
       );
       return { items: list.rows, total: Number(total.rows[0]?.count ?? 0) };
@@ -135,7 +135,10 @@ export async function listingRoutes(app: FastifyInstance) {
   });
 
   app.get('/health', async () => {
-    const rows = await query<{ ok: number }>('select 1 as ok');
-    return { ok: rows[0]?.ok === 1, env: process.env.APP_ENV ?? 'local' };
+    // A database login alone doesn't guarantee migrations and role grants are ready.
+    await withUser({ userId: null, role: 'anon' }, (client) =>
+      client.query('select id from properties limit 0'),
+    );
+    return { ok: true, env: process.env.APP_ENV ?? 'local' };
   });
 }

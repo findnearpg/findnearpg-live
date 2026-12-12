@@ -3,23 +3,15 @@ import { passwordRecoverySchema } from '@findnearpg/shared';
 import { useState } from 'react';
 import { View } from 'react-native';
 import { endpoints, errorMessage, retryAfterSeconds } from '../../src/api';
-import { useAuth } from '../../src/auth';
+import { returnPath, useAuth } from '../../src/auth';
 import { codeFailure, useCooldown } from '../../src/hooks';
 import { space } from '../../src/theme';
-import {
-  AppText,
-  BrandMark,
-  Button,
-  Card,
-  Field,
-  Notice,
-  Screen,
-} from '../../src/ui';
+import { AppText, BrandMark, Button, Card, Field, Notice, Screen } from '../../src/ui';
 
 export default function RecoverScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ email?: string; next?: string }>();
-  const next = typeof params.next === 'string' && params.next.startsWith('/') ? params.next : null;
+  const next = returnPath(params.next);
   const { recover } = useAuth();
 
   const [step, setStep] = useState<'request' | 'reset'>(params.email ? 'reset' : 'request');
@@ -64,7 +56,11 @@ export default function RecoverScreen() {
   const resetPassword = async () => {
     setError(null);
     setCodeExpired(false);
-    const parsed = passwordRecoverySchema.safeParse({ email: email.trim(), code: code.trim(), password });
+    const parsed = passwordRecoverySchema.safeParse({
+      email: email.trim(),
+      code: code.trim(),
+      password,
+    });
     if (!parsed.success) {
       setError(parsed.error.issues[0]?.message ?? 'Check the code and password.');
       return;
@@ -155,7 +151,12 @@ export default function RecoverScreen() {
               onPress={resetPassword}
               loading={busy}
             />
-            <Button label={resendLabel} variant="secondary" onPress={request} disabled={cooldown.seconds > 0} />
+            <Button
+              label={resendLabel}
+              variant="secondary"
+              onPress={request}
+              disabled={cooldown.seconds > 0}
+            />
           </>
         )}
         {codeExpired ? (
@@ -173,8 +174,7 @@ export default function RecoverScreen() {
       />
       <View style={{ height: space.sm }} />
       <AppText muted center style={{ fontSize: 12.5 }}>
-        Reset codes work once and expire after ten minutes. If the code has expired, request a new
-        one.
+        Reset codes work once and expire after ten minutes. If the code has expired, request a new one.
       </AppText>
     </Screen>
   );

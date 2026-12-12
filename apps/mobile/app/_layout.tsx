@@ -1,3 +1,6 @@
+import { useFonts } from 'expo-font';
+import { brandFonts } from '../src/brand-fonts';
+import { useReducedMotion } from '../src/hooks';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -7,6 +10,9 @@ import { SearchProvider } from '../src/search-state';
 import { colors } from '../src/theme';
 
 export default function RootLayout() {
+  const [loaded, error] = useFonts(brandFonts);
+  const reduced = useReducedMotion();
+  if (!loaded && !error) return null;
   return (
     <SafeAreaProvider>
       <AuthProvider>
@@ -17,7 +23,7 @@ export default function RootLayout() {
               screenOptions={{
                 headerShown: false,
                 contentStyle: { backgroundColor: colors.bg },
-                animation: 'fade',
+                animation: reduced ? 'none' : 'fade',
               }}
             />
           </SearchProvider>

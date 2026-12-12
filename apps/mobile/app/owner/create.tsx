@@ -1,44 +1,25 @@
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
-import { AMENITIES, FOOD_POLICIES, GENDER_POLICIES, propertyInputSchema, roomTypeInputSchema } from '@findnearpg/shared';
+import {
+  AMENITIES,
+  FOOD_POLICIES,
+  GENDER_POLICIES,
+  propertyInputSchema,
+  roomTypeInputSchema,
+} from '@findnearpg/shared';
 import type { FoodPolicy, GenderPolicy } from '@findnearpg/shared';
 import { useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { View } from 'react-native';
 import { endpoints, errorMessage } from '../../src/api';
 import { useAuth, signInPath } from '../../src/auth';
 import { foodLabel, genderLabel } from '../../src/format';
 import { space } from '../../src/theme';
-import {
-  AppText,
-  Button,
-  Card,
-  Chip,
-  Field,
-  Notice,
-  Screen,
-  Segmented,
-} from '../../src/ui';
+import { AppText, Button, Card, Chip, Field, Notice, Screen, Segmented } from '../../src/ui';
 
-type RoomDraft = {
-  name: string;
-  sharing: string;
-  monthlyRent: string;
-  deposit: string;
-  totalBeds: string;
-  availableBeds: string;
-};
+import { RoomFields, blankRoom, type RoomDraft } from '../../src/RoomFields';
 
 type PickedPhoto = { uri: string; name: string; type: string; size: number };
-
-const blankRoom = (index: number): RoomDraft => ({
-  name: index === 0 ? 'Single sharing' : 'Double sharing',
-  sharing: index === 0 ? '1' : '2',
-  monthlyRent: index === 0 ? '12000' : '8500',
-  deposit: index === 0 ? '12000' : '8500',
-  totalBeds: '4',
-  availableBeds: '2',
-});
 
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 
@@ -53,30 +34,28 @@ export default function CreateListingScreen() {
   const [area, setArea] = useState('');
   const [gender, setGender] = useState<GenderPolicy>('coed');
   const [food, setFood] = useState<FoodPolicy>('both');
-  const [amenities, setAmenities] = useState<string[]>(['WiFi', 'Meals']);
+  const [amenities, setAmenities] = useState<string[]>([]);
   const [rooms, setRooms] = useState<RoomDraft[]>([blankRoom(0)]);
   const [photos, setPhotos] = useState<PickedPhoto[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [created, setCreated] = useState<{ id: string; submitted: boolean; uploadFailures: number } | null>(null);
+  const [created, setCreated] = useState<{
+    id: string;
+    submitted: boolean;
+    uploadFailures: number;
+  } | null>(null);
 
   const updateRoom = (index: number, patch: Partial<RoomDraft>) => {
-    setRooms((current) => current.map((room, position) => (position === index ? { ...room, ...patch } : room)));
+    setRooms((current) =>
+      current.map((room, position) => (position === index ? { ...room, ...patch } : room)),
+    );
   };
 
   const pickPhotos = async () => {
     setPhotoError(null);
     try {
-      const permission =
-        process.env.EXPO_OS === 'web'
-          ? { granted: true }
-          : await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permission.granted) {
-        setPhotoError('Photo access was denied. Allow photos in system settings to add images.');
-        return;
-      }
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         allowsMultipleSelection: true,
@@ -143,9 +122,9 @@ export default function CreateListingScreen() {
     parsedRooms.forEach((room, index) => {
       if (room.success) return;
       const issue = room.error.issues[0];
-      if (issue) fieldErrors[`room-${index}`] = `${issue.path[0]}: ${issue.message}`;
+      if (issue) fieldErrors[`room-${index}`] = `${String(issue.path[0])}: ${issue.message}`;
     });
-    if (photos.length === 0) fieldErrors.photos = 'Add at least one photo of the PG.';
+    if (submitForReview && photos.length === 0) fieldErrors.photos = 'Add at least one photo of the PG.';
     if (Object.keys(fieldErrors).length > 0) {
       setErrors(fieldErrors);
       setFormError('Check the highlighted fields before continuing.');
@@ -171,7 +150,7 @@ export default function CreateListingScreen() {
         }
       }
       let submitted = false;
-      if (submitForReview) {
+      if (submitForReview && !uploadFailures) {
         try {
           await endpoints.submitProperty(token, property.id);
           submitted = true;
@@ -199,7 +178,10 @@ export default function CreateListingScreen() {
     return (
       <Screen title="New listing" back>
         <Notice tone="info">Sign in with an owner account to add a listing.</Notice>
-        <Button label="Owner sign in" onPress={() => router.push(signInPath('/owner/create') as never)} />
+        <Button
+          label="Owner sign in"
+          onPress={() => router.push(signInPath('/owner/create') as never)}
+        />
       </Screen>
     );
   }
@@ -225,6 +207,13 @@ export default function CreateListingScreen() {
               } could not be uploaded. Open the listing from your dashboard to retry.`
             : ''}
         </Notice>
+        {formError ? <Notice tone="danger">{formError}</Notice> : null}
+        {!created.submitted && (
+          <Button
+            label="Continue editing"
+            onPress={() => router.replace(('/owner/listing/' + created.id) as never)}
+          />
+        )}
         <Button label="Back to dashboard" onPress={() => router.replace('/owner')} />
       </Screen>
     );
@@ -341,7 +330,8 @@ export default function CreateListingScreen() {
           </AppText>
         </View>
         <AppText muted style={{ fontSize: 13.5 }}>
-          At least one photo is required. JPEG or PNG, up to 5 MB each. Use real photos of the rooms.
+          Add at least one photo for review. JPEG, PNG or WebP, up to 5 MB each. Use real photos of the
+          rooms.
         </AppText>
         {photos.length > 0 ? (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
@@ -349,7 +339,7 @@ export default function CreateListingScreen() {
               <View key={`${photo.uri}-${index}`} style={{ width: 96, gap: 4 }}>
                 <Image
                   source={{ uri: photo.uri }}
-                  alt={`Selected photo ${index + 1}`}
+                  accessibilityLabel={`Selected photo ${index + 1}`}
                   contentFit="cover"
                   style={{ width: 96, height: 72, borderRadius: 8 }}
                 />
@@ -357,7 +347,9 @@ export default function CreateListingScreen() {
                   label="Remove"
                   variant="ghost"
                   size="small"
-                  onPress={() => setPhotos((current) => current.filter((_, position) => position !== index))}
+                  onPress={() =>
+                    setPhotos((current) => current.filter((_, position) => position !== index))
+                  }
                 />
               </View>
             ))}
@@ -369,7 +361,9 @@ export default function CreateListingScreen() {
           disabled={photos.length >= 6}
           onPress={pickPhotos}
         />
-        {errors.photos ? <AppText style={{ color: '#A33128', fontSize: 13 }}>{errors.photos}</AppText> : null}
+        {errors.photos ? (
+          <AppText style={{ color: '#A33128', fontSize: 13 }}>{errors.photos}</AppText>
+        ) : null}
         {photoError ? <Notice tone="warning">{photoError}</Notice> : null}
       </View>
 
@@ -389,59 +383,13 @@ export default function CreateListingScreen() {
                   label="Remove"
                   variant="ghost"
                   size="small"
-                  onPress={() => setRooms((current) => current.filter((_, position) => position !== index))}
+                  onPress={() =>
+                    setRooms((current) => current.filter((_, position) => position !== index))
+                  }
                 />
               ) : null}
             </View>
-            <Field
-              label="Sharing name"
-              value={room.name}
-              onChangeText={(value) => updateRoom(index, { name: value })}
-            />
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
-              <View style={{ flexGrow: 1, minWidth: 100 }}>
-                <Field
-                  label="People sharing"
-                  value={room.sharing}
-                  onChangeText={(value) => updateRoom(index, { sharing: value.replace(/\D/g, '') })}
-                  keyboardType="number-pad"
-                />
-              </View>
-              <View style={{ flexGrow: 1, minWidth: 120 }}>
-                <Field
-                  label="Monthly rent ₹"
-                  value={room.monthlyRent}
-                  onChangeText={(value) => updateRoom(index, { monthlyRent: value.replace(/\D/g, '') })}
-                  keyboardType="number-pad"
-                />
-              </View>
-              <View style={{ flexGrow: 1, minWidth: 120 }}>
-                <Field
-                  label="Deposit ₹"
-                  value={room.deposit}
-                  onChangeText={(value) => updateRoom(index, { deposit: value.replace(/\D/g, '') })}
-                  keyboardType="number-pad"
-                />
-              </View>
-            </View>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
-              <View style={{ flexGrow: 1, minWidth: 120 }}>
-                <Field
-                  label="Total beds"
-                  value={room.totalBeds}
-                  onChangeText={(value) => updateRoom(index, { totalBeds: value.replace(/\D/g, '') })}
-                  keyboardType="number-pad"
-                />
-              </View>
-              <View style={{ flexGrow: 1, minWidth: 120 }}>
-                <Field
-                  label="Beds free now"
-                  value={room.availableBeds}
-                  onChangeText={(value) => updateRoom(index, { availableBeds: value.replace(/\D/g, '') })}
-                  keyboardType="number-pad"
-                />
-              </View>
-            </View>
+            <RoomFields room={room} change={(next) => updateRoom(index, next)} />
             {errors[`room-${index}`] ? (
               <AppText style={{ color: '#A33128', fontSize: 13 }}>{errors[`room-${index}`]}</AppText>
             ) : null}
@@ -455,27 +403,19 @@ export default function CreateListingScreen() {
         />
       </View>
 
-      <Pressable
-        accessibilityRole="text"
-        style={{ paddingVertical: space.xs }}
-      >
+      <View style={{ paddingVertical: space.xs }}>
         <AppText muted style={{ fontSize: 12.5 }}>
           By submitting you confirm these details are accurate for the PG you own or manage. Admin
           decisions and their reasons are kept in the moderation history.
         </AppText>
-      </Pressable>
+      </View>
 
       <Button
         label={busy ? 'Saving…' : 'Save and submit for review'}
         onPress={() => submit(true)}
         loading={busy}
       />
-      <Button
-        label="Save as draft"
-        variant="secondary"
-        onPress={() => submit(false)}
-        disabled={busy}
-      />
+      <Button label="Save as draft" variant="secondary" onPress={() => submit(false)} disabled={busy} />
     </Screen>
   );
 }

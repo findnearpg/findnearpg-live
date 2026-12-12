@@ -24,27 +24,29 @@ export const rent = (value: number): string => `${inr(value)}/mo`;
 
 export function longDate(value: string | null | undefined): string {
   if (!value) return 'No date set';
-  const date = new Date(value);
+  const date = new Date(value.length === 10 ? value + 'T12:00:00' : value);
   if (Number.isNaN(date.getTime())) return 'No date set';
   return date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
 export function dayMonth(value: string | null | undefined): string {
   if (!value) return 'No visit date';
-  const date = new Date(value);
+  const date = new Date(value.length === 10 ? value + 'T12:00:00' : value);
   if (Number.isNaN(date.getTime())) return 'No visit date';
   return date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 }
 
 export function visitOptions(): { label: string; value: string }[] {
   const options: { label: string; value: string }[] = [];
-  const weekday = new Intl.DateTimeFormat('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
+  const weekday = new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'UTC',
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+  });
   for (let offset = 1; offset <= 3; offset += 1) {
-    const date = new Date();
-    date.setDate(date.getDate() + offset);
-    const iso = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
-      date.getDate(),
-    ).padStart(2, '0')}`;
+    const date = new Date(Date.now() + 330 * 60_000 + offset * 86_400_000);
+    const iso = date.toISOString().slice(0, 10);
     options.push({ label: offset === 1 ? 'Tomorrow' : weekday.format(date), value: iso });
   }
   return options;

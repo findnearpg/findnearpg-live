@@ -1,5 +1,7 @@
 # FindNearPG — build plan
 
+The original plan and historical verification notes below are retained for context. See [12 December audit](docs/AUDIT.md) and [current delivery report](docs/DELIVERY.md) for the latest work and remaining release gates.
+
 ## Goal and users
 
 FindNearPG is a native mobile app for finding and booking PG (paying-guest) rooms in Indian cities, launched for Bengaluru. Two audiences in one app: **tenants** (students and young professionals) who need to compare rooms by area, budget, gender policy and availability, and **owners** who list PGs and manage enquiries. Admins moderate owners and listings. "Working" means: an owner can create a listing from the app, an admin approves it, a guest finds it in search without an account, and a signed-in tenant saves it and sends a booking request — all persisted in Postgres.
@@ -23,7 +25,7 @@ Out of scope for this release (stated in the request)
 |---|---|---|
 | App | Expo SDK 58, React Native 0.88, Expo Router, strict TypeScript | Required stack, prebuild-free Android target, iOS-compatible primitives only |
 | API | Fastify 5 + TypeScript (Node 24) | Own backend, typed Zod contracts shared with the app, runs anywhere |
-| DB | PostgreSQL 15 (local dev DB `app`) | Required store; Supabase-compatible SQL (uuid, citext, RLS) so the same migrations run on Supabase |
+| DB | Supabase Postgres, private `findnearpg` schema | Fastify uses a verified TLS connection and runs the same SQL migrations in local integration tests |
 | Auth | Email OTP + scrypt passwords, opaque bearer sessions (hashed at rest) in `expo-secure-store` | Email auth without a provider dependency; swap to Supabase Auth without schema changes |
 | Storage | Local upload volume behind `/files`, `property-photos` bucket semantics | Private photo uploads validated server-side; Supabase Storage adapter is one function away |
 | Access control | Row-level security on every table keyed on `app.user_id` / `app.role`, plus SECURITY DEFINER functions for transitions | Ownership enforced in the database, not in the client |
@@ -37,11 +39,11 @@ Allowed statuses
 
 Key APIs: `/auth/*`, `/search`, `/listings/:id`, `/listings/:id/reviews`, `/me/shortlist`, `/bookings`, `/owner/*`, `/admin/*`, `/me/notifications`, `/support`, `/plans`, `/health`.
 
-Secrets: `DATABASE_URL`, `AUTH_SECRET` (session pepper), `SMTP_*` for production mail, all via environment variables (Vault-ready). No key is ever shipped to the app; only `EXPO_PUBLIC_API_URL`.
+The API reads `DATABASE_URL`, `SUPABASE_DB_PASSWORD`, `AUTH_SECRET` and mail credentials from its environment. The app receives the API address through `EXPO_PUBLIC_API_URL`.
 
 ## Risks and assumptions
 
-- No Supabase project or credentials exist in this workspace and Supabase's endpoints are not reachable. The migrations, RLS policies and SQL functions are written for Supabase Postgres and verified on local Postgres 15; Supabase Auth/Storage project setup is the one documented gap (see README → Supabase switch).
+- The API needs the database password for the target Supabase project. See the README for connection and migration instructions. Fastify still manages authentication and file access.
 - No Android SDK and `dl.google.com` is unreachable, so no APK/AAB and no device-lab run is possible here. Android build checks are reported as not run.
 - The reference site `findnearpg-web.onrender.com` does not resolve from this workspace; the product shape comes from the request (search, owner entry, tenant signup) and its stated budget presets.
 - Photo uploads are validated by MIME + size and served from a restricted local volume; a public bucket/CDN is a later infrastructure step.

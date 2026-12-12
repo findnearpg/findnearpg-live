@@ -8,27 +8,19 @@ import { longDate } from '../src/format';
 import { useQuery } from '../src/hooks';
 import { useNotifications } from '../src/notifications';
 import { colors, radii, space } from '../src/theme';
-import {
-  AppText,
-  Badge,
-  Button,
-  EmptyState,
-  ErrorState,
-  LoadingList,
-  Notice,
-  Screen,
-} from '../src/ui';
+import { AppText, Badge, Button, EmptyState, ErrorState, LoadingList, Notice, Screen } from '../src/ui';
 
 function kindLabel(kind: string): string {
   return kind.replace(/_/g, ' ').replace(/^\w/, (letter) => letter.toUpperCase());
 }
 
-function targetFor(notification: Notification): string | null {
+function targetFor(notification: Notification, owner: boolean): string | null {
   if (!notification.entityId) return null;
   if (notification.entityType === 'property' || notification.entityType === 'listing') {
+    if (owner) return `/owner/listing/${notification.entityId}`;
     return `/listing/${notification.entityId}`;
   }
-  if (notification.entityType === 'booking') return '/bookings';
+  if (notification.entityType === 'booking') return owner ? '/owner' : '/bookings';
   if (notification.entityType === 'owner') return '/owner';
   return null;
 }
@@ -127,7 +119,7 @@ export default function NotificationsScreen() {
 
       {!loading && !error
         ? items.map((notification) => {
-            const target = targetFor(notification);
+            const target = targetFor(notification, user.role === 'owner');
             const unreadItem = !notification.readAt;
             return (
               <View
@@ -182,8 +174,8 @@ export default function NotificationsScreen() {
 
       <Pressable accessibilityRole="text" style={{ paddingTop: space.sm }}>
         <AppText muted style={{ fontSize: 12.5 }}>
-          Notifications stay in the app and are never sent by SMS. Owner contact details remain
-          private until verification is approved.
+          Notifications stay in the app and are never sent by SMS. Owner contact details remain private
+          until verification is approved.
         </AppText>
       </Pressable>
       <View style={{ height: 8 }} />

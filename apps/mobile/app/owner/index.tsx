@@ -1,3 +1,4 @@
+import { SignOutButton } from '../../src/SignOutButton';
 import { useRouter } from 'expo-router';
 import type { Booking, PropertyStatus } from '@findnearpg/shared';
 import { useState } from 'react';
@@ -5,12 +6,14 @@ import { View } from 'react-native';
 import { endpoints, errorMessage } from '../../src/api';
 import { useAuth, signInPath } from '../../src/auth';
 import { bookingLabel, inr, longDate, ownerLabel, propertyLabel } from '../../src/format';
-import { useQuery } from '../../src/hooks';
+import { PropertyThumb } from '../../src/PropertyThumb';
+import { useQuery, useLayoutWidth } from '../../src/hooks';
 import { colors, radii, space } from '../../src/theme';
 import {
   AppText,
   Badge,
   Button,
+  ConfirmButton,
   Card,
   EmptyState,
   ErrorState,
@@ -30,15 +33,16 @@ const PROPERTY_TONE: Record<PropertyStatus, 'success' | 'warning' | 'danger' | '
 };
 
 export default function OwnerDashboardScreen() {
+  const { desktop } = useLayoutWidth();
   const router = useRouter();
-  const { user, token, ready, signOut } = useAuth();
+  const { user, token, ready } = useAuth();
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [declineNote, setDeclineNote] = useState('');
+  const [notes, setNotes] = useState<Record<string, string>>({});
 
   const { data, loading, error, reload } = useQuery(
     async (signal) => {
-      if (!token) {
+      if (!token || user?.role !== 'owner') {
         return { profile: null, dashboard: null, properties: [], reviews: [] };
       }
       const [profile, dashboard, properties, reviews] = await Promise.all([
@@ -49,7 +53,7 @@ export default function OwnerDashboardScreen() {
       ]);
       return { ...profile, dashboard, properties: properties.items, reviews: reviews.items };
     },
-    [token, ready],
+    [token, ready, user?.role],
   );
 
   if (!ready) {
@@ -83,8 +87,8 @@ export default function OwnerDashboardScreen() {
     return (
       <Screen title="Owner dashboard" back testID="owner-screen">
         <Notice tone="warning" title="Owner account needed">
-          You are signed in as {user.role === 'tenant' ? 'a renter' : 'an admin'}. Listing tools live
-          on owner accounts, so this dashboard cannot show or change listings for this session.
+          You are signed in as {user.role === 'tenant' ? 'a renter' : 'an admin'}. Listing tools live on
+          owner accounts, so this dashboard cannot show or change listings for this session.
         </Notice>
         <Button
           label="Create an owner account"
@@ -121,13 +125,18 @@ export default function OwnerDashboardScreen() {
     setBusy(booking.id);
     setNotice(null);
     try {
-      await endpoints.bookingDecision(token, booking.id, action, action === 'decline' ? declineNote.trim() || undefined : undefined);
+      await endpoints.bookingDecision(
+        token,
+        booking.id,
+        action,
+        action === 'decline' ? notes[booking.id]?.trim() || undefined : undefined,
+      );
       setNotice(
         action === 'accept'
           ? `Visit confirmed for ${booking.tenantName ?? 'the renter'}. They can see it in My Bookings.`
-          : `Request declined. ${declineNote.trim() ? 'Your note was sent.' : ''}`,
+          : `Request declined. ${notes[booking.id]?.trim() ? 'Your note was sent.' : ''}`,
       );
-      setDeclineNote('');
+      setNotes((prev) => ({ ...prev, [booking.id]: '' }));
       reload();
     } catch (caught) {
       setNotice(errorMessage(caught));
@@ -182,7 +191,7 @@ export default function OwnerDashboardScreen() {
   };
 
   return (
-    <Screen title="Owner dashboard" back testID="owner-screen">
+    <Screen wide title="Owner dashboard" back testID="owner-screen">
       <View style={{ gap: 4, paddingTop: space.xs }}>
         <AppText variant="eyebrow">Owner workspace</AppText>
         <AppText variant="display" accessibilityRole="header" style={{ fontSize: 32, lineHeight: 39 }}>
@@ -197,7 +206,7 @@ export default function OwnerDashboardScreen() {
 
       {notice ? <Notice tone="info">{notice}</Notice> : null}
 
-      {!profile ? (
+      {!profile || profile.verificationStatus === 'draft' ? (
         <Card style={{ gap: space.sm, padding: space.lg }}>
           <AppText variant="subtitle">Step 1 · Verify your ownership</AppText>
           <AppText muted>
@@ -212,15 +221,23 @@ export default function OwnerDashboardScreen() {
           hidden until an admin approves your profile.
         </Notice>
       ) : profile.verificationStatus === 'rejected' ? (
-        <Notice tone="danger" title="Verification needs changes">
+        <Notice
+          tone="danger"
+          title="Verification needs changes"
+          action={
+            <Button
+              label="Update verification"
+              size="small"
+              onPress={() => router.push('/owner/verification')}
+            />
+          }
+        >
           {profile.rejectionReason ?? 'An admin asked for updated details.'}
-          <View style={{ height: space.sm }} />
-          <Button label="Update verification" size="small" onPress={() => router.push('/owner/verification')} />
         </Notice>
       ) : (
         <Notice tone="success" title="Verified owner">
-          Approved {longDate(profile.verifiedAt)}. Your phone and WhatsApp are shown to renters who
-          request a visit.
+          Approved {longDate(profile.verifiedAt)}. Your contact details are visible on published
+          listings.
         </Notice>
       )}
 
@@ -236,7 +253,7 @@ export default function OwnerDashboardScreen() {
               key={stat.label}
               style={{
                 flexGrow: 1,
-                minWidth: 140,
+                flexBasis: 135,
                 borderWidth: 1,
                 borderColor: colors.border,
                 backgroundColor: colors.surface,
@@ -259,160 +276,161 @@ export default function OwnerDashboardScreen() {
         </View>
       ) : null}
 
-      <View style={{ gap: space.sm }}>
-        <SectionHeading
-          title="Visit requests"
-          description="Accept, decline or mark a visit complete. Renters see the result immediately."
-        />
-        {requests.length === 0 ? (
-          <EmptyState
-            title="No visit requests yet"
-            body="When a renter requests a visit on one of your approved listings, it appears here."
+      <View style={{ flexDirection: desktop ? 'row' : 'column', gap: space.lg }}>
+        <View style={{ gap: space.sm, flex: desktop ? 1 : undefined }}>
+          <SectionHeading
+            title="Visit requests"
+            description="Accept, decline or mark a visit complete. Renters see the result immediately."
           />
-        ) : (
-          requests.map((booking) => (
-            <Card key={booking.id} style={{ gap: space.sm }}>
-              <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
-                <View style={{ flex: 1, gap: 2 }}>
-                  <AppText bold>{booking.tenantName ?? 'Renter'}</AppText>
-                  <AppText muted style={{ fontSize: 13.5 }}>
-                    {booking.propertyTitle} · {booking.roomTypeName}
-                  </AppText>
-                </View>
-                <Badge
-                  label={bookingLabel(booking.status)}
-                  tone={
-                    booking.status === 'requested'
-                      ? 'warning'
-                      : booking.status === 'accepted'
-                        ? 'success'
-                        : booking.status === 'declined'
-                          ? 'danger'
-                          : 'neutral'
-                  }
-                />
-              </View>
-              <AppText muted style={{ fontSize: 13 }}>
-                Visit {longDate(booking.visitAt)} · Sent {longDate(booking.createdAt)} · Rent at request{' '}
-                {inr(booking.rentAtSubmission)}/mo
-              </AppText>
-              {booking.message ? <AppText style={{ fontSize: 14 }}>“{booking.message}”</AppText> : null}
-
-              {booking.status === 'requested' ? (
-                <View style={{ gap: space.sm }}>
-                  <Field
-                    label="Note for this request"
-                    hint="Optional. Included when you decline."
-                    placeholder="Visit slots are full this week…"
-                    value={declineNote}
-                    onChangeText={setDeclineNote}
-                    multiline
-                    maxLength={400}
+          {requests.length === 0 ? (
+            <EmptyState
+              title="No visit requests yet"
+              body="When a renter requests a visit on one of your approved listings, it appears here."
+            />
+          ) : (
+            requests.map((booking) => (
+              <Card key={booking.id} style={{ gap: space.sm }}>
+                <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <AppText bold>{booking.tenantName ?? 'Renter'}</AppText>
+                    <AppText muted style={{ fontSize: 13.5 }}>
+                      {booking.propertyTitle} · {booking.roomTypeName}
+                    </AppText>
+                  </View>
+                  <Badge
+                    label={bookingLabel(booking.status)}
+                    tone={
+                      booking.status === 'requested'
+                        ? 'warning'
+                        : booking.status === 'accepted'
+                          ? 'success'
+                          : booking.status === 'declined'
+                            ? 'danger'
+                            : 'neutral'
+                    }
                   />
-                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                </View>
+                <AppText muted style={{ fontSize: 13 }}>
+                  Visit {longDate(booking.visitAt)} · Sent {longDate(booking.createdAt)} · Rent at
+                  request {inr(booking.rentAtSubmission)}/mo
+                </AppText>
+                {booking.message ? (
+                  <AppText style={{ fontSize: 14 }}>“{booking.message}”</AppText>
+                ) : null}
+
+                {booking.status === 'requested' ? (
+                  <View style={{ gap: space.sm }}>
+                    <Field
+                      label="Note for this request"
+                      hint="Optional. Included when you decline."
+                      placeholder="Visit slots are full this week…"
+                      value={notes[booking.id] ?? ''}
+                      onChangeText={(value) => setNotes((prev) => ({ ...prev, [booking.id]: value }))}
+                      multiline
+                      maxLength={400}
+                    />
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                      <Button
+                        label="Accept visit"
+                        size="small"
+                        loading={busy === booking.id}
+                        onPress={() => decide(booking, 'accept')}
+                      />
+                      <Button
+                        label="Decline"
+                        size="small"
+                        variant="danger"
+                        onPress={() => decide(booking, 'decline')}
+                      />
+                    </View>
+                  </View>
+                ) : null}
+                {booking.status === 'accepted' ? (
+                  <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
                     <Button
-                      label="Accept visit"
+                      label="Mark visit complete"
                       size="small"
                       loading={busy === booking.id}
-                      onPress={() => decide(booking, 'accept')}
-                    />
-                    <Button
-                      label="Decline"
-                      size="small"
-                      variant="danger"
-                      onPress={() => decide(booking, 'decline')}
+                      onPress={() => complete(booking)}
                     />
                   </View>
-                </View>
-              ) : null}
-              {booking.status === 'accepted' ? (
-                <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-                  <Button
-                    label="Mark visit complete"
-                    size="small"
-                    loading={busy === booking.id}
-                    onPress={() => complete(booking)}
-                  />
-                </View>
-              ) : null}
-            </Card>
-          ))
-        )}
-      </View>
+                ) : null}
+              </Card>
+            ))
+          )}
+        </View>
 
-      <View style={{ gap: space.sm }}>
-        <SectionHeading
-          title="Your listings"
-          description="New listings and edits go through moderation before renters see them."
-          action={
-            <Button
-              label="New listing"
-              size="small"
-              onPress={() => router.push('/owner/create')}
-            />
-          }
-        />
-        {properties.length === 0 ? (
-          <EmptyState
-            title="No listings yet"
-            body="Add photos, rooms and sharing prices. You can save a draft and submit it when ready."
-            actionLabel="Create your first listing"
-            onAction={() => router.push('/owner/create')}
+        <View style={{ gap: space.sm, flex: desktop ? 1 : undefined }}>
+          <SectionHeading
+            title="Your listings"
+            description="New listings and edits go through moderation before renters see them."
+            action={
+              <Button label="New listing" size="small" onPress={() => router.push('/owner/create')} />
+            }
           />
-        ) : (
-          properties.map((property) => (
-            <Card key={property.id} style={{ gap: space.sm }}>
-              <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
-                <View style={{ flex: 1, gap: 2 }}>
-                  <AppText variant="subtitle" style={{ fontSize: 18 }}>
-                    {property.title}
-                  </AppText>
-                  <AppText muted style={{ fontSize: 13.5 }}>
-                    {property.area}, {property.city} · from {inr(property.minRent)}/mo ·{' '}
-                    {property.availableBeds} beds free
-                  </AppText>
+          {properties.length === 0 ? (
+            <EmptyState
+              title="No listings yet"
+              body="Add photos, rooms and sharing prices. You can save a draft and submit it when ready."
+              actionLabel="Create your first listing"
+              onAction={() => router.push('/owner/create')}
+            />
+          ) : (
+            properties.map((property) => (
+              <Card key={property.id} style={{ gap: space.sm }}>
+                <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
+                  <PropertyThumb listing={property} />
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <AppText variant="subtitle" style={{ fontSize: 18 }}>
+                      {property.title}
+                    </AppText>
+                    <AppText muted style={{ fontSize: 13.5 }}>
+                      {property.area}, {property.city} · from {inr(property.minRent)}/mo ·{' '}
+                      {property.availableBeds} beds free
+                    </AppText>
+                  </View>
+                  <Badge label={propertyLabel(property.status)} tone={PROPERTY_TONE[property.status]} />
                 </View>
-                <Badge label={propertyLabel(property.status)} tone={PROPERTY_TONE[property.status]} />
-              </View>
-              {property.moderationNote ? (
-                <Notice tone={property.status === 'rejected' ? 'danger' : 'info'}>
-                  Admin note: {property.moderationNote}
-                </Notice>
-              ) : null}
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                <Button
-                  label="Edit listing"
-                  size="small"
-                  onPress={() => router.push(`/owner/listing/${property.id}`)}
-                />
-                {property.status !== 'pending' && property.status !== 'archived' ? (
-                  <Button
-                    label={property.status === 'approved' ? 'Send edits for review' : 'Submit for review'}
-                    size="small"
-                    loading={busy === property.id}
-                    onPress={() => submitForReview(property.id)}
-                  />
+                {property.moderationNote ? (
+                  <Notice tone={property.status === 'rejected' ? 'danger' : 'info'}>
+                    Admin note: {property.moderationNote}
+                  </Notice>
                 ) : null}
-                {property.status === 'approved' || property.status === 'pending' ? (
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                   <Button
-                    label="Archive"
+                    label="Edit listing"
                     size="small"
-                    variant="danger"
-                    onPress={() => archive(property.id)}
+                    onPress={() => router.push(`/owner/listing/${property.id}`)}
                   />
-                ) : null}
-                <Button
-                  label="View public page"
-                  size="small"
-                  variant="secondary"
-                  onPress={() => router.push(`/listing/${property.id}`)}
-                />
-              </View>
-            </Card>
-          ))
-        )}
+                  {property.status === 'draft' || property.status === 'rejected' ? (
+                    <Button
+                      label="Submit for review"
+                      size="small"
+                      loading={busy === property.id}
+                      onPress={() => submitForReview(property.id)}
+                    />
+                  ) : null}
+                  {property.status === 'approved' || property.status === 'pending' ? (
+                    <ConfirmButton
+                      confirmLabel="Confirm archive"
+                      label="Archive"
+                      size="small"
+                      variant="danger"
+                      onPress={() => archive(property.id)}
+                    />
+                  ) : null}
+                  <Button
+                    label={property.status === 'approved' ? 'View public page' : 'Preview listing'}
+                    size="small"
+                    variant="secondary"
+                    onPress={() => router.push(`/listing/${property.id}`)}
+                  />
+                </View>
+              </Card>
+            ))
+          )}
+        </View>
       </View>
-
       <View style={{ gap: space.sm }}>
         <SectionHeading
           title="Recent reviews"
@@ -460,15 +478,7 @@ export default function OwnerDashboardScreen() {
           size="small"
           onPress={() => router.push('/owner/plan')}
         />
-        <Button
-          label="Sign out"
-          variant="ghost"
-          size="small"
-          onPress={async () => {
-            await signOut();
-            router.replace('/(tabs)');
-          }}
-        />
+        <SignOutButton variant="ghost" size="small" />
       </View>
     </Screen>
   );

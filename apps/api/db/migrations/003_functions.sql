@@ -30,7 +30,7 @@ create or replace function fn_notify(
   p_user uuid, p_kind text, p_title text, p_body text,
   p_entity_type text default null, p_entity_id uuid default null
 ) returns void
-language sql security definer set search_path = public, pg_temp as $$
+language sql security definer set search_path from current as $$
   insert into notifications (user_id, kind, title, body, entity_type, entity_id)
   values (p_user, p_kind, p_title, coalesce(p_body, ''), p_entity_type, p_entity_id)
 $$;
@@ -40,7 +40,7 @@ $$;
 -- ---------------------------------------------------------------------------
 create or replace function fn_submit_property(p_property_id uuid)
 returns properties
-language plpgsql security definer set search_path = public, pg_temp as $$
+language plpgsql security definer set search_path from current as $$
 declare
   uid uuid := fn_require_user();
   prop properties;
@@ -76,7 +76,7 @@ $$;
 create or replace function fn_moderate_property(
   p_property_id uuid, p_action text, p_reason text default null
 ) returns properties
-language plpgsql security definer set search_path = public, pg_temp as $$
+language plpgsql security definer set search_path from current as $$
 declare
   aid uuid := fn_require_admin();
   prop properties;
@@ -137,7 +137,7 @@ $$;
 
 create or replace function fn_archive_property(p_property_id uuid)
 returns properties
-language plpgsql security definer set search_path = public, pg_temp as $$
+language plpgsql security definer set search_path from current as $$
 declare
   uid uuid := fn_require_user();
   prop properties;
@@ -164,7 +164,7 @@ $$;
 create or replace function fn_update_availability(
   p_room_type_id uuid, p_available_beds int, p_monthly_rent int default null
 ) returns room_types
-language plpgsql security definer set search_path = public, pg_temp as $$
+language plpgsql security definer set search_path from current as $$
 declare
   uid uuid := fn_require_user();
   room room_types;
@@ -196,7 +196,7 @@ create or replace function fn_request_owner_verification(
   p_business_name text, p_contact_phone text, p_whatsapp text,
   p_city text, p_area text, p_bio text
 ) returns owner_profiles
-language plpgsql security definer set search_path = public, pg_temp as $$
+language plpgsql security definer set search_path from current as $$
 declare
   uid uuid := fn_require_user();
   prof owner_profiles;
@@ -244,7 +244,7 @@ $$;
 create or replace function fn_moderate_owner(
   p_owner_id uuid, p_action text, p_reason text default null
 ) returns owner_profiles
-language plpgsql security definer set search_path = public, pg_temp as $$
+language plpgsql security definer set search_path from current as $$
 declare
   aid uuid := fn_require_admin();
   prof owner_profiles;
@@ -292,7 +292,7 @@ create or replace function fn_create_booking(
   p_property_id uuid, p_room_type_id uuid, p_terms_accepted boolean,
   p_message text default null, p_visit_at date default null
 ) returns booking_requests
-language plpgsql security definer set search_path = public, pg_temp as $$
+language plpgsql security definer set search_path from current as $$
 declare
   uid uuid := fn_require_user();
   role text;
@@ -350,7 +350,7 @@ $$;
 create or replace function fn_decide_booking(
   p_booking_id uuid, p_action text, p_note text default null
 ) returns booking_requests
-language plpgsql security definer set search_path = public, pg_temp as $$
+language plpgsql security definer set search_path from current as $$
 declare
   uid uuid := fn_require_user();
   booking booking_requests;
@@ -408,7 +408,7 @@ $$;
 
 create or replace function fn_complete_booking(p_booking_id uuid)
 returns booking_requests
-language plpgsql security definer set search_path = public, pg_temp as $$
+language plpgsql security definer set search_path from current as $$
 declare
   uid uuid := fn_require_user();
   booking booking_requests;
@@ -438,7 +438,7 @@ $$;
 
 create or replace function fn_cancel_booking(p_booking_id uuid)
 returns booking_requests
-language plpgsql security definer set search_path = public, pg_temp as $$
+language plpgsql security definer set search_path from current as $$
 declare
   uid uuid := fn_require_user();
   booking booking_requests;
@@ -467,7 +467,7 @@ $$;
 create or replace function fn_create_review(
   p_booking_id uuid, p_rating int, p_body text
 ) returns reviews
-language plpgsql security definer set search_path = public, pg_temp as $$
+language plpgsql security definer set search_path from current as $$
 declare
   uid uuid := fn_require_user();
   booking booking_requests;

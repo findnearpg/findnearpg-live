@@ -8,6 +8,8 @@ export default tseslint.config(
     ignores: [
       '**/node_modules/**',
       '**/dist/**',
+      'apps/mobile/android/**',
+      'apps/mobile/ios/**',
       '**/.expo/**',
       '**/var/**',
       '**/metro.config.js',

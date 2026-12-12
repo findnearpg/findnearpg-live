@@ -23,5 +23,5 @@ export function iso(value: Date | string | null | undefined): string | null {
 export function dateOnly(value: Date | string | null | undefined): string | null {
   if (!value) return null;
   if (typeof value === 'string') return value.slice(0, 10);
-  return value.toISOString().slice(0, 10);
+  return [value.getFullYear(), String(value.getMonth() + 1).padStart(2, '0'), String(value.getDate()).padStart(2, '0')].join('-');
 }

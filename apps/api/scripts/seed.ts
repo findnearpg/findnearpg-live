@@ -3,13 +3,23 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { hashPassword } from '../src/auth.js';
 import { config } from '../src/config.js';
-import { pool, query } from '../src/db.js';
+import { pool } from '../src/db.js';
 
-/**
- * Staging/local fixtures. Every listing is flagged is_demo and every account
- * uses the @findnearpg.test domain, so production can never show this content
- * (the script refuses to run when APP_ENV=production).
- */
+if (
+  config.appEnv !== 'local' ||
+  !['127.0.0.1', 'localhost', '[::1]'].includes(new URL(process.env.DATABASE_URL!).hostname)
+) {
+  throw new Error('Only seed demo accounts on an isolated loopback database');
+}
+const client = await pool.connect();
+async function query<T extends import('pg').QueryResultRow = import('pg').QueryResultRow>(
+  sql: string,
+  values: unknown[] = [],
+) {
+  return (await client.query<T>(sql, values)).rows;
+}
+
+/** Local fixtures use known passwords and must stay off shared databases. */
 
 const DEMO_DOMAIN = '@findnearpg.test';
 const PASSWORDS = {
@@ -37,6 +47,8 @@ const ids = {
 
 const PHOTO_FILES = {
   double: 'single-room.jpg',
+  studio: 'studio.jpg',
+  terrace: 'terrace.jpg',
   mid: 'bedroom-two.jpg',
 } as const;
 
@@ -83,9 +95,33 @@ const properties: PropertySeed[] = [
     status: 'approved',
     photos: ['double', 'mid'],
     rooms: [
-      { key: 's1', name: 'Single occupancy', sharing: 1, rent: 11500, deposit: 11500, total: 4, available: 1 },
-      { key: 's2', name: 'Double sharing', sharing: 2, rent: 8200, deposit: 8200, total: 8, available: 3 },
-      { key: 's3', name: 'Triple sharing', sharing: 3, rent: 6500, deposit: 6500, total: 6, available: 0 },
+      {
+        key: 's1',
+        name: 'Single occupancy',
+        sharing: 1,
+        rent: 11500,
+        deposit: 11500,
+        total: 4,
+        available: 1,
+      },
+      {
+        key: 's2',
+        name: 'Double sharing',
+        sharing: 2,
+        rent: 8200,
+        deposit: 8200,
+        total: 8,
+        available: 3,
+      },
+      {
+        key: 's3',
+        name: 'Triple sharing',
+        sharing: 3,
+        rent: 6500,
+        deposit: 6500,
+        total: 6,
+        available: 0,
+      },
     ],
   },
   {
@@ -100,10 +136,26 @@ const properties: PropertySeed[] = [
     food: 'both',
     amenities: ['WiFi', 'AC', 'Gym', 'Power backup', 'Housekeeping', 'Fridge'],
     status: 'approved',
-    photos: ['mid', 'double'],
+    photos: ['studio', 'double'],
     rooms: [
-      { key: 'n1', name: 'Private room', sharing: 1, rent: 15000, deposit: 15000, total: 6, available: 2 },
-      { key: 'n2', name: 'Twin sharing', sharing: 2, rent: 10500, deposit: 10500, total: 10, available: 4 },
+      {
+        key: 'n1',
+        name: 'Private room',
+        sharing: 1,
+        rent: 15000,
+        deposit: 15000,
+        total: 6,
+        available: 2,
+      },
+      {
+        key: 'n2',
+        name: 'Twin sharing',
+        sharing: 2,
+        rent: 10500,
+        deposit: 10500,
+        total: 10,
+        available: 4,
+      },
     ],
   },
   {
@@ -118,10 +170,26 @@ const properties: PropertySeed[] = [
     food: 'veg',
     amenities: ['WiFi', 'Geyser', 'Power backup', 'Study desk'],
     status: 'approved',
-    photos: ['double'],
+    photos: ['mid'],
     rooms: [
-      { key: 'e1', name: 'Double sharing', sharing: 2, rent: 9000, deposit: 9000, total: 8, available: 2 },
-      { key: 'e2', name: 'Triple sharing', sharing: 3, rent: 7000, deposit: 7000, total: 9, available: 5 },
+      {
+        key: 'e1',
+        name: 'Double sharing',
+        sharing: 2,
+        rent: 9000,
+        deposit: 9000,
+        total: 8,
+        available: 2,
+      },
+      {
+        key: 'e2',
+        name: 'Triple sharing',
+        sharing: 3,
+        rent: 7000,
+        deposit: 7000,
+        total: 9,
+        available: 5,
+      },
     ],
   },
   {
@@ -136,8 +204,18 @@ const properties: PropertySeed[] = [
     food: 'none',
     amenities: ['WiFi', 'AC', 'Attached bathroom', 'Fridge'],
     status: 'approved',
-    photos: ['mid'],
-    rooms: [{ key: 'i1', name: 'Private room', sharing: 1, rent: 18500, deposit: 20000, total: 4, available: 0 }],
+    photos: ['terrace'],
+    rooms: [
+      {
+        key: 'i1',
+        name: 'Private room',
+        sharing: 1,
+        rent: 18500,
+        deposit: 20000,
+        total: 4,
+        available: 0,
+      },
+    ],
   },
   {
     id: ids.whitefield,
@@ -152,7 +230,17 @@ const properties: PropertySeed[] = [
     amenities: ['WiFi', 'Parking', 'Laundry', 'Meals'],
     status: 'pending',
     photos: ['double'],
-    rooms: [{ key: 'w1', name: 'Double sharing', sharing: 2, rent: 9500, deposit: 9500, total: 6, available: 6 }],
+    rooms: [
+      {
+        key: 'w1',
+        name: 'Double sharing',
+        sharing: 2,
+        rent: 9500,
+        deposit: 9500,
+        total: 6,
+        available: 6,
+      },
+    ],
   },
   {
     id: ids.jayanagar,
@@ -167,7 +255,17 @@ const properties: PropertySeed[] = [
     amenities: ['WiFi', 'Geyser', 'Laundry', 'CCTV'],
     status: 'pending',
     photos: ['mid'],
-    rooms: [{ key: 'j1', name: 'Double sharing', sharing: 2, rent: 9500, deposit: 9500, total: 8, available: 4 }],
+    rooms: [
+      {
+        key: 'j1',
+        name: 'Double sharing',
+        sharing: 2,
+        rent: 9500,
+        deposit: 9500,
+        total: 8,
+        available: 4,
+      },
+    ],
   },
   {
     id: ids.btm,
@@ -183,15 +281,44 @@ const properties: PropertySeed[] = [
     status: 'rejected',
     moderationNote: 'Photos do not match the address. Add an exterior photo and resubmit.',
     photos: [],
-    rooms: [{ key: 'b1', name: 'Double sharing', sharing: 2, rent: 8000, deposit: 8000, total: 4, available: 4 }],
+    rooms: [
+      {
+        key: 'b1',
+        name: 'Double sharing',
+        sharing: 2,
+        rent: 8000,
+        deposit: 8000,
+        total: 4,
+        available: 4,
+      },
+    ],
   },
 ];
 
 async function resetDemoData() {
-  await query(`delete from app_users where email like '%${DEMO_DOMAIN}'`);
-  await query(`delete from email_tokens where email like '%${DEMO_DOMAIN}'`);
-  await query(`delete from mail_outbox where to_email like '%${DEMO_DOMAIN}'`);
-  await query(`delete from support_requests where email like '%${DEMO_DOMAIN}'`);
+  const fixtures = [ids.admin, ids.ownerPriya, ids.ownerArjun, ids.tenant];
+  const emails = ['admin', 'priya', 'arjun', 'tenant'].map((name) => name + DEMO_DOMAIN);
+  if (
+    (
+      await query(
+        'select 1 from app_users where id=any($1::uuid[]) and email <> all($2::text[]) limit 1',
+        [fixtures, emails],
+      )
+    ).length
+  )
+    throw new Error('Unexpected accounts at demo IDs. No data changed.');
+  await query(
+    'delete from moderation_events where actor_id = any($1::uuid[]) and (entity_id = any($1::uuid[]) or entity_id in (select id from properties where owner_id = any($1::uuid[])))',
+    [fixtures],
+  );
+  await query('delete from booking_requests where tenant_id = $1', [ids.tenant]);
+  await query('delete from app_users where id = any($1::uuid[]) and email = any($2::text[])', [
+    fixtures,
+    emails,
+  ]);
+  await query('delete from email_tokens where email = any($1::text[])', [emails]);
+  await query('delete from mail_outbox where to_email = any($1::text[])', [emails]);
+  await query('delete from support_requests where email = any($1::text[])', [emails]);
   console.log('cleared previous demo accounts and their listings');
 }
 
@@ -215,17 +342,48 @@ async function insertUser(
 }
 
 async function seed() {
-  if (config.isProduction) {
-    throw new Error('Demo inventory is disabled in production (APP_ENV=production)');
-  }
   const shouldReset = process.argv.includes('--reset');
-  void shouldReset;
-  await resetDemoData();
+  if (shouldReset) {
+    await resetDemoData();
+  } else if (
+    (await query("select 1 from app_users where email like '%@findnearpg.test' limit 1")).length
+  ) {
+    console.log('Demo users already exist. Use db:seed:reset only on disposable data.');
+    return;
+  }
 
-  await insertUser(ids.tenant, `tenant${DEMO_DOMAIN}`, 'Meera Raghavan', 'tenant', PASSWORDS.tenant, '9845012301');
-  await insertUser(ids.ownerPriya, `priya${DEMO_DOMAIN}`, 'Priya Nair', 'owner', PASSWORDS.owner, '9845012302');
-  await insertUser(ids.ownerArjun, `arjun${DEMO_DOMAIN}`, 'Arjun Menon', 'owner', PASSWORDS.owner, '9845012303');
-  await insertUser(ids.admin, `admin${DEMO_DOMAIN}`, 'Ops Admin', 'admin', PASSWORDS.admin, '9845012304');
+  await insertUser(
+    ids.tenant,
+    `tenant${DEMO_DOMAIN}`,
+    'Meera Raghavan',
+    'tenant',
+    PASSWORDS.tenant,
+    '9845012301',
+  );
+  await insertUser(
+    ids.ownerPriya,
+    `priya${DEMO_DOMAIN}`,
+    'Priya Nair',
+    'owner',
+    PASSWORDS.owner,
+    '9845012302',
+  );
+  await insertUser(
+    ids.ownerArjun,
+    `arjun${DEMO_DOMAIN}`,
+    'Arjun Menon',
+    'owner',
+    PASSWORDS.owner,
+    '9845012303',
+  );
+  await insertUser(
+    ids.admin,
+    `admin${DEMO_DOMAIN}`,
+    'Ops Admin',
+    'admin',
+    PASSWORDS.admin,
+    '9845012304',
+  );
 
   await query(
     `insert into owner_profiles (user_id, business_name, contact_phone, whatsapp, city, area, bio,
@@ -285,7 +443,7 @@ async function seed() {
     if (property.status === 'approved') {
       await query(
         `insert into moderation_events (entity_type, entity_id, actor_id, action, reason, created_at)
-         values ('property', $1, $2, 'approve', 'Seeded demo listing approved for staging', now() - interval '12 days')`,
+         values ('property', $1, $2, 'approve', 'Seeded demo listing approved for local testing', now() - interval '12 days')`,
         [property.id, ids.admin],
       );
     } else if (property.status === 'rejected') {
@@ -412,18 +570,18 @@ async function seed() {
        sort_order = excluded.sort_order`,
   );
 
-  console.log('seeded staging demo data: 7 listings (4 approved, 2 pending, 1 rejected), 4 accounts');
-  console.log(`tenant  tenant${DEMO_DOMAIN} / ${PASSWORDS.tenant}`);
-  console.log(`owner   priya${DEMO_DOMAIN} / ${PASSWORDS.owner}`);
-  console.log(`owner   arjun${DEMO_DOMAIN} / ${PASSWORDS.owner}`);
-  console.log(`admin   admin${DEMO_DOMAIN} / ${PASSWORDS.admin}`);
+  console.log('seeded local demo data: 7 listings (4 approved, 2 pending, 1 rejected), 4 accounts');
 }
 
 try {
+  await query('begin');
   await seed();
+  await query('commit');
 } catch (error) {
+  await query('rollback');
   console.error('seed failed:', (error as Error).message);
   process.exitCode = 1;
 } finally {
+  client.release();
   await pool.end();
 }

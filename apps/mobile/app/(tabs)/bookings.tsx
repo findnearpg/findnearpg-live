@@ -1,3 +1,4 @@
+import { SignOutButton } from '../../src/SignOutButton';
 import { useRouter } from 'expo-router';
 import type { Booking, BookingStatus } from '@findnearpg/shared';
 import { useState } from 'react';
@@ -12,6 +13,7 @@ import {
   AppText,
   Badge,
   Button,
+  ConfirmButton,
   Card,
   EmptyState,
   ErrorState,
@@ -31,7 +33,7 @@ const STATUS_TONE: Record<BookingStatus, 'accent' | 'success' | 'warning' | 'dan
 
 function BookingsContent() {
   const router = useRouter();
-  const { user, token, ready, signOut } = useAuth();
+  const { user, token, ready } = useAuth();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [reviewFor, setReviewFor] = useState<string | null>(null);
@@ -108,12 +110,17 @@ function BookingsContent() {
           <AppText variant="display" accessibilityRole="header" style={{ fontSize: 32, lineHeight: 39 }}>
             Every visit, in one place.
           </AppText>
-          <AppText muted>
-            Sign in to send a visit request and follow the owner’s decision.
-          </AppText>
+          <AppText muted>Sign in to send a visit request and follow the owner’s decision.</AppText>
         </View>
-        <Button label="Sign in to see bookings" onPress={() => router.push(signInPath('/bookings') as never)} />
-        <Button label="Create an account" variant="secondary" onPress={() => router.push('/auth/sign-up?next=%2Fbookings' as never)} />
+        <Button
+          label="Sign in to see bookings"
+          onPress={() => router.push(signInPath('/bookings') as never)}
+        />
+        <Button
+          label="Create an account"
+          variant="secondary"
+          onPress={() => router.push('/auth/sign-up?next=%2Fbookings' as never)}
+        />
         <Notice tone="info">
           A visit request is not a confirmed booking. The owner confirms the visit and the rent is
           captured when you send the request.
@@ -151,9 +158,7 @@ function BookingsContent() {
         ? items.map((booking) => {
             const canCancel = booking.status === 'requested' || booking.status === 'accepted';
             const canReview =
-              booking.status === 'completed' &&
-              !booking.hasReview &&
-              !reviewed.includes(booking.id);
+              booking.status === 'completed' && !booking.hasReview && !reviewed.includes(booking.id);
             return (
               <Card key={booking.id} style={{ gap: space.sm, padding: space.md }}>
                 <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
@@ -193,7 +198,10 @@ function BookingsContent() {
                 </View>
 
                 {booking.ownerNote ? (
-                  <Notice tone={booking.status === 'declined' ? 'danger' : 'info'} title="Note from the owner">
+                  <Notice
+                    tone={booking.status === 'declined' ? 'danger' : 'info'}
+                    title="Note from the owner"
+                  >
                     {booking.ownerNote}
                   </Notice>
                 ) : null}
@@ -204,14 +212,21 @@ function BookingsContent() {
                 ) : null}
 
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                  <Button
-                    label="View PG"
-                    variant="secondary"
-                    size="small"
-                    onPress={() => router.push(`/listing/${booking.propertyId}`)}
-                  />
-                  {canCancel ? (
+                  {booking.isLive !== false ? (
                     <Button
+                      label="View PG"
+                      variant="secondary"
+                      size="small"
+                      onPress={() => router.push(`/listing/${booking.propertyId}`)}
+                    />
+                  ) : (
+                    <AppText muted variant="small">
+                      Listing currently unavailable
+                    </AppText>
+                  )}
+                  {canCancel ? (
+                    <ConfirmButton
+                      confirmLabel="Confirm cancellation"
                       label={busyId === booking.id ? 'Cancelling…' : 'Cancel request'}
                       variant="danger"
                       size="small"
@@ -283,18 +298,10 @@ function BookingsContent() {
         : null}
 
       <View style={{ height: 8 }} />
-      <Button
-        label="Sign out"
-        variant="ghost"
-        onPress={async () => {
-          await signOut();
-          router.replace('/(tabs)');
-        }}
-      />
+      <SignOutButton variant="ghost" />
     </Screen>
   );
 }
-
 
 export default function BookingsScreen() {
   return (

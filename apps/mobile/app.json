@@ -3,32 +3,69 @@
     "name": "FindNearPG",
     "slug": "findnearpg",
     "version": "1.0.0",
-    "orientation": "portrait",
+    "orientation": "default",
     "scheme": "findnearpg",
     "userInterfaceStyle": "light",
-    "newArchEnabled": true,
-    "platforms": ["android", "ios", "web"],
+    "platforms": [
+      "android",
+      "ios",
+      "web"
+    ],
     "android": {
       "package": "in.findnearpg.app",
       "versionCode": 1,
       "softwareKeyboardLayoutMode": "resize",
-      "permissions": ["POST_NOTIFICATIONS"]
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive.png",
+        "backgroundColor": "#FFF8EE"
+      },
+      "blockedPermissions": [
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VIDEO",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
+      ]
     },
     "ios": {
       "bundleIdentifier": "in.findnearpg.app",
       "supportsTablet": true,
       "infoPlist": {
-        "NSCameraUsageDescription": "FindNearPG uses the camera only when you add photos to your own listing.",
         "NSPhotoLibraryUsageDescription": "FindNearPG needs access to your photos so you can add room pictures to your listing."
-      }
+      },
+      "buildNumber": "1"
     },
     "web": {
       "bundler": "metro",
-      "output": "single"
+      "output": "single",
+      "favicon": "./assets/favicon.png"
     },
-    "plugins": ["expo-router", "expo-secure-store", "expo-image-picker"],
+    "plugins": [
+      "expo-router",
+      [
+        "expo-secure-store",
+        { "faceIDPermission": false }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": false,
+          "microphonePermission": false,
+          "photosPermission": "FindNearPG needs access to your photos so you can add room pictures to your listing."
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash.png",
+          "imageWidth": 112,
+          "backgroundColor": "#FFF8EE"
+        }
+      ]
+    ],
     "experiments": {
       "reactCompiler": false
-    }
+    },
+    "icon": "./assets/icon.png"
   }
 }

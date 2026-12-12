@@ -4,30 +4,58 @@ import {
   randomInt,
   scrypt as scryptCallback,
   timingSafeEqual,
+  type ScryptOptions,
 } from 'node:crypto';
-import { promisify } from 'node:util';
 import type { FastifyRequest } from 'fastify';
 import type { AuthUser, UserRole } from '@findnearpg/shared';
 import { config } from './config.js';
-import { query } from './db.js';
+import type { PoolClient } from 'pg';
+import { pool, adminQuery } from './db.js';
 import { forbidden, unauthorized } from './errors.js';
 
-const scrypt = promisify(scryptCallback);
+const PASSWORD_HASH_VERSION = 'v2';
+const PASSWORD_COST = { N: 16_384, r: 8, p: 5 };
+const LEGACY_COST = { N: 16_384, r: 8, p: 1 };
+const PASSWORD_PREFIX = ['scrypt', PASSWORD_HASH_VERSION, PASSWORD_COST.N, PASSWORD_COST.r, PASSWORD_COST.p].join('$');
+
+function parsePasswordHash(stored: string | null) {
+  if (!stored) return null;
+  const parts = stored.split('$');
+  const legacy = parts.length === 3 && parts[0] === 'scrypt';
+  if (!legacy && (parts.length !== 7 || parts.slice(0, 5).join('$') !== PASSWORD_PREFIX)) return null;
+  const salt = parts.at(-2);
+  const hash = parts.at(-1);
+  if (!salt || !hash || !/^[a-f0-9]{32}$/.test(salt) || !/^[a-f0-9]{128}$/.test(hash)) return null;
+  return { legacy, salt, hash };
+}
+
+async function derivePassword(password: string, salt: string, params: { N: number; r: number; p: number }) {
+  const options: ScryptOptions = { ...params, maxmem: 64 * 1024 * 1024 };
+  return new Promise<Buffer>((resolve, reject) => {
+    scryptCallback(password, salt, 64, options, (error, derived) => {
+      if (error) reject(error);
+      else resolve(derived);
+    });
+  });
+}
 
 export async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16).toString('hex');
-  const derived = (await scrypt(password, salt, 64)) as Buffer;
-  return `scrypt$${salt}$${derived.toString('hex')}`;
+  const derived = await derivePassword(password, salt, PASSWORD_COST);
+  return `${PASSWORD_PREFIX}$${salt}$${derived.toString('hex')}`;
 }
 
 export async function verifyPassword(password: string, stored: string | null): Promise<boolean> {
-  if (!stored) return false;
-  const [scheme, salt, hash] = stored.split('$');
-  if (scheme !== 'scrypt' || !salt || !hash) return false;
-  const derived = (await scrypt(password, salt, 64)) as Buffer;
-  const expected = Buffer.from(hash, 'hex');
+  const parsed = parsePasswordHash(stored);
+  if (!parsed) return false;
+  const derived = await derivePassword(password, parsed.salt, parsed.legacy ? LEGACY_COST : PASSWORD_COST);
+  const expected = Buffer.from(parsed.hash, 'hex');
   if (expected.length !== derived.length) return false;
   return timingSafeEqual(derived, expected);
+}
+
+export function passwordHashNeedsUpgrade(stored: string | null): boolean {
+  return parsePasswordHash(stored)?.legacy !== false;
 }
 
 export function hashSecret(value: string): string {
@@ -43,6 +71,7 @@ export function createSessionToken(): string {
 }
 
 type SessionRow = {
+  last_seen_at: Date;
   user_id: string;
   email: string;
   full_name: string;
@@ -55,10 +84,11 @@ type SessionRow = {
 export async function createSession(
   userId: string,
   userAgent: string | null,
+  client: PoolClient | typeof pool = pool,
 ): Promise<{ token: string; expiresAt: Date }> {
   const token = createSessionToken();
   const expiresAt = new Date(Date.now() + config.sessionDays * 24 * 60 * 60 * 1000);
-  await query(
+  await client.query(
     `insert into auth_sessions (user_id, token_hash, expires_at, user_agent)
      values ($1, $2, $3, $4)`,
     [userId, hashSecret(token), expiresAt, userAgent?.slice(0, 200) ?? null],
@@ -68,8 +98,8 @@ export async function createSession(
 
 export async function resolveSession(token: string | null): Promise<AuthUser | null> {
   if (!token) return null;
-  const rows = await query<SessionRow>(
-    `select u.id as user_id, u.email, u.full_name, u.role, u.phone, u.email_verified_at,
+  const rows = await adminQuery<SessionRow>(
+    `select s.last_seen_at, u.id as user_id, u.email, u.full_name, u.role, u.phone, u.email_verified_at,
             op.verification_status as owner_status
      from auth_sessions s
      join app_users u on u.id = s.user_id
@@ -79,9 +109,10 @@ export async function resolveSession(token: string | null): Promise<AuthUser | n
   );
   const row = rows[0];
   if (!row) return null;
-  await query('update auth_sessions set last_seen_at = now() where token_hash = $1', [
-    hashSecret(token),
-  ]);
+  if (Date.now() - row.last_seen_at.getTime() > 300_000)
+    await adminQuery('update auth_sessions set last_seen_at = now() where token_hash = $1', [
+      hashSecret(token),
+    ]);
   return {
     id: row.user_id,
     email: row.email,
@@ -95,7 +126,13 @@ export async function resolveSession(token: string | null): Promise<AuthUser | n
 
 export function bearerToken(request: FastifyRequest): string | null {
   const header = request.headers.authorization;
-  if (!header?.startsWith('Bearer ')) return null;
+  if (!header?.startsWith('Bearer ')) {
+    const imageRead = request.method === 'GET' && request.url.startsWith('/api/files/');
+    if (!imageRead && request.headers['x-findnearpg-client'] !== 'web') return null;
+    return (
+      request.headers.cookie?.match(/(?:^|;\s*)fnpg_session=([A-Za-z0-9_-]{43})(?:;|$)/)?.[1] ?? null
+    );
+  }
   const token = header.slice('Bearer '.length).trim();
   return token.length > 0 ? token : null;
 }
@@ -118,14 +155,4 @@ export async function requireOwner(request: FastifyRequest): Promise<AuthUser> {
     throw forbidden('Owner accounts only');
   }
   return user;
-}
-
-/** Ensures an owner profile exists before verification (draft rows are private). */
-export async function ensureOwnerProfile(userId: string, fullName: string): Promise<void> {
-  await query(
-    `insert into owner_profiles (user_id, business_name, contact_phone, city, area)
-     values ($1, $2, '', 'Bengaluru', '')
-     on conflict (user_id) do nothing`,
-    [userId, `${fullName}'s PG`],
-  );
 }

@@ -1,3 +1,4 @@
+import sharp from 'sharp';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile, unlink } from 'node:fs/promises';
@@ -41,21 +42,26 @@ const propertyCreateSchema = propertyInputSchema.extend({
 
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 const ALLOWED_TYPES: Record<string, { ext: string; signature: (buf: Buffer) => boolean }> = {
-  'image/jpeg': { ext: 'jpg', signature: (buf) => buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff },
+  'image/jpeg': {
+    ext: 'jpg',
+    signature: (buf) => buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff,
+  },
   'image/png': {
     ext: 'png',
-    signature: (buf) => buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
+    signature: (buf) =>
+      buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
   },
   'image/webp': {
     ext: 'webp',
     signature: (buf) =>
-      buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP',
+      buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buf.subarray(8, 12).toString('ascii') === 'WEBP',
   },
 };
 
 async function ownProperty(client: PoolClient, propertyId: string, userId: string) {
   const rows = await client.query<{ id: string; owner_id: string; status: string }>(
-    'select id, owner_id, status from properties where id = $1 and owner_id = $2',
+    'select id, owner_id, status from properties where id = $1 and owner_id = $2 for update',
     [propertyId, userId],
   );
   const property = rows.rows[0];
@@ -67,10 +73,16 @@ export async function ownerRoutes(app: FastifyInstance) {
   app.get('/owner/profile', async (request) => {
     const user = await requireOwner(request);
     const rows = await withUser({ userId: user.id, role: user.role }, async (client) => {
-      const profile = await client.query<OwnerProfileRow>('select * from owner_profiles where user_id = $1', [
-        user.id,
-      ]);
-      const documents = await client.query<{ id: string; doc_type: string; reference: string; created_at: Date }>(
+      const profile = await client.query<OwnerProfileRow>(
+        'select * from owner_profiles where user_id = $1',
+        [user.id],
+      );
+      const documents = await client.query<{
+        id: string;
+        doc_type: string;
+        reference: string;
+        created_at: Date;
+      }>(
         'select id, doc_type, reference, created_at from owner_documents where owner_id = $1 order by created_at desc',
         [user.id],
       );
@@ -141,11 +153,14 @@ export async function ownerRoutes(app: FastifyInstance) {
         [user.id],
       );
       const recent = await client.query<BookingRow>(
-        `select ${BOOKING_FIELDS}, u.full_name as tenant_name, u.phone as tenant_phone
+        `select ${BOOKING_FIELDS}, coalesce(u.full_name, 'Former tenant') as tenant_name, u.phone as tenant_phone
          ${BOOKING_FROM}
-         join app_users u on u.id = b.tenant_id
+         left join app_users u on u.id = b.tenant_id
          where p.owner_id = $1
-         order by b.created_at desc limit 5`,
+         and (b.status in ('requested','accepted') or b.id in (
+           select br.id from booking_requests br join properties pr on pr.id = br.property_id
+           where pr.owner_id = $1 order by br.created_at desc, br.id limit 5
+         )) order by b.created_at desc, b.id`,
         [user.id],
       );
       return { counts: counts.rows[0]!, recent: recent.rows };
@@ -203,7 +218,15 @@ export async function ownerRoutes(app: FastifyInstance) {
         await client.query(
           `insert into room_types (property_id, name, sharing, monthly_rent, deposit, total_beds, available_beds)
            values ($1, $2, $3, $4, $5, $6, $7)`,
-          [id, room.name, room.sharing, room.monthlyRent, room.deposit, room.totalBeds, room.availableBeds],
+          [
+            id,
+            room.name,
+            room.sharing,
+            room.monthlyRent,
+            room.deposit,
+            room.totalBeds,
+            room.availableBeds,
+          ],
         );
       }
       return id;
@@ -214,7 +237,12 @@ export async function ownerRoutes(app: FastifyInstance) {
   app.patch('/owner/properties/:id', async (request) => {
     const user = await requireOwner(request);
     const { id } = request.params as { id: string };
-    const input = parse(propertyInputSchema.partial(), request.body);
+    const input = parse(
+      propertyInputSchema
+        .extend({ amenities: propertyInputSchema.shape.amenities.removeDefault() })
+        .partial(),
+      request.body,
+    );
     await withUser({ userId: user.id, role: user.role }, async (client) => {
       await ownProperty(client, id, user.id);
       const fields: string[] = [];
@@ -238,9 +266,7 @@ export async function ownerRoutes(app: FastifyInstance) {
       if (fields.length === 0) return;
       values.push(id);
       await client.query(
-        `update properties set ${fields.join(', ')},
-           status = case when status = 'approved' then 'pending' else status end,
-           submitted_at = case when status = 'approved' then coalesce(submitted_at, now()) else submitted_at end
+        `update properties set ${fields.join(', ')}
          where id = $${values.length}`,
         values,
       );
@@ -294,6 +320,7 @@ export async function ownerRoutes(app: FastifyInstance) {
       const owned = new Set(existing.rows.map((row) => row.id));
       if (
         input.photoIds.length !== existing.rows.length ||
+        new Set(input.photoIds).size !== input.photoIds.length ||
         input.photoIds.some((photoId) => !owned.has(photoId))
       ) {
         throw badRequest('Photo order must list every photo on this listing once');
@@ -349,37 +376,67 @@ export async function ownerRoutes(app: FastifyInstance) {
       throw badRequest('That file does not look like a real photo');
     }
 
-    const fileName = `${id}/${randomUUID()}.${type.ext}`;
+    let clean: Buffer;
+    try {
+      const photo = sharp(buffer, { limitInputPixels: 25_000_000, failOn: 'warning' });
+      const info = await photo.metadata();
+      if (info.format !== file.mimetype.slice(6) || (info.pages ?? 1) > 1) throw new Error();
+      clean = await photo
+        .rotate()
+        .resize(1600, 1600, { fit: 'inside', withoutEnlargement: true })
+        .jpeg({ quality: 84, mozjpeg: true })
+        .toBuffer();
+    } catch {
+      throw badRequest('Use a readable JPEG, PNG or WebP photo up to 25 megapixels.');
+    }
+    const fileName = id.toLowerCase() + '/' + randomUUID() + '.jpg';
     const target = path.join(config.uploadDir, fileName);
     await mkdir(path.dirname(target), { recursive: true });
-    await writeFile(target, buffer);
-
-    const coverRow = await withUser({ userId: user.id, role: user.role }, async (client) =>
-      client.query<{ count: string }>(
-        'select count(*)::text as count from property_photos where property_id = $1',
-        [id],
-      ),
-    );
-    const isFirst = Number(coverRow.rows[0]?.count ?? 0) === 0;
-
-    const photo = await withUser({ userId: user.id, role: user.role }, async (client) =>
-      client.query<{ id: string }>(
-        `insert into property_photos (property_id, storage_path, alt_text, is_cover, sort_order)
-         values ($1, $2, $3, $4, $5) returning id`,
-        [id, fileName, `Room photo at ${id.slice(0, 8)}`, isFirst, isFirst ? 0 : 1],
-      ),
-    );
-    return { ok: true, photoId: photo.rows[0]!.id, url: `/files/${fileName}` };
+    await writeFile(target, clean, { flag: 'wx' });
+    try {
+      const photoId = await withUser({ userId: user.id, role: user.role }, async (client) => {
+        await ownProperty(client, id, user.id);
+        const {
+          rows: [existing],
+        } = await client.query(
+          'select count(*) as n, coalesce(max(sort_order), -1) + 1 as position from property_photos where property_id = $1',
+          [id],
+        );
+        if (Number(existing.n) >= 12) throw badRequest('Keep up to 12 photos per listing.');
+        const {
+          rows: [row],
+        } = await client.query(
+          'insert into property_photos (property_id, storage_path, alt_text, is_cover, sort_order) values ($1,$2,$3,$4,$5) returning id',
+          [id, fileName, 'Room photo', Number(existing.n) === 0, existing.position],
+        );
+        return row.id as string;
+      });
+      return { ok: true, photoId, url: '/files/' + fileName };
+    } catch (error) {
+      await unlink(target).catch(() => undefined);
+      throw error;
+    }
   });
 
   app.delete('/owner/photos/:photoId', async (request) => {
     const user = await requireOwner(request);
     const { photoId } = request.params as { photoId: string };
     const storagePath = await withUser({ userId: user.id, role: user.role }, async (client) => {
-      const deleted = await client.query<{ storage_path: string }>(
-        'delete from property_photos where id = $1 returning storage_path',
+      const {
+        rows: [photo],
+      } = await client.query('select property_id from property_photos where id = $1', [photoId]);
+      if (!photo) throw notFound('Photo not found');
+      await ownProperty(client, photo.property_id, user.id);
+      const deleted = await client.query<{ storage_path: string; is_cover: boolean }>(
+        'delete from property_photos where id = $1 returning storage_path, is_cover',
         [photoId],
       );
+      if (deleted.rows[0]?.is_cover) {
+        await client.query(
+          'update property_photos set is_cover = true where id = (select id from property_photos where property_id = $1 order by sort_order, created_at limit 1)',
+          [photo.property_id],
+        );
+      }
       return deleted.rows[0]?.storage_path ?? null;
     });
     if (!storagePath) throw notFound('Photo not found');
@@ -396,7 +453,15 @@ export async function ownerRoutes(app: FastifyInstance) {
       return client.query<{ id: string }>(
         `insert into room_types (property_id, name, sharing, monthly_rent, deposit, total_beds, available_beds)
          values ($1, $2, $3, $4, $5, $6, $7) returning id`,
-        [id, room.name, room.sharing, room.monthlyRent, room.deposit, room.totalBeds, room.availableBeds],
+        [
+          id,
+          room.name,
+          room.sharing,
+          room.monthlyRent,
+          room.deposit,
+          room.totalBeds,
+          room.availableBeds,
+        ],
       );
     });
     return { id: created.rows[0]!.id };
@@ -409,17 +474,21 @@ export async function ownerRoutes(app: FastifyInstance) {
     await withUser({ userId: user.id, role: user.role }, async (client) => {
       const updated = await client.query(
         `update room_types set name = $2, sharing = $3, monthly_rent = $4, deposit = $5,
-           total_beds = $6
+           total_beds = $6, available_beds = $8
          where id = $1
            and property_id in (select id from properties where owner_id = $7)`,
-        [id, room.name, room.sharing, room.monthlyRent, room.deposit, room.totalBeds, user.id],
+        [
+          id,
+          room.name,
+          room.sharing,
+          room.monthlyRent,
+          room.deposit,
+          room.totalBeds,
+          user.id,
+          room.availableBeds,
+        ],
       );
       if ((updated.rowCount ?? 0) === 0) throw notFound('Room not found on your listings');
-      await client.query('select fn_update_availability($1, $2, $3)', [
-        id,
-        room.availableBeds,
-        room.monthlyRent,
-      ]);
     });
     return { ok: true };
   });
@@ -464,9 +533,9 @@ export async function ownerRoutes(app: FastifyInstance) {
     const user = await requireOwner(request);
     const rows = await withUser({ userId: user.id, role: user.role }, async (client) =>
       client.query<BookingRow>(
-        `select ${BOOKING_FIELDS}, u.full_name as tenant_name, u.phone as tenant_phone
+        `select ${BOOKING_FIELDS}, coalesce(u.full_name, 'Former tenant') as tenant_name, u.phone as tenant_phone
          ${BOOKING_FROM}
-         join app_users u on u.id = b.tenant_id
+         left join app_users u on u.id = b.tenant_id
          where p.owner_id = $1 order by b.created_at desc`,
         [user.id],
       ),

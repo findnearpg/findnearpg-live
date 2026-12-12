@@ -1,10 +1,12 @@
 import { useRouter } from 'expo-router';
-import { useState } from 'react';
+import type { ListingSummary } from '@findnearpg/shared';
+import { useEffect, useState } from 'react';
 import { View } from 'react-native';
-import { endpoints, errorMessage, type AdminStats } from '../../src/api';
+import { endpoints, errorMessage, type AdminQueue, type AdminStats, type AdminTicket } from '../../src/api';
 import { useAuth, signInPath } from '../../src/auth';
 import { inr, longDate } from '../../src/format';
-import { useQuery } from '../../src/hooks';
+import { PropertyThumb } from '../../src/PropertyThumb';
+import { useQuery, useLayoutWidth } from '../../src/hooks';
 import { colors, space } from '../../src/theme';
 import {
   AppText,
@@ -21,6 +23,7 @@ import {
 } from '../../src/ui';
 
 export default function AdminScreen() {
+  const { desktop } = useLayoutWidth();
   const router = useRouter();
   const { user, token, ready } = useAuth();
   const [busy, setBusy] = useState<string | null>(null);
@@ -28,33 +31,95 @@ export default function AdminScreen() {
   const [rejectFor, setRejectFor] = useState<string | null>(null);
   const [archiveFor, setArchiveFor] = useState<string | null>(null);
   const [reason, setReason] = useState('');
+  const [owners, setOwners] = useState<AdminQueue['owners']>([]);
+  const [ownersCursor, setOwnersCursor] = useState<string | null>(null);
+  const [pendingListings, setPendingListings] = useState<AdminQueue['properties']>([]);
+  const [pendingCursor, setPendingCursor] = useState<string | null>(null);
+  const [live, setLive] = useState<ListingSummary[]>([]);
+  const [liveCursor, setLiveCursor] = useState<string | null>(null);
+  const [tickets, setTickets] = useState<AdminTicket[]>([]);
+  const [ticketsCursor, setTicketsCursor] = useState<string | null>(null);
+  const [supportFilter, setSupportFilter] = useState<'all' | 'open' | 'closed'>('all');
+  const [paging, setPaging] = useState<string | null>(null);
 
   const { data, loading, error, reload } = useQuery(
     async (signal) => {
-      if (!token) return { queue: null, live: [], stats: null };
+      if (!token || user?.role !== 'admin') return { queue: null, live: [], stats: null };
       const [queue, listings, support, stats] = await Promise.all([
         endpoints.adminQueue(token, signal),
         endpoints.adminListings(token, signal),
-        endpoints.adminSupport(token, signal),
+        endpoints.adminSupport(token, signal, undefined, supportFilter),
         endpoints.adminStats(token, signal),
       ]);
       return {
         queue,
-        live: listings.items.filter((item) => item.status === 'approved'),
+        live: listings.items,
+        liveCursor: listings.nextCursor,
         tickets: support.items,
+        ticketsCursor: support.nextCursor,
         stats,
       };
     },
-    [token, ready],
+    [token, ready, user?.role, supportFilter],
   );
+
+  useEffect(() => {
+    setOwners(data?.queue?.owners ?? []);
+    setOwnersCursor(data?.queue?.ownersNextCursor ?? null);
+    setPendingListings(data?.queue?.properties ?? []);
+    setPendingCursor(data?.queue?.propertiesNextCursor ?? null);
+    setLive(data?.live ?? []);
+    setLiveCursor(data?.liveCursor ?? null);
+    setTickets(data?.tickets ?? []);
+    setTicketsCursor(data?.ticketsCursor ?? null);
+  }, [data]);
+
+  const loadMore = async (kind: 'owners' | 'pending' | 'live' | 'tickets') => {
+    if (!token || paging) return;
+    const cursor = { owners: ownersCursor, pending: pendingCursor, live: liveCursor, tickets: ticketsCursor }[kind];
+    if (!cursor) return;
+    setPaging(kind);
+    try {
+      if (kind === 'owners') {
+        const page = await endpoints.adminQueue(token, undefined, { owner: cursor });
+        setOwners((current) => [...current, ...page.owners]);
+        setOwnersCursor(page.ownersNextCursor);
+      } else if (kind === 'pending') {
+        const page = await endpoints.adminQueue(token, undefined, { property: cursor });
+        setPendingListings((current) => [...current, ...page.properties]);
+        setPendingCursor(page.propertiesNextCursor);
+      } else if (kind === 'live') {
+        const page = await endpoints.adminListings(token, undefined, cursor);
+        setLive((current) => [...current, ...page.items]);
+        setLiveCursor(page.nextCursor);
+      } else {
+        const page = await endpoints.adminSupport(token, undefined, cursor, supportFilter);
+        setTickets((current) => [...current, ...page.items]);
+        setTicketsCursor(page.nextCursor);
+      }
+    } catch (caught) {
+      setNotice(errorMessage(caught));
+    } finally {
+      setPaging(null);
+    }
+  };
 
   const decideOwner = async (id: string, action: 'approve' | 'reject') => {
     if (!token) return;
     setBusy(id);
     setNotice(null);
     try {
-      await endpoints.adminOwnerDecision(token, id, action, action === 'reject' ? reason.trim() || 'Did not meet verification requirements' : undefined);
-      setNotice(action === 'approve' ? 'Owner approved. Contact details now show to renters.' : 'Owner rejected with a reason.');
+      await endpoints.adminOwnerDecision(
+        token,
+        id,
+        action,
+        action === 'reject' ? reason.trim() : undefined,
+      );
+      setNotice(
+        action === 'approve'
+          ? 'Owner approved. Contact details now show to renters.'
+          : 'Owner rejected with a reason.',
+      );
       setRejectFor(null);
       setReason('');
       reload();
@@ -65,11 +130,12 @@ export default function AdminScreen() {
     }
   };
 
-  const decideListing = async (id: string, action: 'approve' | 'reject' | 'archive') => {    if (!token) return;
+  const decideListing = async (id: string, action: 'approve' | 'reject' | 'archive') => {
+    if (!token) return;
     setBusy(id);
     setNotice(null);
     try {
-      await endpoints.adminDecision(token, id, action, action === 'approve' ? undefined : reason.trim() || 'Does not meet listing standards');
+      await endpoints.adminDecision(token, id, action, action === 'approve' ? undefined : reason.trim());
       setNotice(
         action === 'approve'
           ? 'Listing approved and published to search.'
@@ -127,8 +193,8 @@ export default function AdminScreen() {
     return (
       <Screen title="Moderation" back testID="admin-screen">
         <Notice tone="warning" title="Admin access only">
-          This area is restricted. Admin accounts are provisioned by an operator and cannot be
-          created from the app.
+          This area is restricted. Admin accounts are provisioned by an operator and cannot be created
+          from the app.
         </Notice>
       </Screen>
     );
@@ -151,23 +217,17 @@ export default function AdminScreen() {
   }
 
   const queue = data?.queue;
-  const owners = queue?.owners ?? [];
-  const pending = queue?.properties ?? [];
-  const live = data?.live ?? [];
   const events = queue?.events ?? [];
-  const tickets = data?.tickets ?? [];
-  const openTickets = tickets.filter((ticket) => ticket.status === 'open');
 
   return (
-    <Screen title="Moderation" back testID="admin-screen">
+    <Screen wide title="Moderation" back testID="admin-screen">
       <View style={{ gap: 4, paddingTop: space.xs }}>
         <AppText variant="eyebrow">Admin</AppText>
         <AppText variant="display" accessibilityRole="header" style={{ fontSize: 32, lineHeight: 39 }}>
           Moderation queue.
         </AppText>
         <AppText muted>
-          {owners.length} owner{owners.length === 1 ? '' : 's'} and {pending.length} listing
-          {pending.length === 1 ? '' : 's'} waiting. Public search shows approved listings only.
+          {data?.stats?.pendingOwners ?? owners.length} owners and {data?.stats?.pendingListings ?? pendingListings.length} listings waiting. Public search shows approved listings only.
         </AppText>
       </View>
 
@@ -175,162 +235,188 @@ export default function AdminScreen() {
 
       <StatsRow stats={data?.stats ?? null} />
 
-      <View style={{ gap: space.sm }}>
-        <SectionHeading title="Owner verification" description="Approve to reveal contact details to renters." />
-        {owners.length === 0 ? (
-          <EmptyState title="No owners waiting" body="New owner verification requests appear here." />
-        ) : (
-          owners.map((owner) => (
-            <Card key={owner.id} style={{ gap: space.sm }}>
-              <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
-                <View style={{ flex: 1, gap: 2 }}>
-                  <AppText bold>{owner.businessName}</AppText>
-                  <AppText muted style={{ fontSize: 13.5 }}>
-                    {owner.fullName} · {owner.email}
-                  </AppText>
-                  <AppText muted style={{ fontSize: 13 }}>
-                    {owner.contactPhone} · {owner.area}, {owner.city} · submitted{' '}
-                    {longDate(owner.submittedAt)}
-                  </AppText>
-                </View>
-                <Badge label="Pending" tone="warning" />
-              </View>
-              {owner.bio ? <AppText style={{ fontSize: 14 }}>{owner.bio}</AppText> : null}
-              {owner.documents.length > 0 ? (
-                <View style={{ gap: 4 }}>
-                  <AppText bold style={{ fontSize: 13 }}>
-                    Verification documents
-                  </AppText>
-                  {owner.documents.map((doc) => (
-                    <AppText key={doc.id} muted style={{ fontSize: 13 }}>
-                      · {doc.docType}: {doc.reference} · {longDate(doc.createdAt)}
+      <View style={{ flexDirection: desktop ? 'row' : 'column', gap: space.lg }}>
+        <View style={{ gap: space.sm, flex: desktop ? 1 : undefined }}>
+          <SectionHeading
+            title="Owner verification"
+            description="Approve to reveal contact details to renters."
+          />
+          {owners.length === 0 ? (
+            <EmptyState title="No owners waiting" body="New owner verification requests appear here." />
+          ) : (
+            owners.map((owner) => (
+              <Card key={owner.id} style={{ gap: space.sm }}>
+                <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <AppText bold>{owner.businessName}</AppText>
+                    <AppText muted style={{ fontSize: 13.5 }}>
+                      {owner.fullName} · {owner.email}
                     </AppText>
-                  ))}
+                    <AppText muted style={{ fontSize: 13 }}>
+                      {owner.contactPhone} · {owner.area}, {owner.city} · submitted{' '}
+                      {longDate(owner.submittedAt)}
+                    </AppText>
+                  </View>
+                  <Badge label="Pending" tone="warning" />
                 </View>
-              ) : (
-                <AppText muted style={{ fontSize: 13 }}>
-                  No verification documents submitted.
-                </AppText>
-              )}
-              {rejectFor === owner.id ? (
-                <Field
-                  label="Rejection reason"
-                  hint="The owner sees this. Be specific about what to fix."
-                  value={reason}
-                  onChangeText={setReason}
-                  multiline
-                  maxLength={400}
-                />
-              ) : null}
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                <Button
-                  label="Approve owner"
-                  size="small"
-                  loading={busy === owner.id}
-                  onPress={() => decideOwner(owner.id, 'approve')}
-                />
-                {rejectFor === owner.id ? (
-                  <Button
-                    label="Confirm rejection"
-                    size="small"
-                    variant="danger"
-                    onPress={() => decideOwner(owner.id, 'reject')}
-                  />
+                {owner.bio ? <AppText style={{ fontSize: 14 }}>{owner.bio}</AppText> : null}
+                {owner.documents.length > 0 ? (
+                  <View style={{ gap: 4 }}>
+                    <AppText bold style={{ fontSize: 13 }}>
+                      Verification documents
+                    </AppText>
+                    {owner.documents.map((doc) => (
+                      <AppText key={doc.id} muted style={{ fontSize: 13 }}>
+                        · {doc.docType}: {doc.reference} · {longDate(doc.createdAt)}
+                      </AppText>
+                    ))}
+                  </View>
                 ) : (
-                  <Button
-                    label="Reject"
-                    size="small"
-                    variant="danger"
-                    onPress={() => {
-                      setRejectFor(owner.id);
-                      setReason('');
-                    }}
-                  />
-                )}
-              </View>
-            </Card>
-          ))
-        )}
-      </View>
-
-      <View style={{ gap: space.sm }}>
-        <SectionHeading title="Listings in review" description="Approving publishes the listing to public search." />
-        {pending.length === 0 ? (
-          <EmptyState title="No listings waiting" body="New and edited listings appear here before publication." />
-        ) : (
-          pending.map((listing) => (
-            <Card key={listing.id} style={{ gap: space.sm }}>
-              <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
-                <View style={{ flex: 1, gap: 2 }}>
-                  <AppText bold>{listing.title}</AppText>
-                  <AppText muted style={{ fontSize: 13.5 }}>
-                    {listing.ownerName} · {listing.area}, {listing.city} · from {inr(listing.minRent)}/mo
-                  </AppText>
                   <AppText muted style={{ fontSize: 13 }}>
-                    {listing.availableBeds} beds free · {listing.photos.length} photo
-                    {listing.photos.length === 1 ? '' : 's'}
+                    No verification documents submitted.
                   </AppText>
-                </View>
-                <Badge label="Pending" tone="warning" />
-              </View>
-              {rejectFor === listing.id ? (
-                <Field
-                  label="Rejection reason"
-                  hint="The owner sees this on their dashboard."
-                  value={reason}
-                  onChangeText={setReason}
-                  multiline
-                  maxLength={400}
-                />
-              ) : null}
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                <Button
-                  label="Approve listing"
-                  size="small"
-                  loading={busy === listing.id}
-                  onPress={() => decideListing(listing.id, 'approve')}
-                />
-                {rejectFor === listing.id ? (
-                  <Button
-                    label="Confirm rejection"
-                    size="small"
-                    variant="danger"
-                    onPress={() => decideListing(listing.id, 'reject')}
-                  />
-                ) : (
-                  <Button
-                    label="Reject"
-                    size="small"
-                    variant="danger"
-                    onPress={() => {
-                      setRejectFor(listing.id);
-                      setReason('');
-                    }}
-                  />
                 )}
-                <Button
-                  label="Open public page"
-                  size="small"
-                  variant="ghost"
-                  onPress={() => router.push(`/listing/${listing.id}`)}
-                />
-              </View>
-            </Card>
-          ))
-        )}
-      </View>
+                {rejectFor === owner.id ? (
+                  <Field
+                    label="Rejection reason"
+                    hint="The owner sees this. Be specific about what to fix."
+                    value={reason}
+                    onChangeText={setReason}
+                    multiline
+                    maxLength={400}
+                  />
+                ) : null}
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  <Button
+                    label="Approve owner"
+                    size="small"
+                    loading={busy === owner.id}
+                    onPress={() => decideOwner(owner.id, 'approve')}
+                  />
+                  {rejectFor === owner.id ? (
+                    <Button
+                      label="Confirm rejection"
+                      disabled={!reason.trim() || !!busy}
+                      size="small"
+                      variant="danger"
+                      onPress={() => decideOwner(owner.id, 'reject')}
+                    />
+                  ) : (
+                    <Button
+                      label="Reject"
+                      size="small"
+                      variant="danger"
+                      onPress={() => {
+                        setArchiveFor(null);
+                        setRejectFor(owner.id);
+                        setReason('');
+                      }}
+                    />
+                  )}
+                </View>
+              </Card>
+            ))
+          )}
+          {ownersCursor ? (
+            <Button label="Load older owner requests" variant="secondary" loading={paging === 'owners'} disabled={!!paging} onPress={() => void loadMore('owners')} />
+          ) : null}
+        </View>
 
+        <View style={{ gap: space.sm, flex: desktop ? 1 : undefined }}>
+          <SectionHeading
+            title="Listings in review"
+            description="Approving publishes the listing to public search."
+          />
+          {pendingListings.length === 0 ? (
+            <EmptyState
+              title="No listings waiting"
+              body="New and edited listings appear here before publication."
+            />
+          ) : (
+            pendingListings.map((listing) => (
+              <Card key={listing.id} style={{ gap: space.sm }}>
+                <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
+                  <PropertyThumb listing={listing} />
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <AppText bold>{listing.title}</AppText>
+                    <AppText muted style={{ fontSize: 13.5 }}>
+                      {listing.ownerName} · {listing.area}, {listing.city} · from {inr(listing.minRent)}
+                      /mo
+                    </AppText>
+                    <AppText muted style={{ fontSize: 13 }}>
+                      {listing.availableBeds} beds free · {listing.photos.length} photo
+                      {listing.photos.length === 1 ? '' : 's'}
+                    </AppText>
+                  </View>
+                  <Badge label="Pending" tone="warning" />
+                </View>
+                {rejectFor === listing.id ? (
+                  <Field
+                    label="Rejection reason"
+                    hint="The owner sees this on their dashboard."
+                    value={reason}
+                    onChangeText={setReason}
+                    multiline
+                    maxLength={400}
+                  />
+                ) : null}
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  <Button
+                    label="Approve listing"
+                    size="small"
+                    loading={busy === listing.id}
+                    onPress={() => decideListing(listing.id, 'approve')}
+                  />
+                  {rejectFor === listing.id ? (
+                    <Button
+                      label="Confirm rejection"
+                      disabled={!reason.trim() || !!busy}
+                      size="small"
+                      variant="danger"
+                      onPress={() => decideListing(listing.id, 'reject')}
+                    />
+                  ) : (
+                    <Button
+                      label="Reject"
+                      size="small"
+                      variant="danger"
+                      onPress={() => {
+                        setArchiveFor(null);
+                        setRejectFor(listing.id);
+                        setReason('');
+                      }}
+                    />
+                  )}
+                  <Button
+                    label="Preview listing"
+                    size="small"
+                    variant="ghost"
+                    onPress={() => router.push(`/listing/${listing.id}`)}
+                  />
+                </View>
+              </Card>
+            ))
+          )}
+          {pendingCursor ? (
+            <Button label="Load older listing reviews" variant="secondary" loading={paging === 'pending'} disabled={!!paging} onPress={() => void loadMore('pending')} />
+          ) : null}
+        </View>
+      </View>
       <View style={{ gap: space.sm }}>
         <SectionHeading
           title="Published listings"
           description="Archive a listing to remove it from search. The owner keeps the record and reason."
         />
         {live.length === 0 ? (
-          <EmptyState title="No published listings" body="Approved listings appear here for removal if needed." />
+          <EmptyState
+            title="No published listings"
+            body="Approved listings appear here for removal if needed."
+          />
         ) : (
-          live.slice(0, 8).map((listing) => (
+          live.map((listing) => (
             <Card key={listing.id} style={{ gap: space.sm }}>
               <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
+                <PropertyThumb listing={listing} />
                 <View style={{ flex: 1, gap: 2 }}>
                   <AppText bold>{listing.title}</AppText>
                   <AppText muted style={{ fontSize: 13.5 }}>
@@ -352,6 +438,7 @@ export default function AdminScreen() {
               {archiveFor === listing.id ? (
                 <Button
                   label="Confirm archive"
+                  disabled={!reason.trim() || !!busy}
                   size="small"
                   variant="danger"
                   onPress={() => decideListing(listing.id, 'archive')}
@@ -362,6 +449,7 @@ export default function AdminScreen() {
                   size="small"
                   variant="danger"
                   onPress={() => {
+                    setRejectFor(null);
                     setArchiveFor(listing.id);
                     setReason('');
                   }}
@@ -370,17 +458,31 @@ export default function AdminScreen() {
             </Card>
           ))
         )}
+        {liveCursor ? (
+          <Button label="Load older published listings" variant="secondary" loading={paging === 'live'} disabled={!!paging} onPress={() => void loadMore('live')} />
+        ) : null}
       </View>
 
       <View style={{ gap: space.sm }}>
         <SectionHeading
           title="Support requests"
-          description={`${openTickets.length} open. Close one once it has been answered.`}
+          description={`${data?.stats?.openSupport ?? 0} open. Close one once it has been answered.`}
         />
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          {(['all', 'open', 'closed'] as const).map((filter) => (
+            <Button
+              key={filter}
+              label={filter === 'all' ? 'All requests' : `${filter[0]!.toUpperCase()}${filter.slice(1)} requests`}
+              size="small"
+              variant={supportFilter === filter ? 'primary' : 'secondary'}
+              onPress={() => setSupportFilter(filter)}
+            />
+          ))}
+        </View>
         {tickets.length === 0 ? (
           <EmptyState title="No support requests" body="Messages from the help form appear here." />
         ) : (
-          tickets.slice(0, 8).map((ticket) => (
+          tickets.map((ticket) => (
             <Card key={ticket.id} style={{ gap: space.sm }}>
               <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
                 <View style={{ flex: 1, gap: 2 }}>
@@ -407,14 +509,20 @@ export default function AdminScreen() {
             </Card>
           ))
         )}
+        {ticketsCursor ? (
+          <Button label="Load older support requests" variant="secondary" loading={paging === 'tickets'} disabled={!!paging} onPress={() => void loadMore('tickets')} />
+        ) : null}
       </View>
 
       <View style={{ gap: space.sm }}>
         <SectionHeading title="Recent decisions" description="Who decided what, and when." />
         {events.length === 0 ? (
-          <EmptyState title="No decisions recorded yet" body="Every approval, rejection and archive is logged here." />
+          <EmptyState
+            title="No decisions recorded yet"
+            body="Every approval, rejection and archive is logged here."
+          />
         ) : (
-          events.slice(0, 8).map((event) => (
+          events.map((event) => (
             <View
               key={event.id}
               style={{

@@ -1,9 +1,18 @@
+import { randomBytes, randomUUID, scrypt as scryptCallback } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
 import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
 import { hashPassword } from '../src/auth.js';
-import { closePool, query } from '../src/db.js';
+import { adminQuery, appPool, closePool, verifyDatabaseBoundaries, withUser } from '../src/db.js';
+import { config } from '../src/config.js';
+import { cleanupRateLimitBuckets, PostgresRateLimitStore } from '../src/rate-limit-store.js';
 import { resetTestDatabase } from './reset-db.js';
+import { migrate } from '../scripts/migrations.js';
+import { reconcileUploads } from '../scripts/reconcile-uploads.js';
 
 let app: FastifyInstance;
 
@@ -15,6 +24,7 @@ const EMAIL = {
 };
 
 const PASSWORD = 'BrightRoom123!';
+const scrypt = promisify(scryptCallback);
 const tokens: Record<string, string> = {};
 
 function tokenFor(name: string): string {
@@ -50,7 +60,11 @@ async function call(
     headers,
     payload: (options.payload ?? (options.body ? JSON.stringify(options.body) : undefined)) as never,
   });
-  return { status: response.statusCode, body: response.body ? safeJson(response.body) : null };
+  return {
+    status: response.statusCode,
+    body: response.body ? safeJson(response.body) : null,
+    headers: response.headers,
+  };
 }
 
 function safeJson(text: string): unknown {
@@ -62,7 +76,7 @@ function safeJson(text: string): unknown {
 }
 
 async function latestOtp(email: string): Promise<string> {
-  const rows = await query<{ body: string }>(
+  const rows = await adminQuery<{ body: string }>(
     'select body from mail_outbox where lower(to_email) = lower($1) order by created_at desc limit 1',
     [email],
   );
@@ -165,7 +179,7 @@ function multipart(boundary: string, filename: string, contentType: string, data
 
 beforeAll(async () => {
   await resetTestDatabase();
-  await query(
+  await adminQuery(
     `insert into app_users (email, full_name, role, password_hash, email_verified_at)
      values ($1, 'Ops Operator', 'admin', $2, now())`,
     [EMAIL.admin, await hashPassword(PASSWORD)],
@@ -183,6 +197,91 @@ beforeAll(async () => {
 afterAll(async () => {
   if (app) await app.close();
   await closePool();
+});
+
+describe('database setup', () => {
+  it('returns a generated request correlation ID', async () => {
+    const response = await call('/api/health');
+    expect(response.headers['x-request-id']).toMatch(/^[0-9a-f-]{36}$/i);
+  });
+
+  it('verifies a separate restricted API database login', async () => {
+    await verifyDatabaseBoundaries();
+    const { rows } = await appPool.query<{ member: boolean; is_superuser: boolean; bypass_rls: boolean }>(`
+      select pg_has_role(current_user, 'findnearpg_api', 'member') as member,
+        rolsuper as is_superuser, rolbypassrls as bypass_rls
+      from pg_roles where rolname = current_user
+    `);
+    expect(rows[0]).toEqual({ member: true, is_superuser: false, bypass_rls: false });
+  });
+
+  it('shares fixed-window counters across separate rate-limit store instances', async () => {
+    const scope = `regression-${randomUUID()}`;
+    const first = new PostgresRateLimitStore({ timeWindow: 60_000, groupId: scope });
+    const second = new PostgresRateLimitStore({ timeWindow: 60_000, groupId: scope });
+    const increment = (store: PostgresRateLimitStore) => new Promise<{ current: number; ttl: number }>((resolve, reject) => {
+      store.incr('synthetic-client', (error, result) => error ? reject(error) : resolve(result!));
+    });
+    const results = await Promise.all(Array.from({ length: 64 }, (_, i) => increment(i % 2 ? first : second)));
+    expect(results.map((r) => r.current).sort((a, b) => a - b)).toEqual(Array.from({ length: 64 }, (_, i) => i + 1));
+    expect(results.every((r) => r.ttl > 0 && r.ttl <= 60_000)).toBe(true);
+  });
+
+  it('bounds cleanup, skips locked expired buckets and preserves active limits', async () => {
+    const activeKey = randomBytes(32).toString('hex');
+    await appPool.query('select * from fn_rate_limit_incr($1, 60000)', [activeKey]);
+    await adminQuery(`insert into rate_limit_buckets(bucket_key, current_count, expires_at)
+      select lpad(to_hex(i), 64, '0'), 1, now() - interval '1 minute' from generate_series(1, 5002) i`);
+    const lock = await appPool.connect();
+    try {
+      await lock.query('begin');
+      await lock.query('select * from fn_rate_limit_incr($1, 60000)', ['1'.padStart(64, '0')]);
+      expect(await cleanupRateLimitBuckets()).toBe(5000);
+      expect(await cleanupRateLimitBuckets()).toBe(1);
+    } finally {
+      await lock.query('rollback');
+      lock.release();
+    }
+    expect(await cleanupRateLimitBuckets()).toBe(1);
+    const [active] = await adminQuery('select current_count from rate_limit_buckets where bucket_key = $1', [activeKey]);
+    expect(active?.current_count).toBe(1);
+  });
+
+  it('isolates different route limits unless a shared budget is explicit', async () => {
+    const store = new PostgresRateLimitStore({ timeWindow: 60_000 });
+    const key = randomUUID();
+    const hit = (url: string, groupId?: string) => new Promise<number>((resolve, reject) => {
+      store.child({ routeInfo: { method: 'POST', url }, groupId }).incr(key, (error, result) =>
+        error ? reject(error) : resolve(result!.current));
+    });
+    expect(await hit('/a')).toBe(1);
+    expect(await hit('/b')).toBe(1);
+    expect(await hit('/a')).toBe(2);
+    expect(await hit('/a', 'auth')).toBe(1);
+    expect(await hit('/b', 'auth')).toBe(2);
+  });
+
+  it('can rerun migrations without exposing tables or definer functions in public', async () => {
+    expect(await migrate()).toEqual([]);
+    const [state] = await adminQuery(`
+      select current_schema() as schema_name,
+        to_regclass('public.app_users') as public_users,
+        to_regprocedure('public.fn_my_bookings()') as public_bookings,
+        has_schema_privilege('findnearpg_api', 'findnearpg', 'CREATE') as can_create,
+        has_function_privilege('findnearpg_api',
+          'fn_notify(uuid,text,text,text,text,uuid)', 'EXECUTE') as can_notify,
+        (select bool_and(relrowsecurity) from pg_class
+         where relnamespace = 'findnearpg'::regnamespace and relkind = 'r') as all_rls
+    `);
+    expect(state).toEqual({
+      schema_name: 'findnearpg',
+      public_users: null,
+      public_bookings: null,
+      can_create: false,
+      can_notify: false,
+      all_rls: true,
+    });
+  });
 });
 
 describe('accounts', () => {
@@ -203,6 +302,31 @@ describe('accounts', () => {
     const me = await call('/api/auth/me', { token: tokens.tenant });
     expect(me.status).toBe(200);
     expect((me.body as { user: { email: string } }).user.email).toBe(EMAIL.tenant);
+  });
+
+  it('limits counterparty email reads to the guarded admin/self function', async () => {
+    const [owner] = await adminQuery<{ id: string }>(
+      'select id from app_users where email = $1', [EMAIL.ownerA],
+    );
+    const [tenant] = await adminQuery<{ id: string }>(
+      'select id from app_users where email = $1', [EMAIL.tenant],
+    );
+    const own = await withUser({ userId: owner!.id, role: 'owner' }, (client) =>
+      client.query<{ email: string }>('select fn_visible_user_email($1) as email', [owner!.id]),
+    );
+    expect(own.rows[0]?.email).toBe(EMAIL.ownerA);
+    await expect(withUser({ userId: owner!.id, role: 'owner' }, (client) =>
+      client.query('select email from app_users where id = $1', [tenant!.id]),
+    )).rejects.toMatchObject({ code: '42501' });
+    await expect(withUser({ userId: owner!.id, role: 'owner' }, (client) =>
+      client.query('select fn_visible_user_email($1)', [tenant!.id]),
+    )).rejects.toMatchObject({ code: '42501' });
+    const adminEmail = await withUser({ userId: (await adminQuery<{ id: string }>(
+      'select id from app_users where email = $1', [EMAIL.admin],
+    ))[0]!.id, role: 'admin' }, (client) =>
+      client.query<{ email: string }>('select fn_visible_user_email($1) as email', [tenant!.id]),
+    );
+    expect(adminEmail.rows[0]?.email).toBe(EMAIL.tenant);
   });
 
   it('rejects a wrong OTP and an unverified sign-in', async () => {
@@ -241,7 +365,14 @@ describe('ownership and moderation', () => {
         foodPolicy: 'veg',
         amenities: ['WiFi', 'Geyser', 'Laundry'],
         rooms: [
-          { name: 'Double sharing', sharing: 2, monthlyRent: 8500, deposit: 8500, totalBeds: 6, availableBeds: 2 },
+          {
+            name: 'Double sharing',
+            sharing: 2,
+            monthlyRent: 8500,
+            deposit: 8500,
+            totalBeds: 6,
+            availableBeds: 2,
+          },
         ],
       },
     });
@@ -257,9 +388,30 @@ describe('ownership and moderation', () => {
       tokenFor('ownerA'),
       'Sunrise Rooms Koramangala',
       [
-        { name: 'Single room', sharing: 1, monthlyRent: 13500, deposit: 13500, totalBeds: 3, availableBeds: 1 },
-        { name: 'Double sharing', sharing: 2, monthlyRent: 8500, deposit: 8500, totalBeds: 6, availableBeds: 2 },
-        { name: 'Triple sharing', sharing: 3, monthlyRent: 6500, deposit: 6500, totalBeds: 3, availableBeds: 0 },
+        {
+          name: 'Single room',
+          sharing: 1,
+          monthlyRent: 13500,
+          deposit: 13500,
+          totalBeds: 3,
+          availableBeds: 1,
+        },
+        {
+          name: 'Double sharing',
+          sharing: 2,
+          monthlyRent: 8500,
+          deposit: 8500,
+          totalBeds: 6,
+          availableBeds: 2,
+        },
+        {
+          name: 'Triple sharing',
+          sharing: 3,
+          monthlyRent: 6500,
+          deposit: 6500,
+          totalBeds: 3,
+          availableBeds: 0,
+        },
       ],
       'pending',
     );
@@ -284,7 +436,8 @@ describe('ownership and moderation', () => {
       token: tokens.admin,
       body: { action: 'approve' },
     });
-    expect(ownerApproved.status).toBe(200);    const approved = await call(`/api/admin/listings/${state.listingId}/decision`, {
+    expect(ownerApproved.status).toBe(200);
+    const approved = await call(`/api/admin/listings/${state.listingId}/decision`, {
       method: 'POST',
       token: tokens.admin,
       body: { action: 'approve' },
@@ -293,7 +446,14 @@ describe('ownership and moderation', () => {
 
     const listing = await call(`/api/listings/${state.listingId}`);
     expect(listing.status).toBe(200);
-    const detail = (listing.body as { listing: { rooms: { id: string; name: string; availableBeds: number }[]; owner: { verificationStatus: string } } }).listing;
+    const detail = (
+      listing.body as {
+        listing: {
+          rooms: { id: string; name: string; availableBeds: number }[];
+          owner: { verificationStatus: string };
+        };
+      }
+    ).listing;
     expect(detail.owner.verificationStatus).toBe('approved');
     expect(detail.rooms).toHaveLength(3);
     state.roomA1 = detail.rooms.find((room) => room.name === 'Single room')?.id;
@@ -302,7 +462,7 @@ describe('ownership and moderation', () => {
     expect(state.roomA2).toBeTruthy();
   });
 
-  it('keeps one owner out of another owner\'s listings and mutations', async () => {
+  it("keeps one owner out of another owner's listings and mutations", async () => {
     const ownerBList = await call('/api/owner/properties', { token: tokens.ownerB });
     expect(ownerBList.status).toBe(200);
     expect((ownerBList.body as { items: unknown[] }).items).toHaveLength(0);
@@ -360,7 +520,16 @@ describe('ownership and moderation', () => {
     state.pendingListingId = await createListing(
       tokenFor('ownerB'),
       'Bala Nest Whitefield',
-      [{ name: 'Double sharing', sharing: 2, monthlyRent: 9500, deposit: 9500, totalBeds: 4, availableBeds: 4 }],
+      [
+        {
+          name: 'Double sharing',
+          sharing: 2,
+          monthlyRent: 9500,
+          deposit: 9500,
+          totalBeds: 4,
+          availableBeds: 4,
+        },
+      ],
       'pending',
     );
 
@@ -392,8 +561,11 @@ describe('ownership and moderation', () => {
 
   it('records who moderated what and when', async () => {
     const queue = await call('/api/admin/queue', { token: tokens.admin });
-    const events = (queue.body as { events: { action: string; actor: string; entityId: string }[] }).events;
-    const approval = events.find((event) => event.action === 'approve' && event.entityId === state.listingId);
+    const events = (queue.body as { events: { action: string; actor: string; entityId: string }[] })
+      .events;
+    const approval = events.find(
+      (event) => event.action === 'approve' && event.entityId === state.listingId,
+    );
     expect(approval?.actor).toBe('Ops Operator');
   });
 
@@ -425,7 +597,11 @@ describe('guest search', () => {
     expect(badBudget.status).toBe(400);
 
     const girls = await call('/api/search?city=Bengaluru&gender=girls');
-    expect((girls.body as { items: { genderPolicy: string }[] }).items.every((item) => item.genderPolicy === 'girls')).toBe(true);
+    expect(
+      (girls.body as { items: { genderPolicy: string }[] }).items.every(
+        (item) => item.genderPolicy === 'girls',
+      ),
+    ).toBe(true);
 
     const boys = await call('/api/search?city=Bengaluru&gender=boys');
     expect((boys.body as { items: unknown[] }).items).toHaveLength(0);
@@ -452,7 +628,9 @@ describe('tenant journey', () => {
     expect(save.status).toBe(200);
 
     const saved = await call('/api/me/shortlist', { token: tokens.tenant });
-    expect((saved.body as { items: { id: string }[] }).items.map((item) => item.id)).toContain(state.listingId);
+    expect((saved.body as { items: { id: string }[] }).items.map((item) => item.id)).toContain(
+      state.listingId,
+    );
 
     const remove = await call(`/api/me/shortlist/${state.listingId}`, {
       method: 'DELETE',
@@ -489,7 +667,9 @@ describe('tenant journey', () => {
       },
     });
     expect(created.status).toBe(200);
-    const booking = (created.body as { booking: { id: string; status: string; rentAtSubmission: number } }).booking;
+    const booking = (
+      created.body as { booking: { id: string; status: string; rentAtSubmission: number } }
+    ).booking;
     expect(booking.status).toBe('requested');
     expect(booking.rentAtSubmission).toBe(13500);
     state.bookingId = booking.id;
@@ -552,9 +732,9 @@ describe('tenant journey', () => {
 
   it('accepts, reserves a bed, completes and then allows one review', async () => {
     const before = await call(`/api/listings/${state.listingId}`);
-    const beforeRoom = (before.body as { listing: { rooms: { id: string; availableBeds: number }[] } }).listing.rooms.find(
-      (room) => room.id === state.roomA1,
-    );
+    const beforeRoom = (
+      before.body as { listing: { rooms: { id: string; availableBeds: number }[] } }
+    ).listing.rooms.find((room) => room.id === state.roomA1);
     expect(beforeRoom?.availableBeds).toBe(1);
 
     const accepted = await call(`/api/owner/bookings/${state.bookingId}/decision`, {
@@ -565,15 +745,15 @@ describe('tenant journey', () => {
     expect(accepted.status).toBe(200);
 
     const after = await call(`/api/listings/${state.listingId}`);
-    const afterRoom = (after.body as { listing: { rooms: { id: string; availableBeds: number }[] } }).listing.rooms.find(
-      (room) => room.id === state.roomA1,
-    );
+    const afterRoom = (
+      after.body as { listing: { rooms: { id: string; availableBeds: number }[] } }
+    ).listing.rooms.find((room) => room.id === state.roomA1);
     expect(afterRoom?.availableBeds).toBe(0);
 
     const bookings = await call('/api/me/bookings', { token: tokens.tenant });
-    const mine = (bookings.body as { items: { id: string; status: string; ownerNote: string | null }[] }).items.find(
-      (item) => item.id === state.bookingId,
-    );
+    const mine = (
+      bookings.body as { items: { id: string; status: string; ownerNote: string | null }[] }
+    ).items.find((item) => item.id === state.bookingId);
     expect(mine?.status).toBe('accepted');
     expect(mine?.ownerNote).toMatch(/Saturday/);
 
@@ -627,16 +807,16 @@ describe('tenant journey', () => {
     expect(cancelled.status).toBe(200);
 
     const listing = await call(`/api/listings/${state.listingId}`);
-    const room = (listing.body as { listing: { rooms: { id: string; availableBeds: number }[] } }).listing.rooms.find(
-      (item) => item.id === state.roomA1,
-    );
+    const room = (
+      listing.body as { listing: { rooms: { id: string; availableBeds: number }[] } }
+    ).listing.rooms.find((item) => item.id === state.roomA1);
     expect(room?.availableBeds).toBe(1);
   });
 });
 
 describe('uploads and account recovery', () => {
   it('accepts a real image and refuses non-images', async () => {
-    const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(64, 1)]);
+    const jpeg = await readFile(new URL('../db/seed-assets/single-room.jpg', import.meta.url));
     const good = await call(`/api/owner/properties/${state.listingId}/photos`, {
       method: 'POST',
       token: tokens.ownerA,
@@ -644,6 +824,17 @@ describe('uploads and account recovery', () => {
       headers: { 'content-type': 'multipart/form-data; boundary=----photo' },
     });
     expect(good.status).toBe(200);
+    const path = '/api' + (good.body as { url: string }).url;
+    expect((await call(path)).status).toBe(404);
+    expect((await call(path, { token: tokens.ownerA })).status).toBe(200);
+    expect((await call(path, { token: tokens.ownerB })).status).toBe(404);
+    const approve = await call(`/api/admin/listings/${state.listingId}/decision`, {
+      method: 'POST',
+      token: tokens.admin,
+      body: { action: 'approve' },
+    });
+    expect(approve.status).toBe(200);
+    expect((await call(path)).status).toBe(200);
 
     const bad = await call(`/api/owner/properties/${state.listingId}/photos`, {
       method: 'POST',
@@ -662,8 +853,51 @@ describe('uploads and account recovery', () => {
     expect(spoofed.status).toBe(400);
   });
 
+  it('quarantines only old unreferenced uploads after a matching dry run', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'fnpg-orphans-'));
+    const [photo] = await adminQuery<{ storage_path: string }>(
+      'select storage_path from property_photos where property_id = $1 limit 1', [state.listingId],
+    );
+    const folder = path.join(root, state.listingId!);
+    const pending = state.listingId + '/' + randomUUID() + '.png';
+    const jobId = randomUUID();
+    const orphan = state.listingId + '/' + randomUUID() + '.jpg';
+    const fresh = state.listingId + '/' + randomUUID() + '.jpg';
+    const document = state.listingId + '/' + randomUUID() + '.png';
+    const docId = randomUUID();
+    const old = new Date(Date.now() - 48 * 3600_000);
+    try {
+      await mkdir(folder);
+      await adminQuery('insert into account_deletion_jobs(id, file_paths) values ($1, $2)', [jobId, [pending]]);
+      await adminQuery(
+        `insert into owner_documents(id, owner_id, doc_type, reference, storage_path)
+         select $1, owner_id, 'property_proof', 'fixture', $2 from properties where id = $3`,
+        [docId, document, state.listingId],
+      );
+      const preserved = [pending, photo!.storage_path, document, state.listingId + '/notes.txt'];
+      for (const ref of [...preserved, orphan, fresh]) {
+        const file = path.join(root, ref);
+        await writeFile(file, 'fixture');
+        if (ref !== fresh) await utimes(file, old, old);
+      }
+      const preview = await reconcileUploads(root);
+      expect(preview.count).toBe(1);
+      await expect(reconcileUploads(root, '0'.repeat(64))).rejects.toThrow('Plan changed');
+      expect(await readFile(path.join(root, orphan), 'utf8')).toBe('fixture');
+      const result = await reconcileUploads(root, preview.plan);
+      await expect(readFile(path.join(root, orphan))).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(await readFile(path.join(root, result.quarantine!, orphan), 'utf8')).toBe('fixture');
+      for (const ref of [...preserved, fresh]) expect(await readFile(path.join(root, ref), 'utf8')).toBe('fixture');
+      expect((await reconcileUploads(root)).count).toBe(0);
+    } finally {
+      await adminQuery('delete from owner_documents where id = $1', [docId]);
+      await adminQuery('delete from account_deletion_jobs where id = $1', [jobId]);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('serves an owner their full listing and reorders photos safely', async () => {
-    const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(64, 1)]);
+    const jpeg = await readFile(new URL('../db/seed-assets/single-room.jpg', import.meta.url));
     for (const boundary of ['----order1', '----order2']) {
       const upload = await call(`/api/owner/properties/${state.listingId}/photos`, {
         method: 'POST',
@@ -700,6 +934,12 @@ describe('uploads and account recovery', () => {
     const photos = (after.body as OwnerDetail).listing.photos;
     expect(photos.map((photo) => photo.id)).toEqual(order);
     expect(photos[0]?.isCover).toBe(true);
+    const approve = await call(`/api/admin/listings/${state.listingId}/decision`, {
+      method: 'POST',
+      token: tokens.admin,
+      body: { action: 'approve' },
+    });
+    expect(approve.status).toBe(200);
 
     const otherOwner = await call(`/api/owner/properties/${state.listingId}`, { token: tokens.ownerB });
     expect(otherOwner.status).toBe(404);
@@ -731,9 +971,9 @@ describe('uploads and account recovery', () => {
     expect(marked.status).toBe(200);
 
     const otherOwner = await call('/api/me/notifications', { token: tokens.ownerA });
-    expect(
-      (otherOwner.body as { items: { id: string }[] }).items.map((item) => item.id),
-    ).not.toContain(unread!.id);
+    expect((otherOwner.body as { items: { id: string }[] }).items.map((item) => item.id)).not.toContain(
+      unread!.id,
+    );
 
     const all = await call('/api/me/notifications/read-all', {
       method: 'POST',
@@ -792,12 +1032,12 @@ describe('account hardening and support', () => {
     const token = await signUpAndVerify(email, 'Expiry Tenant', 'tenant');
     expect((await call('/api/auth/me', { token })).status).toBe(200);
 
-    const listing = await query<{ id: string }>(
+    const listing = await adminQuery<{ id: string }>(
       "select id from properties where status = 'approved' and archived_at is null order by created_at limit 1",
     );
     const propertyId = listing[0]!.id;
 
-    await query(
+    await adminQuery(
       `update auth_sessions set expires_at = now() - interval '1 minute'
        where user_id = (select id from app_users where lower(email) = lower($1))`,
       [email],
@@ -844,12 +1084,16 @@ describe('account hardening and support', () => {
     expect(throttled.status).toBe(429);
     const throttledBody = throttled.body as { details: { retryAfterSeconds: number } };
     expect(throttledBody.details.retryAfterSeconds).toBeGreaterThan(0);
-    expect((await query<{ n: string }>(
-      "select count(*)::text as n from email_tokens where lower(email) = lower($1)",
-      [email],
-    ))[0]!.n).toBe('1');
+    expect(
+      (
+        await adminQuery<{ n: string }>(
+          'select count(*)::text as n from email_tokens where lower(email) = lower($1)',
+          [email],
+        )
+      )[0]!.n,
+    ).toBe('1');
 
-    await query(
+    await adminQuery(
       "update email_tokens set created_at = now() - interval '2 minutes' where lower(email) = lower($1)",
       [email],
     );
@@ -868,7 +1112,7 @@ describe('account hardening and support', () => {
     expect(superseded.status).toBe(400);
     expect((superseded.body as { details: { reason: string } }).details.reason).toBe('wrong_code');
 
-    await query(
+    await adminQuery(
       "update email_tokens set expires_at = now() - interval '1 minute' where lower(email) = lower($1)",
       [email],
     );
@@ -878,6 +1122,16 @@ describe('account hardening and support', () => {
     });
     expect(expired.status).toBe(400);
     expect((expired.body as { details: { reason: string } }).details.reason).toBe('expired');
+  });
+
+  it('serializes simultaneous guest tickets for one address', async () => {
+    const send = (email: string) =>
+      call('/api/support', {
+        method: 'POST',
+        body: { email, category: 'account', message: 'Please help me change my account email.' },
+      });
+    const results = await Promise.all([send('CASE@example.test'), send('case@example.test')]);
+    expect(results.map((item) => item.status).sort()).toEqual([200, 429]);
   });
 
   it('accepts one support request per email per minute', async () => {
@@ -910,7 +1164,7 @@ describe('account hardening and support', () => {
       (again.body as { details: { retryAfterSeconds: number } }).details.retryAfterSeconds,
     ).toBeGreaterThan(0);
 
-    const stored = await query<{ n: string }>(
+    const stored = await adminQuery<{ n: string }>(
       'select count(*)::text as n from support_requests where lower(email) = lower($1)',
       [email],
     );
@@ -930,10 +1184,336 @@ describe('account hardening and support', () => {
       },
     });
     expect(accepted.status).toBe(200);
-    const stored = await query<{ user_id: string | null }>(
+    const stored = await adminQuery<{ user_id: string | null }>(
       'select user_id from support_requests where lower(email) = lower($1) order by created_at desc limit 1',
       [email],
     );
     expect(stored[0]!.user_id).not.toBeNull();
+  });
+});
+
+describe('release regressions', () => {
+  it('redeems an OTP once under concurrency and rolls back signup on cooldown', async () => {
+    const email = 'parallel@example.test';
+    const input = { email, role: 'tenant', password: PASSWORD, fullName: 'Expected name' };
+    const signup = await call('/api/auth/signup', { method: 'POST', body: input });
+    expect(signup.status).toBe(200);
+    const second = await call('/api/auth/signup', {
+      method: 'POST',
+      body: { ...input, role: 'owner', fullName: 'Unexpected' },
+    });
+    expect(second.status).toBe(429);
+    const code = await latestOtp(email);
+    const verify = () => call('/api/auth/otp/verify', { method: 'POST', body: { email, code } });
+    const results = await Promise.all([verify(), verify()]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 400]);
+    expect(results.find((r) => r.status === 200)?.body).toMatchObject({
+      user: { role: 'tenant', fullName: 'Expected name' },
+    });
+  });
+
+  it('commits failed code attempts and blocks the sixth attempt', async () => {
+    const email = 'attempts@example.test';
+    await call('/api/auth/signup', {
+      method: 'POST',
+      body: { email, role: 'tenant', password: PASSWORD, fullName: 'Renter B' },
+    });
+    const code = await latestOtp(email);
+    for (let i = 0; i < 5; i++) {
+      const r = await call('/api/auth/otp/verify', {
+        method: 'POST',
+        body: { email, code: code === '000000' ? '111111' : '000000' },
+      });
+      expect(r.body).toMatchObject({ details: { attemptsLeft: 4 - i } });
+    }
+    const r = await call('/api/auth/otp/verify', { method: 'POST', body: { email, code } });
+    expect(r.status).toBe(429);
+  });
+
+  it('protects browser sessions with HttpOnly cookies and explicit browser requests', async () => {
+    const headers = { 'x-findnearpg-client': 'web' };
+    const signed = await app.inject({
+      method: 'POST',
+      url: '/api/auth/signin',
+      headers,
+      payload: { email: EMAIL.admin, password: PASSWORD },
+    });
+    expect(signed.json().token).toBe('cookie');
+    const raw = String(signed.headers['set-cookie']);
+    expect(raw).toContain('HttpOnly');
+    expect(raw).toContain('SameSite=Strict');
+    const cookie = raw.split(';')[0]!;
+    expect((await call('/api/admin/stats', { headers: { cookie } })).status).toBe(401);
+    expect((await call('/api/admin/stats', { headers: { cookie, ...headers } })).status).toBe(200);
+    await call('/api/auth/logout', { method: 'POST', headers: { cookie, ...headers } });
+    expect((await call('/api/auth/me', { headers: { cookie, ...headers } })).status).toBe(401);
+  });
+
+  it('reports malformed requests without leaking SQL details', async () => {
+    const malformed = await call('/api/auth/signup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      payload: '{',
+    });
+    expect(malformed.status).toBe(400);
+    const bad = await call('/api/listings/not-a-uuid');
+    expect(bad.status).toBe(400);
+    expect(JSON.stringify(bad.body)).not.toMatch(/syntax|postgres|uuid/i);
+    expect((await call('/api/dev/outbox')).status).toBe(404);
+  });
+
+  it('keeps renter history while a live edit is reviewed and preserves omitted fields', async () => {
+    const signin = await call('/api/auth/signin', {
+      method: 'POST',
+      body: { email: EMAIL.ownerA, password: 'NewBrightRoom456!' },
+    });
+    const token = (signin.body as { token: string }).token;
+    const original = await call('/api/listings/' + state.listingId);
+    const before = (original.body as { listing: { amenities: string[] } }).listing;
+    const edit = await call('/api/owner/properties/' + state.listingId, {
+      method: 'PATCH',
+      token,
+      body: { title: 'Owner revised room title' },
+    });
+    expect(edit.status).toBe(200);
+    expect(edit.body).toMatchObject({ listing: { status: 'pending', amenities: before.amenities } });
+    expect((await call('/api/listings/' + state.listingId)).status).toBe(404);
+    const history = await call('/api/me/bookings', { token: tokens.tenant });
+    expect(history.status).toBe(200);
+    expect(history.body).toMatchObject({
+      items: expect.arrayContaining([
+        expect.objectContaining({ propertyId: state.listingId, isLive: false }),
+      ]),
+    });
+  });
+
+  it('refuses to remove the final room from an editable listing', async () => {
+    const owner = tokenFor('ownerB');
+    const detail = await call('/api/owner/properties/' + state.pendingListingId, { token: owner });
+    const id = (detail.body as { listing: { rooms: { id: string }[] } }).listing.rooms[0]!.id;
+    expect((await call('/api/owner/rooms/' + id, { method: 'DELETE', token: owner })).status).toBe(400);
+  });
+
+  it('rehashes a legacy password after a successful sign-in', async () => {
+    const email = 'rehash.regression@example.test';
+    const salt = randomBytes(16).toString('hex');
+    const derived = (await scrypt(PASSWORD, salt, 64)) as Buffer;
+    const legacy = `scrypt$${salt}$${derived.toString('hex')}`;
+    await adminQuery(
+      `insert into app_users(email, full_name, role, password_hash, email_verified_at)
+       values ($1, 'Legacy Password', 'tenant', $2, now())`,
+      [email, legacy],
+    );
+    const signin = (password: string) => call('/api/auth/signin', { method: 'POST', body: { email, password } });
+    expect((await signin(PASSWORD + '-wrong')).status).toBe(401);
+    const [unchanged] = await adminQuery<{ same: boolean }>(
+      'select password_hash = $2 as same from app_users where email = $1', [email, legacy],
+    );
+    expect(unchanged?.same).toBe(true);
+    expect((await signin(PASSWORD)).status).toBe(200);
+    const [stored] = await adminQuery<{ password_hash: string }>(
+      'select password_hash from app_users where email = $1', [email],
+    );
+    expect(stored?.password_hash).toMatch(/^scrypt\$v2\$16384\$8\$5\$/);
+    expect((await signin(PASSWORD)).status).toBe(200);
+    const [stable] = await adminQuery<{ same: boolean }>(
+      'select password_hash = $2 as same from app_users where email = $1', [email, stored?.password_hash],
+    );
+    expect(stable?.same).toBe(true);
+  });
+});
+
+describe('account deletion and operational queues', () => {
+  it('deletes associated data, revokes sessions, removes owner files and preserves anonymous receipts', async () => {
+    const suffix = randomUUID();
+    const ownerEmail = `deletion-owner-${suffix}@example.test`;
+    const historyEmail = `history-tenant-${suffix}@example.test`;
+    const deletingEmail = `deleting-tenant-${suffix}@example.test`;
+    const ownerToken = await signUpAndVerify(ownerEmail, 'Deletion Owner', 'owner');
+    const historyToken = await signUpAndVerify(historyEmail, 'History Tenant', 'tenant');
+    const deletingToken = await signUpAndVerify(deletingEmail, 'Deleting Tenant', 'tenant');
+    const [owner] = await adminQuery<{ id: string }>('select id from app_users where email = $1', [ownerEmail]);
+    const [deletingTenant] = await adminQuery<{ id: string }>('select id from app_users where email = $1', [deletingEmail]);
+    const propertyId = randomUUID();
+    const roomId = randomUUID();
+    const photoId = randomUUID();
+    const documentId = randomUUID();
+    const relativePhoto = `${owner!.id}/${photoId}.jpg`;
+    const relativeDocument = `${owner!.id}/${documentId}.png`;
+    const ownerDirectory = `${config.uploadDir}/${owner!.id}`;
+    await mkdir(ownerDirectory, { recursive: true });
+    await writeFile(`${ownerDirectory}/${photoId}.jpg`, Buffer.from('synthetic account deletion photo'));
+    await writeFile(`${ownerDirectory}/${documentId}.png`, Buffer.from('synthetic account deletion document'));
+    await adminQuery(
+      `insert into properties(id, owner_id, title, description, address, city, area, gender_policy, status, published_at)
+       values ($1, $2, 'Deletion rehearsal PG', 'Synthetic test fixture', '5 Fixture Road', 'Bengaluru', 'Koramangala', 'coed', 'approved', now())`,
+      [propertyId, owner!.id],
+    );
+    await adminQuery(
+      `insert into room_types(id, property_id, name, sharing, monthly_rent, deposit, total_beds, available_beds)
+       values ($1, $2, 'Single room', 1, 25000, 10000, 2, 2)`,
+      [roomId, propertyId],
+    );
+    await adminQuery(
+      'insert into property_photos(id, property_id, storage_path, alt_text, is_cover) values ($1,$2,$3,$4,true)',
+      [photoId, propertyId, relativePhoto, 'Synthetic room photo'],
+    );
+    await adminQuery(
+      'insert into owner_documents(id, owner_id, doc_type, reference, storage_path) values ($1,$2,$3,$4,$5)',
+      [documentId, owner!.id, 'id_proof', 'Synthetic deletion fixture', relativeDocument],
+    );
+
+    const historyBooking = await call('/api/bookings', {
+      method: 'POST', token: historyToken,
+      body: { propertyId, roomTypeId: roomId, termsAccepted: true, message: 'History receipt fixture' },
+    });
+    expect(historyBooking.status).toBe(200);
+    const historyBookingId = (historyBooking.body as { booking: { id: string } }).booking.id;
+    expect((await call(`/api/owner/bookings/${historyBookingId}/decision`, {
+      method: 'POST', token: ownerToken, body: { action: 'accept' },
+    })).status).toBe(200);
+
+    const deletingBooking = await call('/api/bookings', {
+      method: 'POST', token: deletingToken,
+      body: { propertyId, roomTypeId: roomId, termsAccepted: true, message: 'Tenant deletion fixture' },
+    });
+    expect(deletingBooking.status).toBe(200);
+    const deletingBookingId = (deletingBooking.body as { booking: { id: string } }).booking.id;
+    expect((await call(`/api/owner/bookings/${deletingBookingId}/decision`, {
+      method: 'POST', token: ownerToken, body: { action: 'accept' },
+    })).status).toBe(200);
+    expect((await call('/api/me/shortlist', { method: 'POST', token: deletingToken, body: { propertyId } })).status).toBe(200);
+    expect((await call('/api/support', {
+      method: 'POST', token: deletingToken,
+      body: { email: deletingEmail, category: 'account', message: 'Synthetic deletion support request.' },
+    })).status).toBe(200);
+
+    const wrongPassword = await call('/api/auth/me/account', {
+      method: 'DELETE', token: deletingToken,
+      body: { password: 'wrong-password', confirmation: 'DELETE MY ACCOUNT' },
+    });
+    expect(wrongPassword.status).toBe(401);
+    expect((await call('/api/auth/me', { token: deletingToken })).status).toBe(200);
+
+    const tenantDeletion = await call('/api/auth/me/account', {
+      method: 'DELETE', token: deletingToken,
+      body: { password: PASSWORD, confirmation: 'DELETE MY ACCOUNT' },
+    });
+    expect(tenantDeletion.status).toBe(200);
+    const tenantJob = tenantDeletion.body as { requestId: string; status: string };
+    expect(tenantJob.status).toBe('completed');
+    expect((await call('/api/auth/me', { token: deletingToken })).status).toBe(401);
+    const [tenantBooking] = await adminQuery<{ tenant_id: string | null; status: string; message: string | null }>(
+      'select tenant_id,status,message from booking_requests where id = $1', [deletingBookingId],
+    );
+    expect(tenantBooking).toEqual({ tenant_id: null, status: 'cancelled', message: null });
+    expect(await adminQuery('select id from support_requests where email = $1', [deletingEmail])).toHaveLength(0);
+    expect(await adminQuery('select id from shortlists where tenant_id = $1', [deletingTenant!.id])).toHaveLength(0);
+    const ownerReceipts = await call('/api/owner/bookings', { token: ownerToken });
+    expect(ownerReceipts.body).toMatchObject({
+      items: expect.arrayContaining([expect.objectContaining({
+        id: deletingBookingId, status: 'cancelled', tenantName: 'Former tenant', tenantPhone: null,
+      })]),
+    });
+
+    const ownerDeletion = await call('/api/auth/me/account', {
+      method: 'DELETE', token: ownerToken,
+      body: { password: PASSWORD, confirmation: 'DELETE MY ACCOUNT' },
+    });
+    expect(ownerDeletion.status).toBe(200);
+    const ownerJob = ownerDeletion.body as { requestId: string; status: string };
+    expect(ownerJob.status).toBe('completed');
+    await expect(readFile(`${ownerDirectory}/${photoId}.jpg`)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(readFile(`${ownerDirectory}/${documentId}.png`)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect((await call('/api/auth/me', { token: ownerToken })).status).toBe(401);
+    const [ownerBooking] = await adminQuery<{ tenant_id: string | null; room_type_id: string | null; status: string; owner_note: string | null }>(
+      'select tenant_id,room_type_id,status,owner_note from booking_requests where id = $1', [historyBookingId],
+    );
+    expect(ownerBooking).toEqual({ tenant_id: expect.any(String), room_type_id: null, status: 'declined', owner_note: null });
+    const [archived] = await adminQuery<{ owner_id: string | null; title: string; status: string }>(
+      'select owner_id,title,status from properties where id = $1', [propertyId],
+    );
+    expect(archived).toEqual({ owner_id: null, title: 'Removed listing', status: 'archived' });
+    const retained = await call('/api/me/bookings', { token: historyToken });
+    expect(retained.body).toMatchObject({
+      items: expect.arrayContaining([expect.objectContaining({
+        id: historyBookingId, status: 'declined', propertyTitle: 'Removed listing',
+        roomTypeName: 'Room option removed', isLive: false,
+      })]),
+    });
+    expect((await call('/api/auth/account-deletion/status', {
+      method: 'POST', body: { requestId: ownerJob.requestId },
+    })).body).toMatchObject({ status: 'completed' });
+  });
+
+  it('paginates unresolved moderation and support queues beyond 100 rows', async () => {
+    const ownerIds = Array.from({ length: 101 }, () => randomUUID());
+    const propertyIds = Array.from({ length: 101 }, () => randomUUID());
+    await adminQuery(
+      `insert into app_users(id,email,full_name,role,email_verified_at)
+       select owner_id, 'page-' || owner_id::text || '@fixture.invalid', 'Pagination Owner', 'owner', now()
+       from unnest($1::uuid[]) as owners(owner_id)`, [ownerIds],
+    );
+    await adminQuery(
+      `insert into owner_profiles(user_id,business_name,contact_phone,city,area,verification_status,submitted_at)
+       select owner_id,'Pagination PG','9800000000','Bengaluru','Koramangala','pending',now()
+       from unnest($1::uuid[]) as owners(owner_id)`, [ownerIds],
+    );
+    await adminQuery(
+      `insert into properties(id,owner_id,title,address,city,area,gender_policy,status,submitted_at)
+       select property_id,owner_id,'Pagination listing','1 Queue Road','Bengaluru','Koramangala','coed','pending',now()
+       from unnest($1::uuid[],$2::uuid[]) as items(property_id,owner_id)`, [propertyIds,ownerIds],
+    );
+    const roomIds = propertyIds.map(() => randomUUID());
+    await adminQuery(
+      `insert into room_types(id,property_id,name,sharing,monthly_rent,deposit,total_beds,available_beds)
+       select room_id,property_id,'Single',1,10000,0,1,1
+       from unnest($1::uuid[],$2::uuid[]) as rooms(room_id,property_id)`, [roomIds,propertyIds],
+    );
+    const first = await call('/api/admin/queue', { token: tokens.admin });
+    expect(first.status).toBe(200);
+    const firstPage = first.body as { owners: { id: string }[]; properties: { id: string }[]; ownersNextCursor: string; propertiesNextCursor: string };
+    expect(firstPage.owners).toHaveLength(100);
+    expect(firstPage.properties).toHaveLength(100);
+    expect(firstPage.ownersNextCursor).toBeTruthy();
+    expect(firstPage.propertiesNextCursor).toBeTruthy();
+    const ownerSeen = new Set(firstPage.owners.map((item) => item.id));
+    const propertySeen = new Set(firstPage.properties.map((item) => item.id));
+    let ownerCursor: string | null = firstPage.ownersNextCursor;
+    let propertyCursor: string | null = firstPage.propertiesNextCursor;
+    for (let page = 0; page < 5 && (ownerCursor || propertyCursor); page++) {
+      const params = new URLSearchParams();
+      if (ownerCursor) params.set('ownerCursor', ownerCursor);
+      if (propertyCursor) params.set('propertyCursor', propertyCursor);
+      const next = await call('/api/admin/queue?' + params, { token: tokens.admin });
+      expect(next.status).toBe(200);
+      const pageBody = next.body as {
+        owners: { id: string }[]; properties: { id: string }[];
+        ownersNextCursor: string | null; propertiesNextCursor: string | null;
+      };
+      pageBody.owners.forEach((item) => ownerSeen.add(item.id));
+      pageBody.properties.forEach((item) => propertySeen.add(item.id));
+      ownerCursor = pageBody.ownersNextCursor;
+      propertyCursor = pageBody.propertiesNextCursor;
+    }
+    expect(ownerIds.every((id) => ownerSeen.has(id))).toBe(true);
+    expect(propertyIds.every((id) => propertySeen.has(id))).toBe(true);
+
+    const supportIds = Array.from({ length: 101 }, () => randomUUID());
+    await adminQuery(
+      `insert into support_requests(id,email,category,message)
+       select id,'page-' || id::text || '@fixture.invalid','other','Pagination fixture'
+       from unnest($1::uuid[]) as records(id)`, [supportIds],
+    );
+    const supportFirst = await call('/api/admin/support?status=open', { token: tokens.admin });
+    const supportFirstPage = supportFirst.body as { items: { id: string }[]; nextCursor: string | null };
+    expect(supportFirstPage.items).toHaveLength(100);
+    expect(supportFirstPage.nextCursor).toBeTruthy();
+    const supportSecond = await call('/api/admin/support?' + new URLSearchParams({
+      status: 'open', cursor: supportFirstPage.nextCursor!,
+    }), { token: tokens.admin });
+    const supportSecondPage = supportSecond.body as { items: { id: string }[] };
+    const seen = new Set([...supportFirstPage.items, ...supportSecondPage.items].map((item) => item.id));
+    expect(supportIds.every((id) => seen.has(id))).toBe(true);
   });
 });

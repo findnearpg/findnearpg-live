@@ -1,7 +1,8 @@
 import type { AuthUser } from '@findnearpg/shared';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { endpoints, setUnauthorizedHandler, type SessionPayload } from './api';
+import { clearBookingDraft } from './pending-action';
+import { ApiError, endpoints, setUnauthorizedHandler, type AccountDeletionResult, type SessionPayload } from './api';
 import { clearSessionValue, readSessionValue, writeSessionValue } from './session-store';
 
 type AuthContextValue = {
@@ -19,6 +20,8 @@ type AuthContextValue = {
   recover: (email: string, code: string, password: string) => Promise<AuthUser>;
   acceptSession: (session: SessionPayload) => Promise<void>;
   signOut: () => Promise<void>;
+  deleteAccount: (password: string) => Promise<AccountDeletionResult>;
+  checkAccountDeletion: (requestId: string) => Promise<AccountDeletionResult>;
   refresh: () => Promise<void>;
   /** True when the server rejected the stored session and it was dropped. */
   expired: boolean;
@@ -34,7 +37,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [expired, setExpired] = useState(false);
 
   const persist = useCallback(async (session: SessionPayload) => {
-    await writeSessionValue(JSON.stringify({ token: session.token, user: session.user }));
+    await writeSessionValue(JSON.stringify({ token: session.token }));
     setToken(session.token);
     setUser(session.user);
     setExpired(false);
@@ -46,21 +49,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
   }, []);
 
-  const clearRef = useRef(clear);
+  const activeToken = useRef<string | null>(null);
   useEffect(() => {
-    clearRef.current = clear;
-  }, [clear]);
-
-  // A 401 on a request that carried a token means the session is gone (expired,
-  // revoked or signed out elsewhere). Drop it once, centrally, instead of each
-  // screen deciding what a stale token means.
-  useEffect(() => {
-    setUnauthorizedHandler(() => {
+    activeToken.current = token;
+    setUnauthorizedHandler((rejected) => {
+      if (rejected !== activeToken.current) return;
       setExpired(true);
-      void clearRef.current();
+      void clear();
     });
     return () => setUnauthorizedHandler(null);
-  }, []);
+  }, [clear, token]);
 
   const dismissExpired = useCallback(() => setExpired(false), []);
 
@@ -71,17 +69,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const stored = await readSessionValue();
         if (!stored) return;
         const parsed = JSON.parse(stored) as { token?: string; user?: AuthUser };
-        if (!parsed.token || !parsed.user) {
+        if (!parsed.token) {
           await clearSessionValue();
           return;
         }
         if (!active) return;
-        setToken(parsed.token);
-        setUser(parsed.user);
         const fresh = await endpoints.me(parsed.token);
-        if (active) setUser(fresh.user);
-      } catch {
-        await clearSessionValue().catch(() => undefined);
+        if (active) {
+          setToken(parsed.token);
+          setUser(fresh.user);
+        }
+      } catch (error) {
+        if (error instanceof SyntaxError || (error instanceof ApiError && error.status === 401)) {
+          await clearSessionValue().catch(() => undefined);
+          if (active) setExpired(true);
+        }
         if (active) {
           setToken(null);
           setUser(null);
@@ -131,12 +133,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const signOut = useCallback(async () => {
-    const current = token;
+    // An HttpOnly cookie can only be expired by the server. Keep the user
+    // signed in and let them retry when the browser is offline.
+    if (token === 'cookie') await endpoints.logout(token);
+    clearBookingDraft();
     await clear();
-    if (current) {
-      await endpoints.logout(current).catch(() => undefined);
-    }
+    if (token && token !== 'cookie') await endpoints.logout(token).catch(() => undefined);
   }, [clear, token]);
+
+  const deleteAccount = useCallback(async (password: string) => {
+    if (!token) throw new ApiError('Sign in again to delete your account.', 401, 'unauthorized');
+    const result = await endpoints.deleteAccount(token, password);
+    clearBookingDraft();
+    await clear();
+    setExpired(false);
+    return result;
+  }, [clear, token]);
+
+  const checkAccountDeletion = useCallback((requestId: string) =>
+    endpoints.accountDeletionStatus(requestId), []);
 
   const refresh = useCallback(async () => {
     if (!token) return;
@@ -155,11 +170,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       recover,
       acceptSession: persist,
       signOut,
+      deleteAccount,
+      checkAccountDeletion,
       refresh,
       expired,
       dismissExpired,
     }),
-    [user, token, ready, signIn, signUp, verify, recover, persist, signOut, refresh, expired, dismissExpired],
+    [
+      user,
+      token,
+      ready,
+      signIn,
+      signUp,
+      verify,
+      recover,
+      persist,
+      signOut,
+      deleteAccount,
+      checkAccountDeletion,
+      refresh,
+      expired,
+      dismissExpired,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
@@ -169,6 +201,10 @@ export function useAuth(): AuthContextValue {
   const context = useContext(AuthContext);
   if (!context) throw new Error('useAuth must be used inside AuthProvider');
   return context;
+}
+
+export function returnPath(value: unknown) {
+  return typeof value === 'string' && /^\/(?:[a-zA-Z0-9_-]+\/?)*$/.test(value) ? value : null;
 }
 
 /** Builds the sign-in route that returns the user to the action they started. */

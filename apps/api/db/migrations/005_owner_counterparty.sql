@@ -2,7 +2,7 @@
 -- base app_users policy only exposes a user's own row. This adds exactly the
 -- counterparty rows an owner needs, without widening tenant-to-tenant access.
 create or replace function shares_booking_with_owner(candidate uuid) returns boolean
-language sql stable security definer set search_path = public, pg_temp as $$
+language sql stable security definer set search_path from current as $$
   select exists (
     select 1
     from booking_requests b

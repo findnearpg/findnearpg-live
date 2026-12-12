@@ -1,2 +1,3 @@
 - single-room.jpg: Photo by 23555986 on Pixabay (https://pixabay.com/photos/bedroom-interior-design-modern-8260326/)
 - bedroom-two.jpg: Photo by StuBaileyPhoto on Pixabay (https://pixabay.com/photos/bedroom-interior-design-house-room-5772286/)
+- studio.jpg and terrace.jpg are demo images from [Pexels 271624](https://www.pexels.com/photo/271624/) and [Pexels 262048](https://www.pexels.com/photo/262048/), used under the [Pexels license](https://www.pexels.com/license/).

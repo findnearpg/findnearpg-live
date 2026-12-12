@@ -2,25 +2,16 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
 import { endpoints, errorMessage, retryAfterSeconds } from '../../src/api';
-import { useAuth } from '../../src/auth';
+import { returnPath, useAuth } from '../../src/auth';
 import { codeFailure, useCooldown, useQuery } from '../../src/hooks';
 import { space } from '../../src/theme';
-import {
-  AppText,
-  BrandMark,
-  Button,
-  Card,
-  Chip,
-  Field,
-  Notice,
-  Screen,
-} from '../../src/ui';
+import { AppText, BrandMark, Button, Card, Chip, Field, Notice, Screen } from '../../src/ui';
 
 export default function VerifyScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ email?: string; next?: string; role?: string }>();
   const email = typeof params.email === 'string' ? params.email : '';
-  const next = typeof params.next === 'string' && params.next.startsWith('/') ? params.next : null;
+  const next = returnPath(params.next);
   const { verify } = useAuth();
 
   const [code, setCode] = useState('');
@@ -32,13 +23,14 @@ export default function VerifyScreen() {
   const cooldown = useCooldown();
 
   const outbox = useQuery(
-    (signal) => (email ? endpoints.devOutbox(email, signal) : Promise.resolve({ items: [] })),
+    (signal) =>
+      process.env.EXPO_PUBLIC_APP_ENV === 'local' && email
+        ? endpoints.devOutbox(email, signal)
+        : Promise.resolve({ items: [] }),
     [email],
   );
 
-  const latestCode = outbox.data?.items
-    ?.flatMap((item) => item.body.match(/\b\d{6}\b/g) ?? [])
-    .at(0);
+  const latestCode = outbox.data?.items?.flatMap((item) => item.body.match(/\b\d{6}\b/g) ?? []).at(0);
 
   const submit = async () => {
     setError(null);
@@ -139,21 +131,24 @@ export default function VerifyScreen() {
         />
       </Card>
 
-      <Card tone="alt" style={{ gap: space.sm }}>
-        <AppText variant="label">Local and staging only</AppText>
-        <AppText muted style={{ fontSize: 13 }}>
-          No real email is delivered here. The API writes codes to a local mail sink; this panel
-          reads the latest one for QA. Production hides it.
-        </AppText>
-        <Chip
-          label="Read the latest code"
-          onPress={() => {
-            outbox.reload();
-            setOutboxMessage(latestCode ? `Latest code: ${latestCode}` : 'No code found for this address yet.');
-          }}
-        />
-        {outboxMessage ? <Notice tone="info">{outboxMessage}</Notice> : null}
-      </Card>
+      {process.env.EXPO_PUBLIC_APP_ENV === 'local' && (
+        <Card tone="alt" style={{ gap: space.sm }}>
+          <AppText variant="label">Local development</AppText>
+          <AppText muted style={{ fontSize: 13 }}>
+            Use the local inbox to check your code.
+          </AppText>
+          <Chip
+            label="Read the latest code"
+            onPress={() => {
+              outbox.reload();
+              setOutboxMessage(
+                latestCode ? `Latest code: ${latestCode}` : 'No code found for this address yet.',
+              );
+            }}
+          />
+          {outboxMessage ? <Notice tone="info">{outboxMessage}</Notice> : null}
+        </Card>
+      )}
 
       <View style={{ height: space.sm }} />
       <Button

@@ -19,11 +19,20 @@ const configured = process.env.EXPO_PUBLIC_API_URL?.trim();
  * relative. On a device the emulator reaches the host machine at 10.0.2.2.
  */
 export const API_BASE =
-  Platform.OS === 'web' ? '/api' : `${configured || 'http://10.0.2.2:4000'}/api`;
+  Platform.OS === 'web'
+    ? '/api'
+    : `${(configured || (Platform.OS === 'ios' ? 'http://127.0.0.1:4000' : 'http://10.0.2.2:4000')).replace(/\/+$/, '')}/api`;
 
 export function assetUrl(path: string): string {
   if (/^https?:\/\//.test(path)) return path;
   return `${API_BASE}${path}`;
+}
+
+export function photoSource(path: string, token?: string | null) {
+  const uri = assetUrl(path);
+  return token && Platform.OS !== 'web' && path.startsWith('/files/')
+    ? { uri, headers: { Authorization: 'Bearer ' + token } }
+    : { uri };
 }
 
 export class ApiError extends Error {
@@ -31,12 +40,7 @@ export class ApiError extends Error {
   readonly code?: string;
   readonly details?: { reason?: string; retryAfterSeconds?: number; attemptsLeft?: number } | null;
 
-  constructor(
-    message: string,
-    status: number,
-    code?: string,
-    details?: ApiError['details'],
-  ) {
+  constructor(message: string, status: number, code?: string, details?: ApiError['details']) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
@@ -50,9 +54,9 @@ export class ApiError extends Error {
  * longer valid. AuthProvider registers the handler so one helper does not have
  * to sit inside every screen to notice an expired session.
  */
-let unauthorizedHandler: (() => void) | null = null;
+let unauthorizedHandler: ((token: string) => void) | null = null;
 
-export function setUnauthorizedHandler(handler: (() => void) | null) {
+export function setUnauthorizedHandler(handler: ((token: string) => void) | null) {
   unauthorizedHandler = handler;
 }
 
@@ -81,7 +85,8 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
   const headers: Record<string, string> = { accept: 'application/json' };
   const isForm = typeof FormData !== 'undefined' && body instanceof FormData;
   if (body !== undefined && !isForm) headers['content-type'] = 'application/json';
-  if (token) headers.authorization = `Bearer ${token}`;
+  if (Platform.OS === 'web') headers['x-findnearpg-client'] = 'web';
+  if (token && token !== 'cookie') headers.authorization = `Bearer ${token}`;
 
   let response: Response;
   try {
@@ -89,11 +94,7 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
       method,
       headers,
       signal,
-      body: isForm
-        ? (body as FormData)
-        : body === undefined
-          ? undefined
-          : JSON.stringify(body),
+      body: isForm ? (body as FormData) : body === undefined ? undefined : JSON.stringify(body),
     });
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') throw error;
@@ -111,14 +112,9 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
   }
 
   if (!response.ok) {
-    const detail = payload as
-      | { error?: string; code?: string; details?: ApiError['details'] }
-      | null;
-    // Any failed request that carried a token may mean the session is gone
-    // (expired, revoked, signed out elsewhere). Ask the server directly rather
-    // than guessing from one status code, and end the session only if it says
-    // the token is no longer valid. A network blip leaves the session alone.
-    if (token) await confirmSession(token);
+    const detail = payload as { error?: string; code?: string; details?: ApiError['details'] } | null;
+    if (token && response.status === 401 && detail?.code === 'unauthorized')
+      unauthorizedHandler?.(token);
     throw new ApiError(
       detail?.error ?? 'Something went wrong on our side. Try again in a moment.',
       response.status,
@@ -127,28 +123,9 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
     );
   }
 
+  if (!payload)
+    throw new ApiError('The server returned an unreadable response. Try again.', response.status);
   return payload as T;
-}
-
-let revalidating = false;
-
-/** Ends the stored session when the server no longer recognises the token. */
-async function confirmSession(token: string): Promise<void> {
-  if (revalidating) return;
-  revalidating = true;
-  try {
-    const probe = await fetch(`${API_BASE}/auth/me`, {
-      headers: { accept: 'application/json', authorization: `Bearer ${token}` },
-    });
-    const body = (await probe.json().catch(() => null)) as { code?: string } | null;
-    // The API names a missing or expired session `unauthorized`; anything else
-    // (a permission error, a server fault, a rate limit) leaves it alone.
-    if (body?.code === 'unauthorized') unauthorizedHandler?.();
-  } catch {
-    // Unreachable server is not proof of an invalid session.
-  } finally {
-    revalidating = false;
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -162,6 +139,11 @@ export type OtpSent = {
   resendAfterSeconds: number;
 };
 export type SupportReceipt = { ok: boolean; message: string; reference: string };
+export type AccountDeletionResult = {
+  ok: boolean;
+  status: 'pending' | 'completed';
+  requestId: string;
+};
 export type AdminTicket = {
   id: string;
   email: string;
@@ -200,7 +182,9 @@ export type OwnerSummary = {
 
 export type AdminQueue = {
   owners: (OwnerProfile & { email: string; fullName: string; documents: OwnerDocument[] })[];
+  ownersNextCursor: string | null;
   properties: (ListingSummary & { ownerName: string })[];
+  propertiesNextCursor: string | null;
   events: {
     id: string;
     entityType: string;
@@ -240,8 +224,8 @@ export const endpoints = {
     api<Paginated<ListingSummary>>(`/search?${query}`, { signal }),
   cities: (signal?: AbortSignal) =>
     api<{ items: { city: string; listings: number }[] }>('/cities', { signal }),
-  listing: (id: string, signal?: AbortSignal) =>
-    api<{ listing: ListingDetail }>(`/listings/${encodeURIComponent(id)}`, { signal }),
+  listing: (id: string, signal?: AbortSignal, token?: string | null) =>
+    api<{ listing: ListingDetail }>(`/listings/${encodeURIComponent(id)}`, { signal, token }),
   signIn: (email: string, password: string) =>
     api<SessionPayload>('/auth/signin', { method: 'POST', body: { email, password } }),
   signUp: (input: { email: string; fullName: string; password: string; role: 'tenant' | 'owner' }) =>
@@ -255,8 +239,21 @@ export const endpoints = {
     api<SessionPayload>('/auth/otp/verify', { method: 'POST', body: { email, code } }),
   recover: (email: string, code: string, password: string) =>
     api<SessionPayload>('/auth/recover', { method: 'POST', body: { email, code, password } }),
-  me: (token: string, signal?: AbortSignal) =>
-    api<{ user: AuthUser }>('/auth/me', { token, signal }),
+  me: (token: string, signal?: AbortSignal) => api<{ user: AuthUser }>('/auth/me', { token, signal }),
+  updateProfile: (token: string, fullName: string, phone: string) =>
+    api<{ user: AuthUser }>('/auth/me', { token, method: 'PATCH', body: { fullName, phone } }),
+  deleteAccount: (token: string, password: string) =>
+    api<AccountDeletionResult>('/auth/me/account', {
+      token,
+      method: 'DELETE',
+      body: { password, confirmation: 'DELETE MY ACCOUNT' },
+    }),
+  accountDeletionStatus: (requestId: string) =>
+    api<AccountDeletionResult>('/auth/account-deletion/status', {
+      method: 'POST',
+      body: { requestId },
+    }),
+  summary: (token: string) => api<{ unreadNotifications: number }>('/me/summary', { token }),
   logout: (token: string) => api<{ ok: boolean }>('/auth/logout', { method: 'POST', token }),
   shortlist: (token: string, signal?: AbortSignal) =>
     api<{ items: (ListingSummary & { savedAt: string })[] }>('/me/shortlist', { token, signal }),
@@ -352,7 +349,7 @@ export const endpoints = {
         .then((res) => res.blob())
         .then((blob) => {
           form.append('file', blob, file.name);
-          return api<{ ok: boolean; photo: { id: string } }>(`/owner/properties/${id}/photos`, {
+          return api<{ ok: boolean; photoId: string; url: string }>(`/owner/properties/${id}/photos`, {
             method: 'POST',
             token,
             body: form,
@@ -360,7 +357,7 @@ export const endpoints = {
         });
     }
     form.append('file', file as unknown as Blob);
-    return api<{ ok: boolean; photo: { id: string } }>(`/owner/properties/${id}/photos`, {
+    return api<{ ok: boolean; photoId: string; url: string }>(`/owner/properties/${id}/photos`, {
       method: 'POST',
       token,
       body: form,
@@ -379,9 +376,20 @@ export const endpoints = {
     }),
   requestVerification: (token: string, input: unknown) =>
     api<{ profile: OwnerProfile }>('/owner/verification', { method: 'POST', token, body: input }),
-  adminQueue: (token: string, signal?: AbortSignal) =>
-    api<AdminQueue>('/admin/queue', { token, signal }),
-  adminDecision: (token: string, id: string, action: 'approve' | 'reject' | 'archive', reason?: string) =>
+  adminQueue: (token: string, signal?: AbortSignal, cursors: { owner?: string; property?: string } = {}) => {
+    const query = new URLSearchParams();
+    if (cursors.owner) query.set('ownerCursor', cursors.owner);
+    if (cursors.property) query.set('propertyCursor', cursors.property);
+    const params = query.toString();
+    const suffix = params ? `?${params}` : '';
+    return api<AdminQueue>(`/admin/queue${suffix}`, { token, signal });
+  },
+  adminDecision: (
+    token: string,
+    id: string,
+    action: 'approve' | 'reject' | 'archive',
+    reason?: string,
+  ) =>
     api<{ listing: ListingSummary }>(`/admin/listings/${id}/decision`, {
       method: 'POST',
       token,
@@ -393,10 +401,16 @@ export const endpoints = {
       token,
       body: { action, reason },
     }),
-  adminListings: (token: string, signal?: AbortSignal) =>
-    api<{ items: ListingSummary[] }>('/admin/listings', { token, signal }),
-  adminSupport: (token: string, signal?: AbortSignal) =>
-    api<{ items: AdminTicket[] }>('/admin/support', { token, signal }),
+  adminListings: (token: string, signal?: AbortSignal, cursor?: string) => {
+    const query = new URLSearchParams({ status: 'approved' });
+    if (cursor) query.set('cursor', cursor);
+    return api<{ items: ListingSummary[]; nextCursor: string | null }>(`/admin/listings?${query}`, { token, signal });
+  },
+  adminSupport: (token: string, signal?: AbortSignal, cursor?: string, status = 'all') => {
+    const query = new URLSearchParams({ status });
+    if (cursor) query.set('cursor', cursor);
+    return api<{ items: AdminTicket[]; nextCursor: string | null }>(`/admin/support?${query}`, { token, signal });
+  },
   adminSupportStatus: (token: string, id: string, status: 'open' | 'closed') =>
     api<{ ok: boolean }>(`/admin/support/${id}`, { method: 'PATCH', token, body: { status } }),
   plans: (signal?: AbortSignal) => api<PlanList>('/plans', { signal }),
