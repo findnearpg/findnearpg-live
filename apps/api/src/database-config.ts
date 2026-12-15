@@ -3,6 +3,17 @@ import type { PoolConfig } from 'pg';
 
 const placeholder = '[YOUR-DATABASE-PASSWORD]';
 
+export function postgresUrl(rawUrl: string): URL {
+  try {
+    const url = new URL(rawUrl);
+    if (!['postgresql:', 'postgres:'].includes(url.protocol) || !url.hostname) throw new Error();
+    return url;
+  } catch {
+    // URL parsing errors can include the entire connection string.
+    throw new Error('DATABASE_URL must be a PostgreSQL connection URL');
+  }
+}
+
 /** Keep the Supabase password separate so punctuation never changes the URL. */
 export function databaseConfig(
   rawUrl: string,
@@ -10,14 +21,14 @@ export function databaseConfig(
   schema?: string,
   cloudflareWorker = false,
 ) {
-  let url: URL;
-  try {
-    url = new URL(rawUrl);
-    if (!['postgresql:', 'postgres:'].includes(url.protocol) || !url.hostname) throw new Error();
-  } catch {
-    // URL parsing errors can include the entire connection string.
-    throw new Error('DATABASE_URL must be a PostgreSQL connection URL');
+  // Hyperdrive connection strings are available only inside an invocation.
+  // Both origin roles have the private search path as their database default.
+  if (cloudflareWorker) {
+    if (schema !== 'findnearpg') throw new Error('Workers require the private findnearpg schema');
+    const connection: PoolConfig = {};
+    return { connection, privateSchema: true, schema };
   }
+  const url = postgresUrl(rawUrl);
 
   const host = url.hostname.toLowerCase().replace(/\.$/, '');
   const hosted = /^db\.[a-z0-9]+\.supabase\.co$/.test(host)
@@ -47,12 +58,10 @@ export function databaseConfig(
       database: decodeURIComponent(url.pathname.slice(1)) || 'postgres',
       user: decodeURIComponent(url.username) || 'postgres',
       password,
-      ssl: cloudflareWorker
-        ? { rejectUnauthorized: true }
-        : {
-          rejectUnauthorized: true,
-          ca: readFileSync(new URL('../db/prod-ca-2021.crt', import.meta.url), 'utf8'),
-        },
+      ssl: {
+        rejectUnauthorized: true,
+        ca: readFileSync(new URL('../db/prod-ca-2021.crt', import.meta.url), 'utf8'),
+      },
     };
   }
 

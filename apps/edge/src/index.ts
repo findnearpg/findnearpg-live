@@ -1,4 +1,5 @@
 import { handleAsNodeRequest } from 'cloudflare:node';
+import { env } from 'cloudflare:workers';
 import { isIP } from 'node:net';
 import process from 'node:process';
 import { resolveSmtpUrl } from './smtp-url.js';
@@ -12,8 +13,8 @@ interface HyperdriveBinding {
 interface WorkerEnv {
   APP_ENV: string;
   DATABASE_SCHEMA: string;
-  ADMIN_DB?: HyperdriveBinding;
-  RUNTIME_DB?: HyperdriveBinding;
+  ADMIN_DB: HyperdriveBinding;
+  RUNTIME_DB: HyperdriveBinding;
   AUTH_SECRET?: string;
   SMTP_URL?: string;
   EMAIL_USER?: string;
@@ -30,14 +31,13 @@ type Runtime = {
   app: import('fastify').FastifyInstance;
   adminQuery<T extends import('pg').QueryResultRow>(sql: string): Promise<T[]>;
   verifyDatabaseBoundaries(): Promise<void>;
-  withRequestDatabase<T>(operation: () => Promise<T>): Promise<T>;
+  withRequestDatabase: typeof import('../../api/src/db.js').withRequestDatabase;
   cleanupRateLimitBuckets(): Promise<number>;
   retryPendingAccountDeletions(photos: import('../../api/src/photo-services.js').PhotoStorage): Promise<void>;
   photos: import('../../api/src/photo-services.js').PhotoStorage;
   config: { isProduction: boolean };
 };
 
-let runtimePromise: Promise<Runtime> | undefined;
 let securityGate: Promise<void> | undefined;
 
 function databaseUnavailable(): Response {
@@ -47,19 +47,22 @@ function databaseUnavailable(): Response {
   );
 }
 
-function secretsReady(workerEnv: WorkerEnv): boolean {
-  const hasPostgresConnection = (binding: HyperdriveBinding | undefined): boolean => {
-    if (!binding || typeof binding.connectionString !== 'string') return false;
-    try {
-      const url = new URL(binding.connectionString);
-      return ['postgres:', 'postgresql:'].includes(url.protocol) && Boolean(url.hostname);
-    } catch {
-      return false;
-    }
-  };
-  return hasPostgresConnection(workerEnv.ADMIN_DB) &&
-    hasPostgresConnection(workerEnv.RUNTIME_DB) &&
-    typeof workerEnv.AUTH_SECRET === 'string' && workerEnv.AUTH_SECRET.length > 0;
+function reportUnavailable(stage: string, error?: unknown): void {
+  const code = error instanceof Error && 'code' in error && typeof error.code === 'string'
+    && /^[A-Z0-9_]{3,32}$/.test(error.code) ? error.code : undefined;
+  const checks = error instanceof Error && error.name === 'DatabaseGateError'
+    && 'findings' in error && Array.isArray(error.findings)
+    ? [...new Set(error.findings.map(f => f.category).filter(c => typeof c === 'string' && /^[a-z_]+$/.test(c)))]
+    : undefined;
+  console.error(JSON.stringify({ event: 'api_unavailable', stage, code, checks }));
+}
+
+function missingBindings(workerEnv: WorkerEnv): string[] {
+  const missing: string[] = [];
+  if (!workerEnv.ADMIN_DB) missing.push('ADMIN_DB');
+  if (!workerEnv.RUNTIME_DB) missing.push('RUNTIME_DB');
+  if (!workerEnv.AUTH_SECRET) missing.push('AUTH_SECRET');
+  return missing;
 }
 
 function exposeWorkerEnvironment(workerEnv: WorkerEnv): void {
@@ -67,8 +70,6 @@ function exposeWorkerEnvironment(workerEnv: WorkerEnv): void {
     FINDNEARPG_WORKER: '1',
     APP_ENV: workerEnv.APP_ENV,
     DATABASE_SCHEMA: workerEnv.DATABASE_SCHEMA,
-    DATABASE_URL: workerEnv.ADMIN_DB?.connectionString,
-    APP_DATABASE_URL: workerEnv.RUNTIME_DB?.connectionString,
     AUTH_SECRET: workerEnv.AUTH_SECRET,
     SMTP_URL: resolveSmtpUrl({
       smtpUrl: workerEnv.SMTP_URL,
@@ -111,14 +112,9 @@ async function createRuntime(workerEnv: WorkerEnv): Promise<Runtime> {
   };
 }
 
-async function getRuntime(workerEnv: WorkerEnv): Promise<Runtime> {
-  if (!secretsReady(workerEnv)) throw new Error('Required API secrets are missing');
-  runtimePromise ??= createRuntime(workerEnv).catch((error: unknown) => {
-    runtimePromise = undefined;
-    throw error;
-  });
-  return runtimePromise;
-}
+// Fastify compiles its route matchers with new Function. Workers permit that
+// during module initialization only. Connections still open inside each request.
+const runtime = missingBindings(env).length ? undefined : await createRuntime(env);
 
 async function ensureDatabaseGate(runtime: Runtime): Promise<void> {
   securityGate ??= (async () => {
@@ -136,11 +132,17 @@ async function ensureDatabaseGate(runtime: Runtime): Promise<void> {
 }
 
 async function serve(request: Request, workerEnv: WorkerEnv): Promise<Response> {
-  if (!secretsReady(workerEnv)) return databaseUnavailable();
+  const missing = missingBindings(workerEnv);
+  if (!runtime || missing.length) {
+    console.error(JSON.stringify({ event: 'api_unavailable', stage: 'bindings', missing }));
+    return databaseUnavailable();
+  }
+  let stage = 'connection';
   try {
-    const runtime = await getRuntime(workerEnv);
-    return await runtime.withRequestDatabase(async () => {
+    return await runtime.withRequestDatabase(workerEnv, async () => {
+      stage = 'database_checks';
       await ensureDatabaseGate(runtime);
+      stage = 'request';
       const forwarded = new Headers(request.headers);
       forwarded.delete('x-forwarded-for');
       const clientIp = forwarded.get('cf-connecting-ip');
@@ -149,7 +151,7 @@ async function serve(request: Request, workerEnv: WorkerEnv): Promise<Response> 
       return handleAsNodeRequest(HTTP_PORT, trustedRequest);
     });
   } catch (error) {
-    console.error('[api] request unavailable', error instanceof Error ? error.name : 'unknown');
+    reportUnavailable(stage, error);
     return databaseUnavailable();
   }
 }
@@ -160,17 +162,16 @@ export default {
   },
 
   async scheduled(_controller: ScheduledController, workerEnv: WorkerEnv, context: ExecutionContext): Promise<void> {
-    if (!secretsReady(workerEnv)) return;
+    if (!runtime || missingBindings(workerEnv).length) return;
     context.waitUntil((async () => {
       try {
-        const runtime = await getRuntime(workerEnv);
-        await runtime.withRequestDatabase(async () => {
+        await runtime.withRequestDatabase(workerEnv, async () => {
           await ensureDatabaseGate(runtime);
           await runtime.cleanupRateLimitBuckets();
           await runtime.retryPendingAccountDeletions(runtime.photos);
         });
       } catch (error) {
-        console.error('[api] scheduled maintenance unavailable', error instanceof Error ? error.name : 'unknown');
+        reportUnavailable('maintenance', error);
       }
     })());
   },

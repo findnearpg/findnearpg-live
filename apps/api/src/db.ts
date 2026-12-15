@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Pool, type PoolClient, type QueryResultRow } from 'pg';
 import { config } from './config.js';
+import { postgresUrl } from './database-config.js';
 import { checkLedger, DatabaseGateError, inspectSecurity, violation } from './database-security.js';
 import { readOnly } from './security-catalog.js';
 
@@ -62,11 +63,16 @@ export const appPool = new ContextPool('app', {
 
 /** Workers discard database pools after each invocation and let PostgreSQL
  * handle transactions inside that request. Local Node servers keep warm pools. */
-export async function withRequestDatabase<T>(operation: () => Promise<T>): Promise<T> {
-  if (!workerRuntime) return operation();
+export async function withRequestDatabase<T>(
+  origins: { ADMIN_DB: { connectionString: string }; RUNTIME_DB: { connectionString: string } },
+  operation: () => Promise<T>,
+): Promise<T> {
+  if (!workerRuntime) throw new Error('Hyperdrive requires the Worker runtime');
+  const adminUrl = postgresUrl(origins.ADMIN_DB.connectionString);
+  const runtimeUrl = postgresUrl(origins.RUNTIME_DB.connectionString);
   const pools: DatabasePools = {
-    admin: new Pool({ ...config.database.connection, connectionTimeoutMillis: 10_000, max: 1 }),
-    app: new Pool({ ...config.runtimeDatabase.connection, connectionTimeoutMillis: 10_000, max: 1 }),
+    admin: new Pool({ connectionString: adminUrl.href, connectionTimeoutMillis: 10_000, max: 1 }),
+    app: new Pool({ connectionString: runtimeUrl.href, connectionTimeoutMillis: 10_000, max: 1 }),
   };
   for (const scoped of Object.values(pools)) {
     scoped.on('error', (error) => console.error('[db] request client error', error.name));
@@ -103,6 +109,12 @@ export async function verifyDatabaseBoundaries(): Promise<void> {
   const service = await pool.connect();
   let deployment;
   try {
+    // The catalog reader temporarily switches search_path to pg_catalog.
+    // Check the service login's normal schema before entering that transaction.
+    const current = await service.query<{ schema: string }>('select current_schema() as schema');
+    if (current.rows[0]?.schema !== schema) {
+      throw new DatabaseGateError([violation('identity', 'database/service', 'configured schema', 'mismatch')]);
+    }
     deployment = await readOnly(service, async () => {
       const result = await service.query<{ login: string; database: string; namespace: number }>(
         'select current_user as login, current_database() as database, to_regnamespace($1)::oid as namespace',

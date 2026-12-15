@@ -1,10 +1,8 @@
-import { readFileSync } from 'node:fs';
+import expectations from '../db/security-expectations.json' with { type: 'json' };
 import { catalog, digest, readOnly, type Reader, type Schema, type Snapshot } from './security-catalog.js';
 
 function reference(schema: Schema): Snapshot {
-  const data = JSON.parse(readFileSync(
-    new URL('../db/security-expectations.json', import.meta.url), 'utf8',
-  )) as Record<Schema | 'common', Snapshot>;
+  const data: Record<Schema | 'common', Snapshot> = expectations;
   return { ...data.common, ...data[schema] };
 }
 

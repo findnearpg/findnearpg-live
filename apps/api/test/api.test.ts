@@ -207,6 +207,19 @@ afterAll(async () => {
 });
 
 describe('database setup', () => {
+  it('allows direct browser navigation only to the anonymous health endpoint', async () => {
+    const headers = { 'sec-fetch-site': 'none', 'sec-fetch-mode': 'navigate' };
+    expect((await call('/api/health', { headers })).status).toBe(200);
+    expect((await call('/api/search', { headers })).status).toBe(403);
+    const rejected: Record<string, string>[] = [
+      { origin: 'https://example.org' }, { authorization: 'Bearer example' }, { cookie: 'session=example' },
+      { 'sec-fetch-site': 'cross-site' }, { 'x-findnearpg-client': 'web' },
+    ];
+    for (const extra of rejected) {
+      expect((await call('/api/health', { headers: { ...headers, ...extra } })).status).toBe(403);
+    }
+  });
+
   it('returns a generated request correlation ID', async () => {
     const response = await call('/api/health');
     expect(response.headers['x-request-id']).toMatch(/^[0-9a-f-]{36}$/i);

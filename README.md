@@ -102,6 +102,17 @@ Use a separate local PostgreSQL instance with a disposable database and upload d
 3. In a second terminal, set `E2E_DISPOSABLE=1`. Set `PW_CHANNEL=msedge` for installed Edge or install the Playwright browser using `npx playwright install chromium`. Run `npm run test:e2e`. Use `E2E_PORT` to override 3312.
 4. Stop the preview. Destroy disposable databases and uploads according to the local test policy. The API suite has a different reset target, `findnearpg_test`.
 
+## Cloudflare deployments from GitHub
+
+Push to `main` or open **Actions → Deploy FindNearPG to Cloudflare → Run workflow** on `main`. Check both jobs on the run page.
+
+1. **verify** checks the code, tests the API against a disposable local PostgreSQL service, runs Worker tests and builds the website and API. It never connects to the production database.
+2. **deploy** runs after verification when both Hyperdrive IDs are configured. It publishes the API first and checks the database-backed health and search responses. Only then does it publish the renter, owner and administrator sites and check each homepage and proxied health endpoint.
+
+A skipped **deploy** means the live sites have not changed. In **Settings → Secrets and variables → Actions**, configure repository secrets `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`, and repository variables `FINDNEARPG_ADMIN_HYPERDRIVE_ID` and `FINDNEARPG_RUNTIME_HYPERDRIVE_ID`. Use two separate Hyperdrive configurations with caching disabled and distinct PostgreSQL logins. Both logins must default to the private `findnearpg, pg_temp` search path. Keep `AUTH_SECRET`, `EMAIL_USER` and `EMAIL_PASSWORD` in the API Worker's secrets.
+
+The workflow does not change the production schema or seed the database. If a live check fails, inspect the failing step and the Worker's logs. Earlier deployment steps may already be live. Use the affected Worker's **Deployments** page to restore its last working version and verify the endpoints again.
+
 ## Release scope
 
 FindNearPG supports discovery, verified owner contact and visit requests. Plans are informational. Payments, automatic plan activation, push notifications and live chat are outside this release. The API handles authentication and serves photos from a restricted volume. See the [release checklist](docs/RELEASE.md) before using a shared environment.

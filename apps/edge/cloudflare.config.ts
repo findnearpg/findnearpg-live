@@ -4,9 +4,13 @@ import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 
 function requiredHyperdriveId(name: string): string {
 	const id = process.env[name]?.trim();
-	if (!id) throw new Error(`Set ${name} to the Cloudflare Hyperdrive configuration ID.`);
+	if (!id || !/^[0-9a-f]{32}$/.test(id)) throw new Error(`Set ${name} to the Cloudflare Hyperdrive configuration ID.`);
 	return id;
 }
+
+const adminId = requiredHyperdriveId("FINDNEARPG_ADMIN_HYPERDRIVE_ID");
+const runtimeId = requiredHyperdriveId("FINDNEARPG_RUNTIME_HYPERDRIVE_ID");
+if (adminId === runtimeId) throw new Error("Use separate admin and runtime Hyperdrive configurations.");
 
 export default defineConfig({
 	worker: {
@@ -24,10 +28,11 @@ export default defineConfig({
 			WEB_DOMAIN: bindings.text("rajesh-tv-163ff7a3.workers.dev"),
 			// Separate Hyperdrive configs keep privileged checks and runtime queries
 			// on their own PostgreSQL logins. IDs are non-secret build settings.
-			ADMIN_DB: bindings.hyperdrive({ id: requiredHyperdriveId("FINDNEARPG_ADMIN_HYPERDRIVE_ID") }),
-			RUNTIME_DB: bindings.hyperdrive({ id: requiredHyperdriveId("FINDNEARPG_RUNTIME_HYPERDRIVE_ID") }),
-			// SMTP_URL or EMAIL_USER and EMAIL_PASSWORD are Worker secrets.
-			// The API derives a Google SMTP URL only when SMTP_URL is not provided.
+			ADMIN_DB: bindings.hyperdrive({ id: adminId }),
+			RUNTIME_DB: bindings.hyperdrive({ id: runtimeId }),
+			AUTH_SECRET: bindings.secret(),
+			EMAIL_USER: bindings.secret(),
+			EMAIL_PASSWORD: bindings.secret(),
 			PHOTOS: bindings.r2({ name: "findnearpg-prod-uploads" }),
 			IMAGES: bindings.images(),
 		},

@@ -22,6 +22,11 @@ export function identifyPortal(request: FastifyRequest) {
   const client = request.headers['x-findnearpg-client'];
   const web = client === 'web';
   if (!site) {
+    // Allow opening the public health URL directly in a browser. Other
+    // browser requests must still come through a recognized portal.
+    if (request.method === 'GET' && request.url === '/api/health'
+      && request.headers['sec-fetch-site'] === 'none' && request.headers['sec-fetch-mode'] === 'navigate'
+      && !client && !origin && !authorization && !request.headers.cookie) return;
     if (web || origin || request.headers['sec-fetch-site']) throw forbidden('Unknown web origin');
     if (client === 'app-owner' || client === 'app-tenant') {
       request.nativeApp = true;

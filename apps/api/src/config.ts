@@ -2,8 +2,8 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { assertSeparateDatabaseLogins, databaseConfig } from './database-config.js';
 
-const repoRoot = path.resolve(import.meta.dirname, '../../..');
 const cloudflareWorker = process.env.FINDNEARPG_WORKER === '1';
+const repoRoot = cloudflareWorker ? '/' : path.resolve(import.meta.dirname, '../../..');
 // Like the portal server, explicitly hosted processes use only injected settings.
 if (!cloudflareWorker && (!process.env.APP_ENV || process.env.APP_ENV === 'local')) {
   for (const file of ['.env.local', '.env']) {
@@ -24,11 +24,11 @@ if (!['local', 'staging', 'production'].includes(appEnv)) {
 }
 
 const databaseSchema = process.env.DATABASE_SCHEMA;
-const privilegedDatabaseUrl = required('DATABASE_URL');
+const privilegedDatabaseUrl = cloudflareWorker ? '' : required('DATABASE_URL');
 const runtimeDatabaseUrl = process.env.APP_DATABASE_URL ?? (
   appEnv === 'local' ? privilegedDatabaseUrl : ''
 );
-if (!runtimeDatabaseUrl) throw new Error('Set APP_DATABASE_URL to a dedicated restricted runtime login');
+if (!cloudflareWorker && !runtimeDatabaseUrl) throw new Error('Set APP_DATABASE_URL to a dedicated restricted runtime login');
 // Hyperdrive supplies connection strings through separate bindings. The Worker
 // startup gate verifies the actual PostgreSQL users and role graph after connect.
 if (appEnv !== 'local' && !cloudflareWorker) {
@@ -49,7 +49,7 @@ const uploadDir = path.resolve(repoRoot, uploadDirSetting);
 export const config = {
   appEnv,
   isProduction: appEnv === 'production',
-    trustProxy: cloudflareWorker ? true : process.env.TRUST_PROXY?.split(',')
+  trustProxy: cloudflareWorker ? true : process.env.TRUST_PROXY?.split(',')
     .map((item) => item.trim())
     .filter(Boolean),
   database: databaseConfig(
@@ -64,7 +64,7 @@ export const config = {
     databaseSchema,
     cloudflareWorker,
   ),
-  runtimeDatabaseExplicit: Boolean(process.env.APP_DATABASE_URL),
+  runtimeDatabaseExplicit: cloudflareWorker || Boolean(process.env.APP_DATABASE_URL),
   authSecret: required('AUTH_SECRET'),
   port: Number(process.env.API_PORT ?? 4000),
   publicApiUrl: process.env.PUBLIC_API_URL ?? (cloudflareWorker ? '' : `http://localhost:${process.env.API_PORT ?? 4000}`),

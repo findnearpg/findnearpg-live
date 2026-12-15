@@ -27,6 +27,8 @@ const CONTENT_TYPES: Record<string, string> = {
 
 export function buildApp(services: ApiServices): FastifyInstance {
   const app = Fastify({
+    // Workers compile routes at module startup, where timers cannot run.
+    ...(process.env.FINDNEARPG_WORKER === '1' ? { pluginTimeout: 0 } : {}),
     logger: config.isProduction || process.env.API_DEBUG === '1' ? { level: 'error' } : false,
     genReqId: () => randomUUID(),
     bodyLimit: 128 * 1024,

@@ -1,0 +1,102 @@
+name: Deploy FindNearPG to Cloudflare
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: findnearpg-production
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      # Local-only IDs for type generation and isolated Worker tests.
+      FINDNEARPG_ADMIN_HYPERDRIVE_ID: '11111111111111111111111111111111'
+      FINDNEARPG_RUNTIME_HYPERDRIVE_ID: '22222222222222222222222222222222'
+      EXPO_PUBLIC_APP_ENV: production
+      EXPO_NO_DOTENV: '1'
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --no-fund
+      - run: npm run lint
+      - run: npm run typecheck
+      - name: Run API and website tests on disposable PostgreSQL
+        env:
+          TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/findnearpg_test
+          TEST_APP_DATABASE_URL: postgresql://ci_runtime@127.0.0.1:5432/findnearpg_test
+        run: |
+          psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'create role findnearpg_runtime nologin inherit; create role ci_runtime login in role findnearpg_runtime;'
+          npm test
+      - run: npm run web:build
+      - name: Check both Workers
+        env:
+          CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_ADMIN_DB: postgresql://admin:unused@db.invalid:5432/postgres
+          CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_RUNTIME_DB: postgresql://runtime:unused@db.invalid:5432/postgres
+        run: |
+          npm run test --workspace @findnearpg/cloudflare-api -- --run
+          npm run test --workspace @findnearpg/cloudflare-site -- --run
+      - run: npm run build --workspace @findnearpg/cloudflare-api
+      - name: Explain a pending database setup
+        if: vars.FINDNEARPG_ADMIN_HYPERDRIVE_ID == '' || vars.FINDNEARPG_RUNTIME_HYPERDRIVE_ID == ''
+        run: echo 'Deployment skipped. Configure both production Hyperdrive IDs in repository variables.' >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && vars.FINDNEARPG_ADMIN_HYPERDRIVE_ID != '' && vars.FINDNEARPG_RUNTIME_HYPERDRIVE_ID != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      FINDNEARPG_ADMIN_HYPERDRIVE_ID: ${{ vars.FINDNEARPG_ADMIN_HYPERDRIVE_ID }}
+      FINDNEARPG_RUNTIME_HYPERDRIVE_ID: ${{ vars.FINDNEARPG_RUNTIME_HYPERDRIVE_ID }}
+      EXPO_PUBLIC_APP_ENV: production
+      EXPO_NO_DOTENV: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --no-fund
+      - run: npm run web:build
+      - name: Deploy the API and verify database connectivity
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          npm run deploy --workspace @findnearpg/cloudflare-api -- --tag "v1.0.0" --message "GitHub $GITHUB_SHA"
+          node scripts/check-cloudflare.mjs api
+      - name: Deploy renter, owner and administrator sites
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          for role in tenant owner admin; do
+            npm run deploy --workspace @findnearpg/cloudflare-site -- --mode "$role" --tag "v1.0.0" --message "GitHub $GITHUB_SHA"
+          done
+          node scripts/check-cloudflare.mjs sites
