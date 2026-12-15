@@ -158,6 +158,10 @@ async function handleStatic(req, res) {
     res.writeHead(400).end('Invalid path');
     return;
   }
+  if (decoded.startsWith('/downloads/') || /\.apk$/i.test(decoded)) {
+    res.writeHead(404).end('Download not found');
+    return;
+  }
   const candidate = path.normalize(path.join(distDir, decoded));
   const relative = path.relative(distDir, candidate);
   if (relative.startsWith('..') || path.isAbsolute(relative)) {

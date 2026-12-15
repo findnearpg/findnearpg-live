@@ -1,9 +1,17 @@
+import { validateStoreSettings } from './app-downloads.mjs';
 import { brotliCompressSync, constants } from 'node:zlib';
 import { readFile, writeFile, readdir } from 'node:fs/promises';
 
 const file = new URL('../apps/mobile/dist/index.html', import.meta.url);
+const apps = JSON.parse(await readFile(new URL('../store-apps.json', file), 'utf8'));
+validateStoreSettings(apps);
+const palette = JSON.parse(await readFile(new URL('../apps/mobile/src/brand.json', import.meta.url), 'utf8'));
+const variables = Object.entries(palette).map(([key, color]) => '--' + key + ':' + color).join(';');
+const storeStyles = '.mobile-apps,.portal-apps{' + variables + '}\n' +
+  await readFile(new URL('../apps/mobile/src/store-links.css', import.meta.url), 'utf8');
 const html = await readFile(file, 'utf8');
 const metadata = [
+  '<style>' + storeStyles + '</style>',
   '<title>FindNearPG | Paying guest rooms in Bengaluru</title>',
   '<meta name="description" content="Find PG rooms in Bengaluru by locality, monthly rent and sharing option. Compare amenities, save rooms and request a visit.">',
   '<meta name="theme-color" content="#FFF6EB">',

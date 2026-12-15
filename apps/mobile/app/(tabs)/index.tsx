@@ -1,3 +1,4 @@
+import { MobileApps } from '../../src/StoreLinks';
 import { useRouter } from 'expo-router';
 import { Image } from 'expo-image';
 import { useState } from 'react';
@@ -366,6 +367,7 @@ function HomeContent() {
             />
           ))}
         </View>
+        <MobileApps />
       </View>
     </Screen>
   );

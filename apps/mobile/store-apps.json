@@ -1,0 +1,4 @@
+{
+  "renter": { "name": "FindNearPG", "packageId": "in.findnearpg.app", "googlePlayPublished": false, "appStoreId": "" },
+  "owner": { "name": "FindNearPG Owner", "packageId": "in.findnearpg.owner", "googlePlayPublished": false, "appStoreId": "" }
+}
