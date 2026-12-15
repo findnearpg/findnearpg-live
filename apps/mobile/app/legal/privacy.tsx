@@ -3,6 +3,14 @@ import { AppText, Card, Screen } from '../../src/ui';
 
 const SECTIONS = [
   {
+    title: 'Optional location search',
+    body: 'Use current location asks for permission when you tap it. On the renter website, your browser matches your location to nearby place names using a local index. In the app, your phone’s location service converts coordinates into a place name. FindNearPG receives search terms such as city and locality, not your coordinates. Selecting a map zone sends its approximate grid identifier and chosen radius to search. Saved searches can include these on this device. Owners can supply a property pin for distance matching and admin review. Public results show the approximate zone. Recent location choices are kept in memory. You can search manually and manage permission in your browser or phone settings.',
+  },
+  {
+    title: 'Optional device notifications',
+    body: 'If you turn on push alerts, we use a device notification token to send a generic update through Expo and Apple or Google. Message details stay in your inbox. Turn alerts off in Notifications. Registrations are removed after the session ends.',
+  },
+  {
     title: 'What we collect',
     body: 'We store your name, email, optional phone, account role, sign-in records, shortlists, visit requests, reviews, support messages and notifications. Owners also provide listing details, photos, verification references and visit decisions.',
   },
@@ -43,7 +51,7 @@ export default function PrivacyScreen() {
         <AppText variant="display" accessibilityRole="header" style={{ fontSize: 30, lineHeight: 37 }}>
           Privacy policy.
         </AppText>
-        <AppText muted>Last updated 12 December 2026 · FindNearPG, Bengaluru.</AppText>
+        <AppText muted>Last updated 15 December 2026 · FindNearPG, Bengaluru.</AppText>
       </View>
       {SECTIONS.map((section) => (
         <Card key={section.title} style={{ gap: 6 }}>

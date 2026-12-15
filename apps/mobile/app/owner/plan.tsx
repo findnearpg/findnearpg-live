@@ -1,8 +1,11 @@
 import { useRouter } from 'expo-router';
 import { useQuery } from '../../src/hooks';
 import { endpoints } from '../../src/api';
+import { workspace } from '../../src/portal';
+import { Check } from '../../src/icons';
+import { Status } from '../../src/owner/OwnerDesk';
 import { inr } from '../../src/format';
-import { space } from '../../src/theme';
+import { colors, space } from '../../src/theme';
 import { AppText, Badge, Button, Card, ErrorState, LoadingList, Notice, Screen } from '../../src/ui';
 import { useAuth } from '../../src/auth';
 import { View } from 'react-native';
@@ -22,7 +25,7 @@ export default function OwnerPlanScreen() {
   if (!ready) {
     return (
       <Screen title="Owner plans" back>
-        <LoadingList rows={3} />
+        <LoadingList layout="rows" label="Loading plans" rows={3} />
       </Screen>
     );
   }
@@ -44,7 +47,7 @@ export default function OwnerPlanScreen() {
   if (loading) {
     return (
       <Screen title="Owner plans" back>
-        <LoadingList rows={3} />
+        <LoadingList layout="rows" label="Loading plans" rows={3} />
       </Screen>
     );
   }
@@ -56,6 +59,30 @@ export default function OwnerPlanScreen() {
       </Screen>
     );
   }
+
+  if (workspace) return (
+    <Screen wide testID="owner-plan-screen">
+      <div><h1>Owner plans</h1><p className="op-sub">Compare monthly prices and what each plan includes.</p></div>
+      <div className="op-plans">
+        {data.items.map(plan => {
+          const active = !data.paymentsEnabled && plan.code === 'listed';
+          return <section key={plan.code} className={'op-panel op-box' + (active ? ' op-current' : '')}>
+            <div className="op-heading"><h2>{plan.name}</h2>
+              {active && <Status label="Current plan" tone="approved" />}
+            </div>
+            <div className="op-price">{!plan.priceInr ? 'Free' : <>{inr(plan.priceInr)} <small>/ {plan.billingPeriod}</small></>}</div>
+            <p>{plan.summary}</p>
+            <ul>{plan.entitlements.map(item => <li key={item}><Check color={colors.accent} size={17} />{item}</li>)}</ul>
+          </section>;
+        })}
+      </div>
+      <div className="op-panel op-box op-heading">
+        <div className="op-grow"><h2>Interested in another plan?</h2>
+          <p>{data.paymentsEnabled ? data.notice : 'Online payments are currently unavailable. Contact support to discuss your options.'}</p></div>
+        <button className="op-btn" onClick={() => router.push('/support')}>Contact support</button>
+      </div>
+    </Screen>
+  );
 
   return (
     <Screen title="Owner plans" back testID="owner-plan-screen">

@@ -1,4 +1,5 @@
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { workspace } from '../../src/portal';
 import type { ListingSummary } from '@findnearpg/shared';
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
@@ -25,6 +26,8 @@ import {
 export default function AdminScreen() {
   const { desktop } = useLayoutWidth();
   const router = useRouter();
+  const { view } = useLocalSearchParams<{ view?: string }>();
+  const section = workspace && view && ['owners', 'reviews', 'published', 'support', 'history'].includes(view) ? view : null;
   const { user, token, ready } = useAuth();
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -172,7 +175,7 @@ export default function AdminScreen() {
   if (!ready) {
     return (
       <Screen title="Moderation">
-        <LoadingList rows={1} />
+        <LoadingList layout="summary" label="Loading administration dashboard" rows={1} />
       </Screen>
     );
   }
@@ -203,7 +206,7 @@ export default function AdminScreen() {
   if (loading) {
     return (
       <Screen title="Moderation" back>
-        <LoadingList rows={2} />
+        <LoadingList layout="summary" label="Loading administration dashboard" rows={2} />
       </Screen>
     );
   }
@@ -220,23 +223,24 @@ export default function AdminScreen() {
   const events = queue?.events ?? [];
 
   return (
-    <Screen wide title="Moderation" back testID="admin-screen">
-      <View style={{ gap: 4, paddingTop: space.xs }}>
+    <Screen key={section} wide title="Moderation" back testID="admin-screen">
+      {!section && <View style={{ gap: 4, paddingTop: space.xs }}>
         <AppText variant="eyebrow">Admin</AppText>
         <AppText variant="display" accessibilityRole="header" style={{ fontSize: 32, lineHeight: 39 }}>
-          Moderation queue.
+          {workspace ? 'Moderation overview' : 'Moderation queue.'}
         </AppText>
         <AppText muted>
           {data?.stats?.pendingOwners ?? owners.length} owners and {data?.stats?.pendingListings ?? pendingListings.length} listings waiting. Public search shows approved listings only.
         </AppText>
-      </View>
+      </View>}
 
       {notice ? <Notice tone="info">{notice}</Notice> : null}
 
-      <StatsRow stats={data?.stats ?? null} />
+      {!section && <StatsRow stats={data?.stats ?? null} />}
 
+      {(!section || section === 'owners' || section === 'reviews') &&
       <View style={{ flexDirection: desktop ? 'row' : 'column', gap: space.lg }}>
-        <View style={{ gap: space.sm, flex: desktop ? 1 : undefined }}>
+        {(!section || section === 'owners') && <View style={{ gap: space.sm, flex: desktop ? 1 : undefined }}>
           <SectionHeading
             title="Owner verification"
             description="Approve to reveal contact details to renters."
@@ -320,9 +324,9 @@ export default function AdminScreen() {
           {ownersCursor ? (
             <Button label="Load older owner requests" variant="secondary" loading={paging === 'owners'} disabled={!!paging} onPress={() => void loadMore('owners')} />
           ) : null}
-        </View>
+        </View>}
 
-        <View style={{ gap: space.sm, flex: desktop ? 1 : undefined }}>
+        {(!section || section === 'reviews') && <View style={{ gap: space.sm, flex: desktop ? 1 : undefined }}>
           <SectionHeading
             title="Listings in review"
             description="Approving publishes the listing to public search."
@@ -339,6 +343,9 @@ export default function AdminScreen() {
                   <PropertyThumb listing={listing} />
                   <View style={{ flex: 1, gap: 2 }}>
                     <AppText bold>{listing.title}</AppText>
+                    <AppText variant="small">{listing.pin
+                      ? 'Check address against pin ' + listing.pin.lat.toFixed(5) + ', ' + listing.pin.lng.toFixed(5)
+                      : 'No map pin supplied'}</AppText>
                     <AppText muted style={{ fontSize: 13.5 }}>
                       {listing.ownerName} · {listing.area}, {listing.city} · from {inr(listing.minRent)}
                       /mo
@@ -400,9 +407,9 @@ export default function AdminScreen() {
           {pendingCursor ? (
             <Button label="Load older listing reviews" variant="secondary" loading={paging === 'pending'} disabled={!!paging} onPress={() => void loadMore('pending')} />
           ) : null}
-        </View>
-      </View>
-      <View style={{ gap: space.sm }}>
+        </View>}
+      </View>}
+      {(!section || section === 'published') && <View style={{ gap: space.sm }}>
         <SectionHeading
           title="Published listings"
           description="Archive a listing to remove it from search. The owner keeps the record and reason."
@@ -461,9 +468,9 @@ export default function AdminScreen() {
         {liveCursor ? (
           <Button label="Load older published listings" variant="secondary" loading={paging === 'live'} disabled={!!paging} onPress={() => void loadMore('live')} />
         ) : null}
-      </View>
+      </View>}
 
-      <View style={{ gap: space.sm }}>
+      {(!section || section === 'support') && <View style={{ gap: space.sm }}>
         <SectionHeading
           title="Support requests"
           description={`${data?.stats?.openSupport ?? 0} open. Close one once it has been answered.`}
@@ -512,9 +519,9 @@ export default function AdminScreen() {
         {ticketsCursor ? (
           <Button label="Load older support requests" variant="secondary" loading={paging === 'tickets'} disabled={!!paging} onPress={() => void loadMore('tickets')} />
         ) : null}
-      </View>
+      </View>}
 
-      <View style={{ gap: space.sm }}>
+      {(!section || section === 'history') && <View style={{ gap: space.sm }}>
         <SectionHeading title="Recent decisions" description="Who decided what, and when." />
         {events.length === 0 ? (
           <EmptyState
@@ -542,9 +549,9 @@ export default function AdminScreen() {
             </View>
           ))
         )}
-      </View>
+      </View>}
 
-      <Button label="Back to home" variant="ghost" onPress={() => router.replace('/(tabs)')} />
+      {!workspace && <Button label="Back to home" variant="ghost" onPress={() => router.replace('/(tabs)')} />}
       <View style={{ height: space.sm }} />
     </Screen>
   );
@@ -576,7 +583,8 @@ function StatsRow({ stats }: { stats: AdminStats | null }) {
           key={label}
           style={{
             flexGrow: 1,
-            flexBasis: '30%',
+            flexBasis: workspace ? 114 : '30%',
+            backgroundColor: colors.surface,
             borderWidth: 1,
             borderColor: colors.border,
             borderRadius: 12,

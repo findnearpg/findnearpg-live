@@ -1,7 +1,7 @@
-import Clock from 'lucide-react-native/icons/clock';
+import Smartphone from 'lucide-react-native/icons/smartphone';
 import apps from '../store-apps.json';
-import { Building2, House } from './icons';
-import { Platform } from 'react-native';
+import { Building2, Clock, House } from './icons';
+import { portal } from './portal';
 
 type App = keyof typeof apps;
 
@@ -64,7 +64,7 @@ function StoreLinks({ app }: { app: App }) {
 }
 
 export function MobileApps() {
-  if (Platform.OS !== 'web') return null;
+  if (portal !== 'tenant') return null;
   const status = { renter: availability('renter'), owner: availability('owner') };
   const sharedStatus = status.renter === status.owner ? status.renter : null;
 
@@ -96,5 +96,21 @@ export function MobileApps() {
         })}
       </div>
     </section>
+  );
+}
+
+export function PortalAppLinks() {
+  if (portal !== 'owner' && portal !== 'tenant') return null;
+  const app = portal === 'owner' ? 'owner' : 'renter';
+  const status = availability(app);
+  return (
+    <div className="portal-apps">
+      <div className="app-label">
+        <Smartphone size={18} aria-hidden />
+        {apps[app].name}
+      </div>
+      <StoreLinks app={app} />
+      {status && <span className="app-note">{status}</span>}
+    </div>
   );
 }

@@ -1,5 +1,8 @@
+import { DEFAULT_FILTERS, useSearch } from '../../src/search-state';
 import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { audience, nativeRole, portal } from '../../src/portal';
+import { PhotoPager } from '../../src/renter/PhotoPager';
 import * as Linking from 'expo-linking';
 import { useEffect, useState } from 'react';
 import { Pressable, View } from 'react-native';
@@ -14,6 +17,7 @@ import {
   genderLabel,
   inr,
   longDate,
+  propertyLabel,
   ratingText,
   rent,
   visitOptions,
@@ -35,7 +39,7 @@ import {
 } from '../../src/ui';
 
 export default function ListingScreen() {
-  const params = useLocalSearchParams<{ id: string }>();
+  const params = useLocalSearchParams<{ id: string; sharing?: string; maxRent?: string }>();
   const id = typeof params.id === 'string' ? params.id : '';
   const router = useRouter();
   const { wide, desktop } = useLayoutWidth();
@@ -61,9 +65,17 @@ export default function ListingScreen() {
     [id, refreshing, token],
   );
   const listing = data?.listing;
+  const { library: { remember }, setFilters } = useSearch();
+  const sharing = Number(params.sharing);
+  const budget = Number(params.maxRent);
+  useEffect(() => {
+    if (listing?.id === id && listing.status === 'approved' && audience === 'tenant') {
+      remember({ id, title: listing.title, area: listing.area });
+    }
+  }, [id, listing, remember]);
 
   useEffect(() => {
-    if (!token) {
+    if (!token || audience !== 'tenant') {
       setSaved(false);
       return;
     }
@@ -81,13 +93,14 @@ export default function ListingScreen() {
 
   useEffect(() => {
     if (!listing) return;
-    const firstOpen = listing.rooms.find((room) => room.availableBeds > 0);
+    const firstOpen = listing.rooms.find(room => room.availableBeds > 0 &&
+      (!sharing || room.sharing === sharing) && (!budget || room.monthlyRent <= budget));
     setSelectedRoom((current) =>
       current && listing.rooms.some((room) => room.id === current && room.availableBeds > 0)
         ? current
         : (firstOpen?.id ?? null),
     );
-  }, [listing]);
+  }, [listing, sharing, budget]);
 
   const toggleSave = async () => {
     if (!user || !token) {
@@ -113,8 +126,8 @@ export default function ListingScreen() {
     }
   };
 
-  const contact = async (channel: 'phone' | 'whatsapp') => {
-    if (!listing?.owner) return;
+  const contact = async (channel: 'phone' | 'whatsapp', question?: string) => {
+    if (listing?.owner?.verificationStatus !== 'approved' || audience !== 'tenant') return;
     const number =
       channel === 'whatsapp'
         ? listing.owner.whatsapp || listing.owner.contactPhone
@@ -123,7 +136,8 @@ export default function ListingScreen() {
     const international = digits.length === 10 ? '91' + digits : digits;
     try {
       await Linking.openURL(
-        channel === 'phone' ? 'tel:+' + international : 'https://wa.me/' + international,
+        channel === 'phone' ? 'tel:+' + international : 'https://wa.me/' + international +
+          (question ? '?text=' + encodeURIComponent(question) : ''),
       );
     } catch {
       setSaveNotice('Could not open the app. Contact the owner at +' + international);
@@ -215,14 +229,20 @@ export default function ListingScreen() {
   const hasBeds = listing.availableBeds > 0;
   const owner = listing.owner;
   const ownerVerified = owner?.verificationStatus === 'approved';
+  const ownerPreview = audience === 'owner';
+  const renterApp = nativeRole === 'tenant';
   const selected = listing.rooms.find((room) => room.id === selectedRoom) ?? null;
 
   return (
     <Screen wide title="PG details" back testID="listing-screen">
+      {portal === 'owner' && <div className="op-heading">
+        <div><h1>Listing preview</h1><p className="op-sub">{propertyLabel(listing.status)} · Saved photos, room prices and property details</p></div>
+        <button className="op-btn secondary" onClick={() => router.navigate('/owner?view=listings')}>My listings</button>
+      </div>}
       <View style={{ flexDirection: desktop ? 'row' : 'column', gap: desktop ? 32 : 20 }}>
         <View style={{ flex: desktop ? 1.25 : undefined, gap: 18 }}>
           <View style={{ gap: space.sm }}>
-            {current ? (
+            {current && renterApp ? <PhotoPager key={listing.id} listing={listing} token={token} /> : current ? (
               <Image
                 source={photoSource(current.url, token)}
                 cachePolicy={listing.status === 'approved' ? 'disk' : 'none'}
@@ -249,7 +269,7 @@ export default function ListingScreen() {
                 <AppText muted>No photos yet</AppText>
               </View>
             )}
-            {photos.length > 1 ? (
+            {!renterApp && photos.length > 1 ? (
               <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
                 {photos.map((photo, index) => (
                   <Pressable
@@ -299,7 +319,7 @@ export default function ListingScreen() {
             <AppText
               variant="display"
               accessibilityRole="header"
-              style={{ fontSize: wide ? 36 : 28, lineHeight: wide ? 43 : 34 }}
+              style={{ fontSize: renterApp ? 23 : wide ? 36 : 28, lineHeight: renterApp ? 29 : wide ? 43 : 34 }}
             >
               {listing.title}
             </AppText>
@@ -319,7 +339,7 @@ export default function ListingScreen() {
             </AppText>
           </View>
 
-          <View style={{ flexDirection: wide ? 'row' : 'column', gap: space.sm }}>
+          {audience === 'tenant' && <View style={{ flexDirection: wide ? 'row' : 'column', gap: space.sm }}>
             <Button
               icon={<Heart size={18} color={saved ? colors.accent : colors.white} />}
               label={saved ? 'Saved to shortlist' : 'Save this PG'}
@@ -340,7 +360,7 @@ export default function ListingScreen() {
                 Contact available after owner verification
               </AppText>
             )}
-          </View>
+          </View>}
           {saveNotice ? <Notice tone="info">{saveNotice}</Notice> : null}
         </View>
       </View>
@@ -348,8 +368,8 @@ export default function ListingScreen() {
         <View style={{ flex: desktop ? 1.25 : undefined, gap: 20 }}>
           {!hasBeds ? (
             <Notice tone="warning" title="No beds free right now">
-              Every room in this PG is currently occupied. Shortlist it and we will show the next free
-              bed when the owner updates availability.
+              {ownerPreview ? 'Update room availability in the listing editor when a bed opens up.' :
+                'Every room in this PG is currently occupied. Shortlist it and we will show the next free bed when the owner updates availability.'}
             </Notice>
           ) : null}
 
@@ -364,13 +384,23 @@ export default function ListingScreen() {
           <View style={{ gap: space.sm }}>
             <SectionHeading
               title="Rooms and sharing"
-              description="Pick the room you want to visit. Rent is captured when you send the request."
+              description={ownerPreview ? 'Monthly rent, deposit and current availability per room type.' :
+                'Pick the room you want to visit. Rent is captured when you send the request.'}
             />
             {listing.rooms.length === 0 ? (
               <Notice tone="warning">The owner is updating rooms and prices for this PG.</Notice>
             ) : (
               <View style={{ gap: 8 }}>
                 {listing.rooms.map((room) => {
+                  if (nativeRole === 'owner') return <Card key={room.id} style={{ gap: 6 }}>
+                    <AppText>{room.name} · {rent(room.monthlyRent)}</AppText>
+                    <AppText muted>{room.sharing}-sharing · Deposit {inr(room.deposit)}</AppText>
+                    <AppText muted>{room.availableBeds} of {room.totalBeds} beds free</AppText>
+                  </Card>;
+                  if (ownerPreview) return <Card key={room.id} style={{ gap: 6 }}>
+                    <div className="op-heading"><strong>{room.name}</strong><strong>{rent(room.monthlyRent)}</strong></div>
+                    <p>{room.sharing}-sharing · Deposit {inr(room.deposit)} · {room.availableBeds} of {room.totalBeds} beds free</p>
+                  </Card>;
                   const isSelected = room.id === selectedRoom;
                   const full = room.availableBeds <= 0;
                   return (
@@ -415,9 +445,35 @@ export default function ListingScreen() {
               </View>
             )}
           </View>
+          {audience === 'tenant' && ownerVerified && (
+            <Card style={{ gap: 10 }}>
+              <AppText variant="subtitle" accessibilityRole="header">Ask the owner</AppText>
+              <AppText muted variant="small">Choose a question to review in WhatsApp before sending. Your phone number will be visible if you send it.</AppText>
+              {['Is a bed available?', 'What is included in the rent?', 'When can I visit?'].map(question => (
+                <Button key={question} label={question} variant="secondary" size="small"
+                  onPress={() => contact('whatsapp', 'Hi, I found ' + listing.title + ' in ' + listing.area +
+                    ' on FindNearPG. ' + (selected ? 'I am interested in ' + selected.name + '. ' : '') + question)} />
+              ))}
+              <AppText variant="caption" muted>Visit the PG and verify the room before paying a deposit.</AppText>
+            </Card>
+          )}
         </View>
         <View style={{ flex: desktop ? 1 : undefined, gap: 20 }}>
-          {booking ? (
+          {nativeRole === 'owner' ? (
+            <Card>
+              <AppText>Renter enquiries</AppText>
+              <AppText muted>Renters can request a visit when your listing is live and a bed is available.</AppText>
+              <Button label="View visit requests" onPress={() => router.navigate('/owner?view=visits')} />
+            </Card>
+          ) : ownerPreview ? (
+            <section className="op-panel op-box">
+              <h2>Renter enquiries</h2>
+              <p>{listing.status === 'approved'
+                ? 'Renters can request a visit when a bed is available. Check Visit requests to respond.'
+                : 'Renters can request a visit once this listing is live and beds are available.'}</p>
+              <div><button className="op-btn" onClick={() => router.navigate('/owner?view=visits')}>View visit requests</button></div>
+            </section>
+          ) : booking ? (
             <Notice
               tone="success"
               title="Visit request sent"
@@ -573,7 +629,9 @@ export default function ListingScreen() {
               {owner.verifiedAt ? ` · Verified ${longDate(owner.verifiedAt)}` : ''}
             </AppText>
             {owner.bio ? <AppText>{owner.bio}</AppText> : null}
-            {ownerVerified ? (
+            {ownerPreview && ownerVerified ? (
+              <AppText muted>Contact phone · {owner.contactPhone}</AppText>
+            ) : ownerVerified ? (
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 }}>
                 <Button
                   label="Call owner"
@@ -609,7 +667,7 @@ export default function ListingScreen() {
           }
         />
         {listing.reviews.length === 0 ? (
-          <Notice tone="info">No reviews yet. Be the first to visit and share your experience.</Notice>
+          <Notice tone="info">{ownerPreview ? 'No renter reviews yet.' : 'No reviews yet. Be the first to visit and share your experience.'}</Notice>
         ) : (
           <View style={{ gap: 8 }}>
             {listing.reviews.map((review) => (
@@ -630,11 +688,17 @@ export default function ListingScreen() {
         )}
       </View>
 
-      {ownerVerified ? null : (
+      {ownerVerified || ownerPreview ? null : (
         <Notice tone="info">
           This owner is still being verified. You can shortlist and request a visit. Phone and WhatsApp
           unlock once verification is approved.
         </Notice>
+      )}
+      {audience === 'tenant' && (
+        <Button label={'More PGs in ' + listing.area} variant="secondary" onPress={() => {
+          setFilters({ ...DEFAULT_FILTERS, area: listing.area, city: listing.city, available: true });
+          router.navigate('/search');
+        }} />
       )}
     </Screen>
   );

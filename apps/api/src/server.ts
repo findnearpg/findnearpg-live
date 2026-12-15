@@ -1,13 +1,25 @@
 import { mkdir } from 'node:fs/promises';
 import { buildApp } from './app.js';
 import { config } from './config.js';
+import { createNodePhotoServices } from './node-photo-services.js';
 import { adminQuery, closePool, verifyDatabaseBoundaries } from './db.js';
 import { cleanupRateLimitBuckets } from './rate-limit-store.js';
 import { retryPendingAccountDeletions } from './account-deletion.js';
+import { DatabaseGateError } from './database-security.js';
 
-const app = buildApp();
-
+// Complete the mandatory gate before initializing the server or background jobs.
+try {
+  await verifyDatabaseBoundaries();
+} catch (error) {
+  const reason = error instanceof DatabaseGateError
+    ? [...new Set(error.findings.map(f => f.category))].join(',')
+    : 'unavailable';
+  console.error('[database-security] startup blocked', reason);
+  process.exit(1);
+}
 await mkdir(config.uploadDir, { recursive: true });
+const services = createNodePhotoServices(config.uploadDir);
+const app = buildApp(services);
 
 const rateLimitCleanup = setInterval(() => {
   void cleanupRateLimitBuckets().catch((error: Error) => {
@@ -15,13 +27,12 @@ const rateLimitCleanup = setInterval(() => {
   });
 }, 10 * 60 * 1000).unref();
 const accountDeletionWorker = setInterval(() => {
-  void retryPendingAccountDeletions().catch((error: Error) => {
+  void retryPendingAccountDeletions(services.photos).catch((error: Error) => {
     console.error('[account-deletion] cleanup retry failed', error.name);
   });
 }, 60 * 1000).unref();
 
 try {
-  await verifyDatabaseBoundaries();
   if (config.isProduction) {
     const demo = await adminQuery(`select 1 from properties where is_demo
       union all select 1 from app_users where lower(email) like '%@findnearpg.test' limit 1`);

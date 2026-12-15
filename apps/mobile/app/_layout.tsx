@@ -8,6 +8,7 @@ import { AuthProvider } from '../src/auth';
 import { NotificationsProvider } from '../src/notifications';
 import { SearchProvider } from '../src/search-state';
 import { colors } from '../src/theme';
+import { PortalGuard } from '../src/PortalGuard';
 
 export default function RootLayout() {
   const [loaded, error] = useFonts(brandFonts);
@@ -20,6 +21,7 @@ export default function RootLayout() {
           <SearchProvider>
             <StatusBar style="dark" />
             <Stack
+              screenLayout={({ children }) => <PortalGuard>{children}</PortalGuard>}
               screenOptions={{
                 headerShown: false,
                 contentStyle: { backgroundColor: colors.bg },

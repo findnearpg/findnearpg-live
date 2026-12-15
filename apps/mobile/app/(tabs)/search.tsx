@@ -1,3 +1,6 @@
+import { ZoneMap } from '../../src/renter/ZoneMap';
+import { LocationPicker } from '../../src/renter/LocationPicker';
+import { describeSearch, SaveSearch } from '../../src/renter/Browsing';
 import { SlidersHorizontal, Search } from '../../src/icons';
 import { BUDGET_PRESETS, SORT_OPTIONS } from '@findnearpg/shared';
 import { useState } from 'react';
@@ -6,7 +9,9 @@ import { endpoints } from '../../src/api';
 import { inr, rent } from '../../src/format';
 import { useLayoutWidth, useQuery } from '../../src/hooks';
 import { ListingGrid } from '../../src/ListingCard';
-import { useSearch } from '../../src/search-state';
+import { SORT_LABELS, useSearch } from '../../src/search-state';
+import { nativeRole } from '../../src/portal';
+import { MobileSearchBar, RoomFilters } from '../../src/renter/Discovery';
 import { colors, space } from '../../src/theme';
 import { TabGate } from '../../src/tab-gate';
 import {
@@ -22,12 +27,7 @@ import {
   Segmented,
 } from '../../src/ui';
 
-const SORT_LABELS: Record<(typeof SORT_OPTIONS)[number], string> = {
-  relevance: 'Recommended',
-  price_asc: 'Price: low to high',
-  price_desc: 'Price: high to low',
-  rating: 'Best rated',
-};
+const mobile = nativeRole === 'tenant';
 
 const GENDER_OPTIONS = [
   { label: 'All', value: 'any' },
@@ -47,12 +47,14 @@ function SearchContent() {
     total,
     loading,
     loadingMore,
+    pageFailed,
     error,
     hasMore,
     activeFilters,
     reload,
     loadMore,
   } = useSearch();
+  const [largePhotos, setLargePhotos] = useState(false);
   const [areaInput, setAreaInput] = useState(filters.area);
 
   const cities = useQuery((signal) => endpoints.cities(signal), []);
@@ -70,20 +72,17 @@ function SearchContent() {
     reset();
   };
 
-  const summary = [
-    filters.city || 'All cities',
-    filters.area.trim() ? `“${filters.area.trim()}”` : null,
-    filters.gender !== 'any'
-      ? GENDER_OPTIONS.find((option) => option.value === filters.gender)?.label
-      : null,
-    filters.maxRent ? `under ${inr(filters.maxRent)}` : null,
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  const summary = describeSearch(filters);
 
   return (
-    <Screen wide title="Search" testID="search-screen">
-      <View
+    <Screen wide title="Search" testID="search-screen" onRefresh={reload} refreshing={loading && items.length > 0}>
+      <LocationPicker cities={cityOptions} onSelect={place => {
+        setAreaInput(place.area);
+        setExpanded(false);
+      }} />
+      {mobile ? (
+        <MobileSearchBar key={JSON.stringify([filters.city, filters.area])} cities={cityOptions} filters={filters} onApply={setFilters} />
+      ) : <View
         style={{
           flexDirection: wide ? 'row' : 'column',
           alignItems: wide ? 'flex-end' : 'stretch',
@@ -117,14 +116,15 @@ function SearchContent() {
             onPress={() => setExpanded(!expanded)}
           />
         </View>
-      </View>
-      {expanded && (
+      </View>}
+      <ZoneMap />
+      {!mobile && expanded && (
         <Card style={{ gap: space.md }}>
           <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
             <Chip
               label="All cities"
               selected={filters.city === ''}
-              onPress={() => setFilters({ city: '' })}
+              onPress={() => { setAreaInput(''); setFilters({ city: '', area: '' }); }}
               accessibilityHint="Clears the city filter"
             />
             {cityOptions.map((city) => (
@@ -132,7 +132,12 @@ function SearchContent() {
                 key={city.city}
                 label={`${city.city} · ${city.listings}`}
                 selected={filters.city === city.city}
-                onPress={() => setFilters({ city: city.city })}
+                onPress={() => {
+                  if (city.city !== filters.city) {
+                    setAreaInput('');
+                    setFilters({ city: city.city, area: '' });
+                  }
+                }}
               />
             ))}
           </View>
@@ -180,11 +185,22 @@ function SearchContent() {
             </View>
           </View>
 
+          <RoomFilters filters={filters} patch={setFilters} />
           <Button label="Clear filters" variant="ghost" size="small" onPress={clearAll} />
         </Card>
       )}
 
-      <View style={{ gap: 6 }}>
+      {mobile ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <View style={{ flex: 1, gap: 2 }} accessibilityLiveRegion="polite">
+            <AppText variant="subtitle" accessibilityRole="header">
+              {loading ? 'Searching…' : error && !items.length ? 'Search unavailable' : `${total} PG${total === 1 ? '' : 's'} found`}
+            </AppText>
+            <AppText muted variant="caption">{summary}</AppText>
+          </View>
+          {activeFilters > 0 && <Button label="Reset" variant="ghost" size="small" onPress={clearAll} />}
+        </View>
+      ) : <View style={{ gap: 6 }}>
         <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 10 }}>
           <AppText variant="title" accessibilityRole="header" style={{ flex: 1 }}>
             {loading ? 'Searching…' : `${total} PG${total === 1 ? '' : 's'} found`}
@@ -198,11 +214,17 @@ function SearchContent() {
         <AppText muted style={{ fontSize: 13.5 }} accessibilityLiveRegion="polite">
           {summary}
         </AppText>
-      </View>
+      </View>}
 
-      {loading ? <LoadingList rows={3} /> : null}
-      {!loading && error ? (
-        <ErrorState title="Search did not load" message={error} onRetry={reload} />
+      <SaveSearch />
+      {mobile && (
+        <Segmented label="Results layout" value={largePhotos ? 'photos' : 'list'}
+          options={[{ label: 'Compact list', value: 'list' }, { label: 'Large photos', value: 'photos' }]}
+          onChange={value => setLargePhotos(value === 'photos')} />
+      )}
+      {loading && (!mobile || !items.length) ? <LoadingList rows={3} layout={mobile && !largePhotos ? 'rows' : 'listing'} /> : null}
+      {!loading && error && !pageFailed ? (
+        <ErrorState title={items.length ? 'Showing previous results' : 'Search did not load'} message={error} onRetry={reload} />
       ) : null}
       {!loading && !error && items.length === 0 ? (
         <EmptyState
@@ -212,24 +234,24 @@ function SearchContent() {
           onAction={clearAll}
         />
       ) : null}
-      {!loading && items.length > 0 ? (
+      {(!loading || mobile) && items.length > 0 ? (
         <View style={{ gap: space.md }}>
-          <ListingGrid items={items} />
+          <ListingGrid match={filters} items={items} largePhotos={largePhotos} />
 
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm, flexWrap: 'wrap' }}>
+          {(!mobile || hasMore) && <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm, flexWrap: 'wrap' }}>
             <AppText muted style={{ flex: 1, fontSize: 13 }}>
               Showing {items.length} of {total}
             </AppText>
-            {hasMore ? (
+            {hasMore && !loading && (!error || pageFailed) ? (
               <Button
-                label={loadingMore ? 'Loading…' : 'Load more'}
+                label={loadingMore ? 'Loading…' : pageFailed ? 'Retry next page' : 'Load more'}
                 variant="secondary"
                 size="small"
                 loading={loadingMore}
                 onPress={loadMore}
               />
             ) : null}
-          </View>
+          </View>}
           <AppText muted style={{ fontSize: 12.5 }}>
             Rents are monthly and exclude the deposit. Lowest rent in results:{' '}
             {rent(Math.min(...items.map((item) => item.minRent)))}.
@@ -237,10 +259,10 @@ function SearchContent() {
         </View>
       ) : null}
 
-      <View style={{ height: 8 }} />
-      {error && items.length > 0 ? (
+      {!mobile && <View style={{ height: 8 }} />}
+      {error && pageFailed ? (
         <AppText style={{ color: colors.danger, fontSize: 13 }}>
-          Some results may be out of date.
+          Could not load more results. {error}
         </AppText>
       ) : null}
     </Screen>

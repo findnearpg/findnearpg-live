@@ -1,11 +1,14 @@
-import { MobileApps } from '../../src/StoreLinks';
+import { LocationPicker } from '../../src/renter/LocationPicker';
+import { ContinueBrowsing } from '../../src/renter/Browsing';
 import { useRouter } from 'expo-router';
+import { nativeRole, openOwnerSite, portal } from '../../src/portal';
+import { MobileHome, RoomShortcuts } from '../../src/renter/Discovery';
+import { MobileApps } from '../../src/StoreLinks';
 import { Image } from 'expo-image';
 import { useState } from 'react';
 import { Pressable, TextInput, View, StyleSheet } from 'react-native';
 import { BUDGET_PRESETS, GENDER_LABELS, GENDER_POLICIES, type GenderPolicy } from '@findnearpg/shared';
 import { endpoints } from '../../src/api';
-import { useAuth } from '../../src/auth';
 import { ListingGrid } from '../../src/ListingCard';
 import { inr } from '../../src/format';
 import { useLayoutWidth, useQuery } from '../../src/hooks';
@@ -29,22 +32,29 @@ function HomeContent() {
   const router = useRouter();
   const { width, desktop } = useLayoutWidth();
   const horizontal = width >= 880;
-  const { user } = useAuth();
-  const { setFilters } = useSearch();
-  const [area, setArea] = useState('');
+  const heading = { fontSize: desktop ? 42 : width > 420 ? 34 : 28, lineHeight: desktop ? 52 : 40, letterSpacing: -1.3 };
+  const { filters, setFilters } = useSearch();
+  const { city: cityChoice, area: localityChoice } = filters;
+  const [area, setArea] = useState(localityChoice);
   const [budget, setBudget] = useState<number | null>(null);
   const [gender, setGender] = useState<GenderPolicy | 'any'>('any');
   const [open, setOpen] = useState<'budget' | 'gender' | null>(null);
   const { data, loading, error, reload } = useQuery(async (signal) => {
     const [featured, cities] = await Promise.all([
-      endpoints.search('city=Bengaluru&sort=relevance&page=1&pageSize=4', signal),
+      endpoints.search('city=' + encodeURIComponent(cityChoice) + '&area=' + encodeURIComponent(localityChoice) + '&sort=relevance&page=1&pageSize=4', signal),
       endpoints.cities(signal),
     ]);
-    return { featured, cities };
-  }, []);
-  const featured = data?.featured.items ?? [];
-  const localities = [...new Set(featured.map((item) => item.area))];
-  const find = (locality = area, city = 'Bengaluru', reset = false) => {
+    return { featured, cities, cityChoice, localityChoice };
+  }, [cityChoice, localityChoice]);
+  const featured = data?.cityChoice === cityChoice && data.localityChoice === localityChoice ? data.featured.items : [];
+  if (nativeRole === 'tenant') {
+    return <MobileHome city={cityChoice} area={localityChoice} featured={featured} cities={data?.cities.items ?? []}
+      loading={loading} error={error} reload={reload} />;
+  }
+  const localities = featured.filter((item, index) => featured.findIndex(other =>
+    other.area === item.area && other.city === item.city) === index);
+  const showSkyline = cityChoice === 'Bengaluru';
+  const find = (locality = area, city = cityChoice, reset = false) => {
     setOpen(null);
     setFilters({
       ...DEFAULT_FILTERS,
@@ -100,35 +110,23 @@ function HomeContent() {
           <View
             style={{
               justifyContent: 'center',
-              minHeight: horizontal ? (desktop ? 212 : 175) : 0,
+              minHeight: horizontal && showSkyline ? (desktop ? 212 : 175) : 0,
+              paddingBottom: showSkyline ? 0 : 18,
               paddingTop: horizontal ? 20 : 24,
             }}
           >
             <View
-              style={{ width: horizontal ? '51%' : '100%', gap: 10, paddingBottom: horizontal ? 12 : 0 }}
+              style={{ width: horizontal && showSkyline ? '51%' : '100%', gap: 10, paddingBottom: horizontal ? 12 : 0 }}
             >
-              <AppText
-                variant="display"
-                accessibilityRole="header"
-                style={{
-                  fontSize: desktop ? 42 : width > 420 ? 34 : 29,
-                  lineHeight: desktop ? 52 : 40,
-                  letterSpacing: -1.45,
-                }}
-              >
-                Find a PG in{' '}
-                <AppText
-                  variant="display"
-                  accent
-                  style={{
-                    fontSize: desktop ? 42 : width > 420 ? 34 : 29,
-                    lineHeight: desktop ? 52 : 40,
-                    letterSpacing: -1.45,
-                  }}
-                >
-                  Bengaluru
+              <View accessibilityRole="header" style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: 8 }}>
+                <AppText variant="display" style={heading}>
+                  Find a PG in
                 </AppText>
-              </AppText>
+                <LocationPicker heading={heading} cities={data?.cities.items ?? []} onSelect={place => {
+                  setArea(place.area);
+                  setOpen(null);
+                }} />
+              </View>
               <AppText
                 muted
                 style={{ fontSize: horizontal ? 17 : 14, lineHeight: horizontal ? 26 : 21 }}
@@ -136,7 +134,7 @@ function HomeContent() {
                 Compare rooms, check rent and arrange a visit with the owner.
               </AppText>
             </View>
-            <Image
+            {showSkyline && <Image
               accessibilityLabel="Bengaluru skyline"
               priority="high"
               contentFit="contain"
@@ -147,7 +145,7 @@ function HomeContent() {
                   ? { position: 'absolute', bottom: -1, right: 0, width: '48%' }
                   : { width: '100%', maxWidth: 470, marginTop: 10, alignSelf: 'center' },
               ]}
-            />
+            />}
           </View>
           <View
             style={[
@@ -228,15 +226,15 @@ function HomeContent() {
               <AppText variant="caption" muted>
                 Explore areas
               </AppText>
-              {localities.map((name) => (
+              {localities.map(({ city, area: name, id }) => (
                 <Pressable
-                  key={name}
+                  key={id}
                   accessibilityRole="button"
-                  onPress={() => find(name)}
+                  onPress={() => find(name, city)}
                   style={styles.link}
                 >
                   <AppText variant="caption" bold accent>
-                    {name}
+                    {cityChoice ? name : name + ', ' + city}
                   </AppText>
                 </Pressable>
               ))}
@@ -246,6 +244,10 @@ function HomeContent() {
         </View>
       </View>
       <View style={[styles.container, container, { gap: 18, paddingTop: horizontal ? 28 : 18 }]}>
+        <RoomShortcuts browse={values => {
+          setFilters({ ...DEFAULT_FILTERS, city: cityChoice, area: area.trim(), gender, maxRent: budget, ...values });
+          router.navigate('/search');
+        }} />
         <View style={[styles.row, { justifyContent: 'space-between' }]}>
           <AppText
             variant="title"
@@ -256,9 +258,9 @@ function HomeContent() {
           </AppText>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="View all Bengaluru PGs"
+            accessibilityLabel={['View all', localityChoice, cityChoice, 'PGs'].filter(Boolean).join(' ')}
             style={styles.link}
-            onPress={() => find('', 'Bengaluru', true)}
+            onPress={() => find(localityChoice, cityChoice, true)}
           >
             <AppText bold accent variant="small">
               View all
@@ -274,12 +276,13 @@ function HomeContent() {
           <ListingGrid items={featured} />
         ) : (
           <EmptyState
-            title="No Bengaluru listings yet"
+            title={localityChoice || cityChoice ? 'No listings in ' + (localityChoice || cityChoice) + ' yet' : 'No listings yet'}
             body="Browse all cities or come back for newly approved rooms."
             actionLabel="Search all cities"
             onAction={() => find('', '', true)}
           />
         )}
+        <ContinueBrowsing />
         {featured.some((item) => item.isDemo) && (
           <AppText variant="caption" muted>
             Demo listings use sample details and stock photos. Rent is monthly and excludes deposits.
@@ -326,7 +329,8 @@ function HomeContent() {
             </View>
           ))}
         </View>
-        <View
+        <MobileApps />
+        {portal === 'tenant' && <View
           style={[
             styles.row,
             { backgroundColor: colors.surfaceAlt, padding: 22, borderRadius: radii.md, gap: 14 },
@@ -338,36 +342,8 @@ function HomeContent() {
               List your rooms, set sharing prices and manage visit requests.
             </AppText>
           </View>
-          <Button
-            label={user?.role === 'owner' ? 'Owner dashboard' : 'List your PG'}
-            onPress={() => router.push(user?.role === 'owner' ? '/owner' : '/auth/sign-up?role=owner')}
-          />
-          {!user && (
-            <Button
-              label="Owner sign in"
-              variant="secondary"
-              onPress={() => router.push('/auth/sign-in?next=%2Fowner')}
-            />
-          )}
-        </View>
-        <View style={styles.row}>
-          {(
-            [
-              ['Help', '/support'],
-              ['Privacy', '/legal/privacy'],
-              ['Terms', '/legal/terms'],
-            ] as const
-          ).map(([label, path]) => (
-            <Button
-              key={path}
-              size="small"
-              variant="ghost"
-              label={label}
-              onPress={() => router.push(path)}
-            />
-          ))}
-        </View>
-        <MobileApps />
+          <Button label="List your PG" onPress={openOwnerSite} />
+        </View>}
       </View>
     </Screen>
   );

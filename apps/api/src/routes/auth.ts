@@ -24,10 +24,12 @@ import {
 import { config } from '../config.js';
 import type { PoolClient } from 'pg';
 import { pool, adminQuery, withUser } from '../db.js';
-import { ApiError, badRequest, conflict, notFound, tooMany, unauthorized } from '../errors.js';
+import { ApiError, badRequest, conflict, forbidden, notFound, tooMany, unauthorized } from '../errors.js';
+import { cookieName } from '../web-portal.js';
 import { parse } from '../http.js';
 import { otpMail, sendMail } from '../mailer.js';
 import { accountDeletionStatus, completeAccountDeletionJob } from '../account-deletion.js';
+import type { PhotoStorage } from '../photo-services.js';
 
 const OTP_COOLDOWN_MS = 30_000;
 const OTP_COOLDOWN_SECONDS = OTP_COOLDOWN_MS / 1000;
@@ -85,6 +87,16 @@ async function issueOtp(client: PoolClient, email: string, purpose: Purpose) {
 async function redeem(request: FastifyRequest, email: string, code: string, password?: string) {
   const purpose = password ? 'password_reset' : 'signup_verify';
   const result = await withAccount(email, async (client) => {
+    // Check before consuming a code, changing a password or revoking other sessions.
+    if (request.portal) {
+      const account = await client.query(
+        'select 1 from app_users where lower(email) = lower($1) and role = $2 for update',
+        [email, request.portal],
+      );
+      if (!account.rowCount || (!password && request.portal === 'admin')) {
+        throw badRequest('Request a new code on the site for your account.');
+      }
+    }
     const {
       rows: [token],
     } = await client.query<{
@@ -135,18 +147,18 @@ async function redeem(request: FastifyRequest, email: string, code: string, pass
     }
     return {
       userId: user.id,
-      session: await createSession(user.id, request.headers['user-agent'] ?? null, client),
+      session: await createSession(user.id, request.headers['user-agent'] ?? null, client, request.portal, request.nativeApp),
     };
   });
   if (result instanceof ApiError) throw result;
   return result;
 }
 
-function webCookie(reply: FastifyReply, token: string) {
+function webCookie(reply: FastifyReply, portal: AuthUser['role'], token: string) {
   const age = token ? config.sessionDays * 86400 : 0;
   reply.header(
     'set-cookie',
-    `fnpg_session=${token}; Path=/api; HttpOnly; SameSite=Strict; Max-Age=${age}${config.appEnv === 'local' ? '' : '; Secure'}`,
+    `${cookieName(portal)}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${age}${config.appEnv === 'local' ? '' : '; Secure'}`,
   );
 }
 
@@ -155,8 +167,8 @@ async function sessionResponse(
   reply: FastifyReply,
   { userId, session }: { userId: string; session: Awaited<ReturnType<typeof createSession>> },
 ) {
-  const web = request.headers['x-findnearpg-client'] === 'web';
-  if (web) webCookie(reply, session.token);
+  const web = request.nativeApp ? null : request.portal;
+  if (web) webCookie(reply, web, session.token);
   return {
     token: web ? 'cookie' : session.token,
     expiresAt: session.expiresAt,
@@ -194,7 +206,7 @@ async function loadAuthUser(userId: string): Promise<AuthUser> {
   };
 }
 
-export async function authRoutes(app: FastifyInstance) {
+export async function authRoutes(app: FastifyInstance, options: { photos: PhotoStorage }) {
   const limited = {
     config: { rateLimit: { groupId: 'auth', max: config.appEnv === 'local' ? 60 : 12, timeWindow: '1 minute' } },
   };
@@ -202,6 +214,7 @@ export async function authRoutes(app: FastifyInstance) {
 
   app.post('/auth/signup', limited, async (request) => {
     const input = parse(signUpSchema, request.body);
+    if (request.portal && request.portal !== input.role) throw forbidden('Registration is unavailable for this role here.');
     const passwordHash = await hashPassword(input.password);
     const mail = await withAccount(input.email, async (client) => {
       const {
@@ -210,7 +223,7 @@ export async function authRoutes(app: FastifyInstance) {
         `insert into app_users (email, full_name, role, password_hash)
          values ($1, $2, $3, $4) on conflict (lower(email)) do update
          set full_name = excluded.full_name, role = excluded.role, password_hash = excluded.password_hash
-         where app_users.email_verified_at is null returning id`,
+         where app_users.email_verified_at is null and app_users.role = excluded.role returning id`,
         [input.email, input.fullName, input.role, passwordHash],
       );
       if (!user) throw conflict('That email already has an account. Sign in instead.');
@@ -237,10 +250,11 @@ export async function authRoutes(app: FastifyInstance) {
     const mail = await withAccount(email, async (client) => {
       const {
         rows: [user],
-      } = await client.query('select email_verified_at from app_users where lower(email) = lower($1)', [
+      } = await client.query('select email_verified_at, role from app_users where lower(email) = lower($1)', [
         email,
       ]);
-      if (!user || (purpose === 'signup_verify' && user.email_verified_at)) return null;
+      if (!user || (request.portal && request.portal !== user.role) ||
+          (purpose === 'signup_verify' && (user.email_verified_at || user.role === 'admin'))) return null;
       try {
         return await issueOtp(client, email, purpose);
       } catch (error) {
@@ -267,8 +281,8 @@ export async function authRoutes(app: FastifyInstance) {
     const result = await withAccount(email, async (client) => {
       const {
         rows: [user],
-      } = await client.query<{ id: string; password_hash: string | null; email_verified_at: Date | null }>(
-        'select id, password_hash, email_verified_at from app_users where lower(email) = lower($1)',
+      } = await client.query<{ id: string; role: AuthUser['role']; password_hash: string | null; email_verified_at: Date | null }>(
+        'select id, role, password_hash, email_verified_at from app_users where lower(email) = lower($1) for update',
         [email],
       );
       // A missing account should still incur the current password derivation cost.
@@ -277,6 +291,13 @@ export async function authRoutes(app: FastifyInstance) {
         throw unauthorized('Email or password is incorrect');
       }
       if (!(await verifyPassword(password, user.password_hash))) throw unauthorized('Email or password is incorrect');
+      if (request.portal && request.portal !== user.role) {
+        if (request.nativeApp) throw forbidden('This account belongs to a different app. Check which app you opened.');
+        if (request.portal === 'tenant' && user.role === 'owner') {
+          throw new ApiError(403, 'This is an owner account. Sign in on the owner site.', 'owner_site');
+        }
+        throw forbidden('This account cannot sign in here. Use the site for your account.');
+      }
       if (!user.email_verified_at) throw unauthorized('Verify your email first. Request a new code.');
       if (passwordHashNeedsUpgrade(user.password_hash)) {
         await client.query('update app_users set password_hash = $1 where id = $2', [
@@ -286,7 +307,7 @@ export async function authRoutes(app: FastifyInstance) {
       }
       return {
         userId: user.id,
-        session: await createSession(user.id, request.headers['user-agent'] ?? null, client),
+        session: await createSession(user.id, request.headers['user-agent'] ?? null, client, request.portal, request.nativeApp),
       };
     });
     return sessionResponse(request, reply, result);
@@ -332,8 +353,8 @@ export async function authRoutes(app: FastifyInstance) {
       return result.rows[0]?.id;
     });
     if (!job) throw notFound('Account deletion request was not created.');
-    if (request.headers['x-findnearpg-client'] === 'web') webCookie(reply, '');
-    await completeAccountDeletionJob(job);
+    if (request.portal && !request.nativeApp) webCookie(reply, request.portal, '');
+    await completeAccountDeletionJob(job, options.photos);
     const status = await accountDeletionStatus(job);
     return reply.code(status === 'completed' ? 200 : 202).send({
       ok: true,
@@ -344,16 +365,16 @@ export async function authRoutes(app: FastifyInstance) {
 
   app.post('/auth/account-deletion/status', limited, async (request) => {
     const { requestId } = parse(accountDeletionStatusSchema, request.body);
-    await completeAccountDeletionJob(requestId);
+    await completeAccountDeletionJob(requestId, options.photos);
     const status = await accountDeletionStatus(requestId);
     if (!status) throw notFound('Deletion request not found.');
     return { ok: true, status, requestId };
   });
 
   app.post('/auth/logout', async (request, reply) => {
-    if (request.headers['x-findnearpg-client'] === 'web') webCookie(reply, '');
+    if (request.portal && !request.nativeApp) webCookie(reply, request.portal, '');
     const token = bearerToken(request);
-    const session = await resolveSession(token);
+    const session = await resolveSession(token, request.portal);
     if (token && session) {
       await adminQuery('update auth_sessions set revoked_at = now() where token_hash = $1', [
         hashSecret(token),

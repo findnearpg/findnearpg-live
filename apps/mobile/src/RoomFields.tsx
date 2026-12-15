@@ -23,6 +23,19 @@ export function blankRoom(index: number): RoomDraft {
   };
 }
 
+export function roomError(issue: { path: PropertyKey[]; message: string }) {
+  const [field] = issue.path;
+  switch (field) {
+    case 'name': return 'Use 2 to 40 characters for the sharing name.';
+    case 'sharing': return 'Enter 1 to 6 people per room.';
+    case 'monthlyRent': return 'Enter monthly rent between ₹1,000 and ₹5,00,000.';
+    case 'deposit': return 'Enter a deposit between ₹0 and ₹10,00,000.';
+    case 'totalBeds': return 'Enter a total of 1 to 200 beds.';
+    case 'availableBeds': return 'Enter 0 to 200 free beds, up to the total number of beds.';
+    default: return issue.message;
+  }
+}
+
 export function RoomFields({ room, change }: { room: RoomDraft; change: (room: RoomDraft) => void }) {
   return (
     <>

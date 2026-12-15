@@ -12,6 +12,8 @@ import { dateOnly, iso } from './http.js';
 export type PhotoRow = { id: string; storage_path: string; alt_text: string; is_cover: boolean };
 
 export type ListingRow = {
+  pin?: import('@findnearpg/shared').Pin | null;
+  h3_cell: string | null;
   id: string;
   title: string;
   description: string;
@@ -36,13 +38,19 @@ export type ListingRow = {
 
 /** Shared column set; row level security still decides which rows qualify. */
 export const LISTING_FIELDS = `
-  p.id, p.title, p.description, p.address, p.city, p.area, p.gender_policy,
+  p.id, p.h3_cell, p.title, p.description, p.address, p.city, p.area, p.gender_policy,
   p.food_policy, p.amenities, p.status, p.moderation_note, p.is_demo, p.owner_id,
   agg.min_rent, agg.min_deposit, agg.available_beds, agg.open_rooms,
   ph.photos, coalesce(rv.rating, null) as rating, coalesce(rv.review_count, 0) as review_count
 `;
 
-export const LISTING_FROM = `
+export const MATCHING_ROOM = `r.property_id = p.id
+      and ($4::int is null or r.monthly_rent <= $4)
+      and ($5::int is null or r.sharing = $5)
+      and (not $6::boolean or r.available_beds > 0)`;
+
+function listingFrom(search: boolean) {
+  return `
   from properties p
   join lateral (
     select min(r.monthly_rent)::int as min_rent,
@@ -50,7 +58,7 @@ export const LISTING_FROM = `
            coalesce(sum(r.available_beds), 0)::int as available_beds,
            count(*) filter (where r.available_beds > 0)::int as open_rooms
     from room_types r
-    where r.property_id = p.id
+    where ${search ? MATCHING_ROOM : 'r.property_id = p.id'}
   ) agg on agg.min_rent is not null
   left join lateral (
     select coalesce(
@@ -68,6 +76,10 @@ export const LISTING_FROM = `
   ) rv on true
 `;
 
+}
+export const LISTING_FROM = listingFrom(false);
+export const SEARCH_FROM = listingFrom(true);
+
 export function mapListing(row: ListingRow): ListingSummary {
   const photos = (row.photos ?? []).map((photo) => ({
     id: photo.id,
@@ -77,6 +89,7 @@ export function mapListing(row: ListingRow): ListingSummary {
   }));
   return {
     id: row.id,
+    cell: row.h3_cell,
     title: row.title,
     city: row.city,
     area: row.area,

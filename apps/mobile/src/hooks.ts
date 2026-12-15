@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Platform, useWindowDimensions } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { ApiError, errorMessage } from './api';
+import { workspace } from './portal';
 
 /** Honours the OS "reduce motion" setting (and the web media query). */
 export function useReducedMotion(): boolean {
@@ -38,7 +39,8 @@ export function useReducedMotion(): boolean {
 }
 
 export function useLayoutWidth() {
-  const { width } = useWindowDimensions();
+  const viewport = useWindowDimensions();
+  const width = workspace && viewport.width >= 1050 ? viewport.width - 238 : viewport.width;
   return {
     width,
     wide: width >= 768,
@@ -119,15 +121,17 @@ export function codeFailure(error: unknown): 'expired' | 'wrong_code' | null {
 /** Counts down a resend window; `start` takes the server's seconds. */
 export function useCooldown(): { seconds: number; start: (seconds: number) => void } {
   const [seconds, setSeconds] = useState(0);
+  const deadline = useRef(0);
   const running = seconds > 0;
 
   useEffect(() => {
     if (!running) return undefined;
-    const id = setInterval(() => setSeconds((value) => Math.max(0, value - 1)), 1000);
+    const id = setInterval(() => setSeconds(Math.max(0, Math.ceil((deadline.current - Date.now()) / 1000))), 1000);
     return () => clearInterval(id);
   }, [running]);
 
   const start = useCallback((value: number) => {
+    deadline.current = Date.now() + value * 1000;
     setSeconds(Math.max(0, Math.ceil(value)));
   }, []);
 

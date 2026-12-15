@@ -1,6 +1,6 @@
 {
   "name": "findnearpg",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "workspaces": [
     "apps/*",
@@ -14,14 +14,16 @@
     "api": "npm --workspace @findnearpg/api run dev",
     "api:start": "npm --workspace @findnearpg/api run start",
     "db:migrate": "npm --workspace @findnearpg/api run db:migrate",
+    "db:security:verify": "npm --silent --workspace @findnearpg/api run db:security:verify --",
+    "db:security:monitor": "npm --silent --workspace @findnearpg/api run db:security:monitor --",
     "db:schema:copy": "npm --workspace @findnearpg/api run db:schema:copy --",
     "db:seed": "npm --workspace @findnearpg/api run db:seed",
     "db:seed:reset": "npm --workspace @findnearpg/api run db:seed:reset",
     "db:setup": "npm run db:migrate && npm run db:seed",
     "web:build": "npm --workspace @findnearpg/mobile run web:build",
-    "test": "npm --workspace @findnearpg/api run test",
+    "test": "node --test scripts/portal-pages.test.mjs scripts/app-downloads.test.mjs && npm --workspace @findnearpg/api run test",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "lint": "npm run lint --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present && eslint scripts e2e packages/shared/src/web-portals.mjs",
     "mobile": "npm --workspace @findnearpg/mobile run start",
     "test:e2e": "playwright test"
   },
@@ -32,6 +34,7 @@
     "eslint": "^10.17.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^16.3.0",
+		"vite": "npm:@voidzero-dev/vite-plus-core@8.4.2000",
     "typescript": "~5.9.2",
     "typescript-eslint": "^8.24.0"
   },

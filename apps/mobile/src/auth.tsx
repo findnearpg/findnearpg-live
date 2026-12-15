@@ -4,6 +4,11 @@ import type { ReactNode } from 'react';
 import { clearBookingDraft } from './pending-action';
 import { ApiError, endpoints, setUnauthorizedHandler, type AccountDeletionResult, type SessionPayload } from './api';
 import { clearSessionValue, readSessionValue, writeSessionValue } from './session-store';
+import { allowedPage, audience } from './portal';
+
+function checkAudience(user: AuthUser) {
+  if (user.role !== audience) throw new ApiError('Use the app for your account type.', 401, 'unauthorized');
+}
 
 type AuthContextValue = {
   user: AuthUser | null;
@@ -37,6 +42,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [expired, setExpired] = useState(false);
 
   const persist = useCallback(async (session: SessionPayload) => {
+    checkAudience(session.user);
     await writeSessionValue(JSON.stringify({ token: session.token }));
     setToken(session.token);
     setUser(session.user);
@@ -75,6 +81,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
         if (!active) return;
         const fresh = await endpoints.me(parsed.token);
+        checkAudience(fresh.user);
         if (active) {
           setToken(parsed.token);
           setUser(fresh.user);
@@ -156,6 +163,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const refresh = useCallback(async () => {
     if (!token) return;
     const fresh = await endpoints.me(token);
+    checkAudience(fresh.user);
     setUser(fresh.user);
   }, [token]);
 
@@ -204,7 +212,8 @@ export function useAuth(): AuthContextValue {
 }
 
 export function returnPath(value: unknown) {
-  return typeof value === 'string' && /^\/(?:[a-zA-Z0-9_-]+\/?)*$/.test(value) ? value : null;
+  return typeof value === 'string' && /^\/(?:[a-zA-Z0-9_-]+\/?)*$/.test(value) &&
+    !value.startsWith('/auth/') && allowedPage(value) ? value : null;
 }
 
 /** Builds the sign-in route that returns the user to the action they started. */

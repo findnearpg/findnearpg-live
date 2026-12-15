@@ -141,10 +141,28 @@ export const accountDeletionStatusSchema = z.object({
   requestId: z.string().uuid(),
 });
 
+export const pinSchema = z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) });
+export type Pin = z.infer<typeof pinSchema>;
+const cellId = z.string().regex(/^88[0-9a-f]{13}$/);
+export const zonesSchema = z.array(z.object({
+  id: cellId, area: z.string(), count: z.number().int().positive(),
+  rent: z.number().nonnegative().nullable(), beds: z.number().int().nonnegative().nullable(),
+  boundary: z.array(pinSchema).min(5).max(10),
+})).max(100);
+export type Zone = z.infer<typeof zonesSchema>[number];
+
 export const searchParamsSchema = z.object({
+  map: z.literal('1').optional(),
+  cell: cellId.optional(),
+  radius: z.coerce.number().int().min(1).max(25).optional(),
   city: z.string().trim().max(60).optional(),
   area: z.string().trim().max(80).optional(),
   gender: z.enum(GENDER_POLICIES).optional(),
+  sharing: z.coerce.number().int().min(1).max(6).optional(),
+  available: z.literal('1').optional(),
+  food: z.enum(FOOD_POLICIES).optional(),
+  amenities: z.string().max(240).transform(value => value.split(','))
+    .pipe(z.array(z.enum(AMENITIES)).max(AMENITIES.length)).optional(),
   maxRent: z.coerce.number().int().min(1000).max(500000).optional(),
   sort: z.enum(SORT_OPTIONS).default('relevance'),
   page: z.coerce.number().int().min(1).max(100).default(1),
@@ -165,6 +183,7 @@ export const roomTypeInputSchema = z.object({
 export type RoomTypeInput = z.infer<typeof roomTypeInputSchema>;
 
 export const propertyInputSchema = z.object({
+  pin: pinSchema.nullable().optional(),
   title: z.string().trim().min(6, 'Give the PG a clear name').max(90),
   description: z.string().trim().min(20, 'Describe the PG in a few lines').max(2000),
   address: z.string().trim().min(8, 'Add the street address').max(200),
@@ -254,6 +273,8 @@ export type Photo = {
 };
 
 export type ListingSummary = {
+  cell?: string | null;
+  pin?: Pin | null;
   id: string;
   title: string;
   city: string;

@@ -1,27 +1,10 @@
+import palette from './brand.json';
+import { portal } from './portal';
+
+const admin = portal === 'admin';
 export const colors = {
-  bg: '#FCFCFB',
-  surface: '#FFFFFF',
-  surfaceAlt: '#F5F5F2',
-  heading: '#202321',
-  text: '#292D2A',
-  muted: '#626661',
-  accent: '#BC4321',
-  accentPressed: '#983315',
-  accentSoft: '#FFF0E7',
-  onAccent: '#FFFFFF',
-  secondary: '#155B4D',
-  sand: '#FFF6EB',
-  border: '#E4E3DF',
-  borderStrong: '#CACCC6',
-  success: '#196449',
-  successSoft: '#E7F6EE',
-  danger: '#A62C26',
-  dangerSoft: '#FFF0EF',
-  warning: '#805000',
-  warningSoft: '#FFF3D5',
-  info: '#284F72',
-  infoSoft: '#EDF5FB',
-  white: '#FFFFFF',
+  ...palette,
+  ...(admin ? { bg: '#F3F6FB', accent: '#284F9E', accentPressed: '#193978', accentSoft: '#E4ECFF' } : {}),
   overlay: 'rgba(30,32,29,0.45)',
 } as const;
 

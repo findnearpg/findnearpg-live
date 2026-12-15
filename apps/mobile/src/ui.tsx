@@ -1,11 +1,13 @@
+import { SiteFooter } from './renter/SiteFooter';
 import { usePathname, useRouter } from 'expo-router';
+import { publicPages } from '@findnearpg/shared/src/web-portals.mjs';
 import type { ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
   Platform,
-  Image,
+  RefreshControl,
   useWindowDimensions,
   KeyboardAvoidingView,
   Pressable,
@@ -23,6 +25,7 @@ import { Text } from 'react-native';
 import { colors, fonts, layout, radii, shadow, space, type } from './theme';
 import {
   ArrowLeft,
+  Bell,
   House,
   Search,
   Heart,
@@ -37,6 +40,11 @@ import {
 import { useNotifications } from './notifications';
 import { useReducedMotion } from './hooks';
 import { signInPath, useAuth } from './auth';
+import { nativeRole, openOwnerSite, portal, portalHome, portalLabel, workspace } from './portal';
+import { BrandMark } from './BrandMark';
+export { BrandMark } from './BrandMark';
+import { OwnerPage } from './owner/OwnerFrame';
+import Smartphone from 'lucide-react-native/icons/smartphone';
 
 type TextVariant = keyof typeof type | 'eyebrow' | 'label';
 
@@ -513,6 +521,8 @@ export function Screen({
   back = false,
   actions,
   scroll = true,
+  onRefresh,
+  refreshing = false,
   testID,
 }: {
   children: ReactNode;
@@ -520,6 +530,8 @@ export function Screen({
   back?: boolean;
   actions?: ReactNode;
   scroll?: boolean;
+  onRefresh?: () => void;
+  refreshing?: boolean;
   wide?: boolean;
   bleed?: boolean;
   testID?: string;
@@ -529,25 +541,38 @@ export function Screen({
   const path = usePathname();
   const { width } = useWindowDimensions();
   const desktop = width >= 900;
+  const renter = nativeRole === 'tenant';
+  const renterTab = renter && !back && ['/', '/search', '/saved', '/bookings', '/account'].includes(path);
   const maxWidth = wide
     ? layout.maxWidth
     : path.startsWith('/auth') || path === '/account'
       ? layout.form
       : layout.reading;
   useEffect(() => {
-    if (Platform.OS === 'web' && typeof document !== 'undefined') {
-      document.title = (title || 'Paying guest rooms in Bengaluru') + ' | FindNearPG';
+    if (Platform.OS === 'web' && typeof document !== 'undefined' && (portal !== 'owner' || path.startsWith('/auth/'))) {
+      document.title = ((portal === 'tenant' && publicPages.get(path)?.title) || title || (workspace ? 'Sign in' : 'Paying guest rooms in Bengaluru')) +
+        ' | FindNearPG' + (workspace ? ' ' + portalLabel : '');
     }
   }, [title, path]);
+  if (portal === 'owner') {
+    return (
+      <OwnerPage back={back} title={title} wide={wide} testID={testID}>
+        <SessionExpiredNotice />
+        {children}
+      </OwnerPage>
+    );
+  }
   const content = (
     <View
       style={[
         styles.content,
         { maxWidth, paddingHorizontal: width < 380 ? 14 : layout.gutter },
+        renter && { paddingHorizontal: width < 360 ? 12 : space.md, paddingTop: renterTab ? 6 : 8, gap: 14 },
+        portal === 'tenant' && { paddingBottom: space.xxxl },
         bleed && { maxWidth: '100%', paddingHorizontal: 0, paddingTop: 0, gap: 0 },
       ]}
     >
-      {title || back ? (
+      {(title || back) && !renterTab && !(workspace && path === portalHome) ? (
         <View style={styles.bar}>
           {back ? (
             <Pressable
@@ -555,7 +580,7 @@ export function Screen({
               accessibilityLabel="Go back"
               onFocus={() => setFocused(true)}
               onBlur={() => setFocused(false)}
-              onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+              onPress={() => (router.canGoBack() ? router.back() : router.replace(portalHome))}
               style={({ pressed }) => [
                 styles.backButton,
                 { borderColor: colors.border, opacity: pressed ? 0.7 : 1 },
@@ -565,7 +590,7 @@ export function Screen({
               <ArrowLeft size={19} color={colors.heading} />
             </Pressable>
           ) : null}
-          {title ? (
+          {renter && path.startsWith('/auth/') ? <BrandMark compact /> : title ? (
             <AppText variant="label" style={{ flexShrink: 1 }} numberOfLines={1}>
               {title}
             </AppText>
@@ -574,6 +599,11 @@ export function Screen({
           {actions}
         </View>
       ) : null}
+      {nativeRole === 'owner' && (path === '/owner' || path === '/account') && (
+        <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+          <BrandMark compact /><Badge label="Owner" tone="accent" />
+        </View>
+      )}
       <SessionExpiredNotice />
       {children}
     </View>
@@ -585,15 +615,22 @@ export function Screen({
       edges={back ? ['top', 'left', 'right', 'bottom'] : ['top', 'left', 'right']}
       testID={testID}
     >
-      {desktop || bleed ? <Header desktop={desktop} /> : null}
+      {renterTab && <RenterToolbar title={title} home={path === '/'} />}
+      {portal === 'tenant' && (desktop || bleed) ? <Header desktop={desktop} /> : null}
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         {scroll ? (
           <ScrollView
-            contentContainerStyle={styles.scrollContent}
+            contentContainerStyle={[styles.scrollContent, portal === 'tenant' && { paddingBottom: 0 }, renter && { paddingBottom: space.md }]}
+            keyboardDismissMode={nativeRole ? 'on-drag' : 'none'}
+            refreshControl={nativeRole && onRefresh ? (
+              <RefreshControl refreshing={refreshing} onRefresh={onRefresh}
+                colors={[colors.accent]} tintColor={colors.accent} />
+            ) : undefined}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={Platform.OS === 'web'}
           >
             {content}
+            {portal === 'tenant' && <SiteFooter />}
           </ScrollView>
         ) : (
           <View style={{ flex: 1 }}>{content}</View>
@@ -603,24 +640,24 @@ export function Screen({
   );
 }
 
-export function BrandMark({ compact = false }: { compact?: boolean }) {
+function RenterToolbar({ title, home }: { title?: string; home: boolean }) {
+  const router = useRouter();
+  const { user } = useAuth();
+  const { unread } = useNotifications();
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-      <Image
-        accessibilityLabel="FindNearPG"
-        source={require('../assets/favicon.png')}
-        style={{ width: compact ? 29 : 34, height: compact ? 29 : 34 }}
-      />
-      <Text
-        style={{
-          fontFamily: fonts.display,
-          fontSize: compact ? 19 : 23,
-          letterSpacing: -0.9,
-          color: colors.heading,
-        }}
+    <View style={styles.renterBar}>
+      <View style={{ flex: 1 }}>
+        {home ? <BrandMark compact /> : <AppText variant="title" accessibilityRole="header">{title}</AppText>}
+      </View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={unread ? `Notifications, ${unread} unread` : 'Notifications'}
+        onPress={() => router.push(user ? '/notifications' : signInPath('/notifications'))}
+        style={({ pressed }) => [styles.bell, pressed && { backgroundColor: colors.accentSoft }]}
       >
-        FindNear<Text style={{ color: colors.accent }}>PG</Text>
-      </Text>
+        <Bell size={21} color={colors.heading} />
+        {unread > 0 && <View style={styles.unread} />}
+      </Pressable>
     </View>
   );
 }
@@ -637,7 +674,6 @@ function Header({ desktop }: { desktop: boolean }) {
   const pathname = usePathname();
   const router = useRouter();
   const { width } = useWindowDimensions();
-  const owner = user?.role === 'owner';
   return (
     <View
       style={{ backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border }}
@@ -695,20 +731,27 @@ function Header({ desktop }: { desktop: boolean }) {
           </View>
         )}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: width > 1024 ? 22 : 10 }}>
-          <Pressable
+          {pathname === '/' && portal === 'tenant' && (
+            <Pressable accessibilityRole="button" accessibilityLabel="Mobile apps for Android and iOS"
+              onPress={() => {
+                const section = document.getElementById('mobile-apps');
+                section?.focus({ preventScroll: true });
+                section?.scrollIntoView({ block: 'center' });
+              }}
+              style={{ minWidth: 44, minHeight: 44, flexDirection: 'row', alignItems: 'center',
+                justifyContent: 'center', gap: 5 }}>
+              <Smartphone size={18} color={colors.heading} />
+              {width >= 380 && <AppText variant="small" bold>{width < 500 ? 'Apps' : 'Mobile apps'}</AppText>}
+            </Pressable>
+          )}
+          {portal === 'tenant' && <Pressable
             accessibilityRole="button"
-            onPress={() =>
-              router.push(
-                owner ? '/owner' : user?.role === 'admin' ? '/admin' : '/auth/sign-up?role=owner',
-              )
-            }
+            onPress={openOwnerSite}
             style={{ alignItems: 'center', flexDirection: 'row', gap: 6, minHeight: 44 }}
           >
             {width > 355 && <Building2 size={17} color={colors.accent} />}
-            <AppText bold accent variant="small">
-              {owner ? 'Dashboard' : user?.role === 'admin' ? 'Moderation' : 'List your PG'}
-            </AppText>
-          </Pressable>
+            <AppText bold accent variant="small">List your PG</AppText>
+          </Pressable>}
           {desktop && (
             <Button
               variant="secondary"
@@ -725,7 +768,7 @@ function Header({ desktop }: { desktop: boolean }) {
 }
 
 export function Divider() {
-  return <View style={{ height: 1, backgroundColor: colors.border, marginVertical: space.lg }} />;
+  return <View style={{ height: 1, backgroundColor: colors.border, marginVertical: nativeRole === 'tenant' ? space.xs : space.lg }} />;
 }
 
 export function Skeleton({
@@ -764,19 +807,32 @@ export function Skeleton({
   );
 }
 
-export function LoadingList({ rows = 3 }: { rows?: number }) {
+export function LoadingList({ rows = 3, label = 'Loading listings', layout = 'listing' }: {
+  rows?: number;
+  label?: string;
+  layout?: 'listing' | 'rows' | 'form' | 'summary';
+}) {
   return (
     <View
       accessibilityRole="progressbar"
-      accessibilityLabel="Loading listings"
+      accessibilityLabel={label}
+      accessibilityState={{ busy: true }}
       style={{ gap: space.sm }}
     >
-      <Text style={{ color: colors.muted, fontSize: 13 }}>Loading PGs…</Text>
+      {layout === 'summary' && (
+        <View style={{ flexDirection: 'row', gap: space.sm, flexWrap: 'wrap' }}>
+          {[0, 1, 2, 3].map(index => (
+            <View key={index} style={{ flexBasis: 132, flexGrow: 1 }}>
+              <Skeleton height={88} radius={radii.md} />
+            </View>
+          ))}
+        </View>
+      )}
       {Array.from({ length: rows }).map((_, index) => (
         <Card key={index} style={{ gap: 12 }}>
-          <Skeleton height={112} radius={radii.sm} />
+          {layout === 'listing' && <Skeleton height={112} radius={radii.sm} />}
           <Skeleton height={18} width="70%" />
-          <Skeleton height={14} width="45%" />
+          {layout === 'form' ? <Skeleton height={48} radius={radii.sm} /> : <Skeleton height={14} width="45%" />}
         </Card>
       ))}
     </View>
@@ -851,6 +907,15 @@ export function SectionHeading({
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.bg },
+  renterBar: {
+    flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 56,
+    paddingLeft: space.md, paddingRight: space.sm, width: '100%', maxWidth: layout.maxWidth, alignSelf: 'center',
+  },
+  bell: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: radii.pill },
+  unread: {
+    width: 11, height: 11, position: 'absolute', top: 8, right: 10, borderRadius: 6,
+    backgroundColor: colors.accent, borderWidth: 2, borderColor: colors.bg,
+  },
   scrollContent: { paddingBottom: space.xxxl, flexGrow: 1 },
   content: {
     width: '100%',

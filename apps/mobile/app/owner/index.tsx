@@ -1,7 +1,9 @@
 import { SignOutButton } from '../../src/SignOutButton';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { workspace } from '../../src/portal';
+import { OwnerDesk } from '../../src/owner/OwnerDesk';
 import type { Booking, PropertyStatus } from '@findnearpg/shared';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { View } from 'react-native';
 import { endpoints, errorMessage } from '../../src/api';
 import { useAuth, signInPath } from '../../src/auth';
@@ -35,31 +37,37 @@ const PROPERTY_TONE: Record<PropertyStatus, 'success' | 'warning' | 'danger' | '
 export default function OwnerDashboardScreen() {
   const { desktop } = useLayoutWidth();
   const router = useRouter();
+  const { view } = useLocalSearchParams<{ view?: string }>();
+  const section = view && ['visits', 'listings', 'reviews'].includes(view) ? view : null;
+  const loadingLabel = section ? 'Loading ' + section : 'Loading owner dashboard';
   const { user, token, ready } = useAuth();
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
   const [notes, setNotes] = useState<Record<string, string>>({});
 
   const { data, loading, error, reload } = useQuery(
     async (signal) => {
       if (!token || user?.role !== 'owner') {
-        return { profile: null, dashboard: null, properties: [], reviews: [] };
+        return { ownerId: null, section, profile: null, dashboard: null, properties: [], reviews: [], visits: undefined };
       }
-      const [profile, dashboard, properties, reviews] = await Promise.all([
+      const [profile, dashboard, properties, reviews, visits] = await Promise.all([
         endpoints.ownerProfile(token, signal),
-        endpoints.ownerDashboard(token, signal),
-        endpoints.ownerProperties(token, signal),
-        endpoints.ownerReviews(token, signal),
+        !section ? endpoints.ownerDashboard(token, signal) : null,
+        !section || section === 'listings' ? endpoints.ownerProperties(token, signal) : { items: [] },
+        !section || section === 'reviews' ? endpoints.ownerReviews(token, signal) : { items: [] },
+        section === 'visits' ? endpoints.ownerBookings(token, signal) : null,
       ]);
-      return { ...profile, dashboard, properties: properties.items, reviews: reviews.items };
+      return { ownerId: user.id, section, ...profile, dashboard, properties: properties.items, reviews: reviews.items, visits: visits?.items };
     },
-    [token, ready, user?.role],
+    [token, ready, user?.role, user?.id, section],
   );
 
+  const pulled = useRef(new WeakSet<object>());
   if (!ready) {
     return (
       <Screen title="Owner dashboard">
-        <LoadingList rows={2} />
+        <LoadingList layout={section ? 'rows' : 'summary'} label={loadingLabel} rows={2} />
       </Screen>
     );
   }
@@ -98,10 +106,11 @@ export default function OwnerDashboardScreen() {
     );
   }
 
-  if (loading) {
+  const current = data?.ownerId === user.id && data.section === section;
+  if (!error && (!current || (loading && !pulled.current.has(data)))) {
     return (
       <Screen title="Owner dashboard" back>
-        <LoadingList rows={2} />
+        <LoadingList layout={section ? 'rows' : 'summary'} label={loadingLabel} rows={2} />
       </Screen>
     );
   }
@@ -116,11 +125,13 @@ export default function OwnerDashboardScreen() {
 
   const profile = data?.profile ?? null;
   const counts = data?.dashboard?.counts;
-  const requests = data?.dashboard?.recentRequests ?? [];
+  const allRequests = data?.visits ?? data?.dashboard?.recentRequests ?? [];
+  const requests = !workspace && !section ? allRequests.filter(r => r.status === 'requested' || r.status === 'accepted').slice(0, 3) : allRequests;
   const properties = data?.properties ?? [];
   const reviews = data?.reviews ?? [];
 
   const decide = async (booking: Booking, action: 'accept' | 'decline') => {
+    setFailed(false);
     if (!token) return;
     setBusy(booking.id);
     setNotice(null);
@@ -129,7 +140,7 @@ export default function OwnerDashboardScreen() {
         token,
         booking.id,
         action,
-        action === 'decline' ? notes[booking.id]?.trim() || undefined : undefined,
+        notes[booking.id]?.trim() || undefined,
       );
       setNotice(
         action === 'accept'
@@ -139,6 +150,7 @@ export default function OwnerDashboardScreen() {
       setNotes((prev) => ({ ...prev, [booking.id]: '' }));
       reload();
     } catch (caught) {
+      setFailed(true);
       setNotice(errorMessage(caught));
     } finally {
       setBusy(null);
@@ -146,6 +158,7 @@ export default function OwnerDashboardScreen() {
   };
 
   const complete = async (booking: Booking) => {
+    setFailed(false);
     if (!token) return;
     setBusy(booking.id);
     setNotice(null);
@@ -154,6 +167,7 @@ export default function OwnerDashboardScreen() {
       setNotice('Visit marked complete. The renter can now review this PG.');
       reload();
     } catch (caught) {
+      setFailed(true);
       setNotice(errorMessage(caught));
     } finally {
       setBusy(null);
@@ -161,6 +175,7 @@ export default function OwnerDashboardScreen() {
   };
 
   const submitForReview = async (id: string) => {
+    setFailed(false);
     if (!token) return;
     setBusy(id);
     setNotice(null);
@@ -169,6 +184,7 @@ export default function OwnerDashboardScreen() {
       setNotice('Listing sent for moderation. It appears in search once an admin approves it.');
       reload();
     } catch (caught) {
+      setFailed(true);
       setNotice(errorMessage(caught));
     } finally {
       setBusy(null);
@@ -176,6 +192,7 @@ export default function OwnerDashboardScreen() {
   };
 
   const archive = async (id: string) => {
+    setFailed(false);
     if (!token) return;
     setBusy(id);
     setNotice(null);
@@ -184,21 +201,39 @@ export default function OwnerDashboardScreen() {
       setNotice('Listing archived. It no longer appears in search.');
       reload();
     } catch (caught) {
+      setFailed(true);
       setNotice(errorMessage(caught));
     } finally {
       setBusy(null);
     }
   };
 
+  if (workspace) {
+    return (
+      <Screen key={section} wide title="Owner dashboard" testID="owner-screen">
+        {notice && <Notice tone={failed ? 'danger' : 'success'}>{notice}</Notice>}
+        <OwnerDesk section={section} profile={profile} counts={counts} properties={properties}
+          requests={requests} reviews={reviews} busy={busy} notes={notes}
+          changeNote={(id, note) => setNotes(prev => ({ ...prev, [id]: note }))}
+          decide={decide} complete={complete} submit={submitForReview} archive={archive} />
+      </Screen>
+    );
+  }
+
   return (
-    <Screen wide title="Owner dashboard" back testID="owner-screen">
+    <Screen key={section} wide onRefresh={busy ? undefined : () => {
+        if (loading) return;
+        if (data) pulled.current.add(data);
+        reload();
+      }}
+      refreshing={loading} title={section === 'reviews' ? 'Renter reviews' : undefined} back={section === 'reviews'} testID="owner-screen">
       <View style={{ gap: 4, paddingTop: space.xs }}>
-        <AppText variant="eyebrow">Owner workspace</AppText>
+
         <AppText variant="display" accessibilityRole="header" style={{ fontSize: 32, lineHeight: 39 }}>
-          {profile?.businessName || user.fullName}
+          {section === 'listings' ? 'My listings' : section === 'visits' ? 'Visits' : section === 'reviews' ? 'Reviews' : profile?.businessName || user.fullName}
         </AppText>
         <AppText muted>
-          {profile
+          {profile?.area
             ? `${profile.area}, ${profile.city} · ${ownerLabel(profile.verificationStatus)}`
             : 'Add your PG details and verification information to start listing.'}
         </AppText>
@@ -206,7 +241,7 @@ export default function OwnerDashboardScreen() {
 
       {notice ? <Notice tone="info">{notice}</Notice> : null}
 
-      {!profile || profile.verificationStatus === 'draft' ? (
+      {!section && (!profile || profile.verificationStatus === 'draft' ? (
         <Card style={{ gap: space.sm, padding: space.lg }}>
           <AppText variant="subtitle">Step 1 · Verify your ownership</AppText>
           <AppText muted>
@@ -239,9 +274,9 @@ export default function OwnerDashboardScreen() {
           Approved {longDate(profile.verifiedAt)}. Your contact details are visible on published
           listings.
         </Notice>
-      )}
+      ))}
 
-      {counts ? (
+      {counts && !section ? (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
           {[
             { label: 'Live listings', value: counts.live, hint: 'Approved and visible in search' },
@@ -276,8 +311,12 @@ export default function OwnerDashboardScreen() {
         </View>
       ) : null}
 
-      <View style={{ flexDirection: desktop ? 'row' : 'column', gap: space.lg }}>
-        <View style={{ gap: space.sm, flex: desktop ? 1 : undefined }}>
+      {!section && <View style={{ gap: 10 }}>
+        <Button label="New listing" onPress={() => router.push('/owner/create')} />
+        <Button variant="secondary" label={counts?.rating ? 'Renter reviews · ' + counts.rating + '/5' : 'Renter reviews'} onPress={() => router.push('/owner?view=reviews')} />
+      </View>}
+      {section !== 'reviews' && <View style={{ flexDirection: desktop ? 'row' : 'column', gap: space.lg }}>
+        {(!section || section === 'visits') && <View style={{ gap: space.sm, flex: desktop ? 1 : undefined }}>
           <SectionHeading
             title="Visit requests"
             description="Accept, decline or mark a visit complete. Renters see the result immediately."
@@ -322,8 +361,8 @@ export default function OwnerDashboardScreen() {
                   <View style={{ gap: space.sm }}>
                     <Field
                       label="Note for this request"
-                      hint="Optional. Included when you decline."
-                      placeholder="Visit slots are full this week…"
+                      hint="Optional. Sent to the renter when you accept or decline."
+                      placeholder="Add meeting instructions or explain your decision…"
                       value={notes[booking.id] ?? ''}
                       onChangeText={(value) => setNotes((prev) => ({ ...prev, [booking.id]: value }))}
                       multiline
@@ -358,9 +397,9 @@ export default function OwnerDashboardScreen() {
               </Card>
             ))
           )}
-        </View>
+        </View>}
 
-        <View style={{ gap: space.sm, flex: desktop ? 1 : undefined }}>
+        {section === 'listings' && <View style={{ gap: space.sm, flex: desktop ? 1 : undefined }}>
           <SectionHeading
             title="Your listings"
             description="New listings and edits go through moderation before renters see them."
@@ -420,7 +459,7 @@ export default function OwnerDashboardScreen() {
                     />
                   ) : null}
                   <Button
-                    label={property.status === 'approved' ? 'View public page' : 'Preview listing'}
+                    label={!workspace && property.status === 'approved' ? 'View public page' : 'Preview listing'}
                     size="small"
                     variant="secondary"
                     onPress={() => router.push(`/listing/${property.id}`)}
@@ -429,9 +468,9 @@ export default function OwnerDashboardScreen() {
               </Card>
             ))
           )}
-        </View>
-      </View>
-      <View style={{ gap: space.sm }}>
+        </View>}
+      </View>}
+      {section === 'reviews' && <View style={{ gap: space.sm }}>
         <SectionHeading
           title="Recent reviews"
           description="Only renters whose visit you marked complete can review this PG."
@@ -442,7 +481,7 @@ export default function OwnerDashboardScreen() {
             body="Complete a visit from Visit requests and the renter can publish a review here."
           />
         ) : (
-          reviews.slice(0, 5).map((review) => (
+          (section ? reviews : reviews.slice(0, 5)).map((review) => (
             <Card key={review.id} style={{ gap: 4 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <AppText bold style={{ flex: 1 }}>
@@ -457,9 +496,9 @@ export default function OwnerDashboardScreen() {
             </Card>
           ))
         )}
-      </View>
+      </View>}
 
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingTop: space.sm }}>
+      {!section && <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingTop: space.sm }}>
         <Button
           label={counts && counts.unread > 0 ? `Notifications · ${counts.unread} new` : 'Notifications'}
           variant="secondary"
@@ -479,7 +518,7 @@ export default function OwnerDashboardScreen() {
           onPress={() => router.push('/owner/plan')}
         />
         <SignOutButton variant="ghost" size="small" />
-      </View>
+      </View>}
     </Screen>
   );
 }

@@ -1,0 +1,21 @@
+# Include inside the http block on a dedicated host. Replace the certificate paths
+# and all three domain names together. The certificate must cover all three names.
+server {
+    listen 443 ssl;
+    server_name findnearpg.com owner.findnearpg.com admin.findnearpg.com;
+    ssl_certificate /etc/nginx/tls/findnearpg/fullchain.pem;
+    ssl_certificate_key /etc/nginx/tls/findnearpg/privkey.pem;
+
+    client_max_body_size 6m;
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Host "";
+        proxy_set_header Forwarded "";
+        proxy_set_header Connection "";
+        proxy_cache off;
+    }
+}

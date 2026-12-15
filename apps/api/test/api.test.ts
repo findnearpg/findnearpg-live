@@ -6,7 +6,9 @@ import { promisify } from 'node:util';
 import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
-import { hashPassword } from '../src/auth.js';
+import { createNodePhotoServices } from '../src/node-photo-services.js';
+import { notifyDevice } from '../src/push.js';
+import { hashPassword, hashSecret } from '../src/auth.js';
 import { adminQuery, appPool, closePool, verifyDatabaseBoundaries, withUser } from '../src/db.js';
 import { config } from '../src/config.js';
 import { cleanupRateLimitBuckets, PostgresRateLimitStore } from '../src/rate-limit-store.js';
@@ -55,6 +57,9 @@ async function call(
   if (options.token) headers.authorization = `Bearer ${options.token}`;
   if (options.body && !headers['content-type']) headers['content-type'] = 'application/json';
   const response = await app.inject({
+    // Give portal fixtures a separate loopback client so they do not consume
+    // the native suite's per-IP authentication quota.
+    remoteAddress: headers['x-findnearpg-client'] ? '127.0.0.2' : '127.0.0.1',
     method: options.method ?? 'GET',
     url: path,
     headers,
@@ -148,6 +153,7 @@ async function createListing(
       title,
       description:
         'A freshly painted room close to the metro with filtered water, daily cleaning and a small terrace.',
+      pin: { lat: 12.935, lng: 77.622 },
       address: '12, 4th Cross, Koramangala',
       city: 'Bengaluru',
       area: 'Koramangala',
@@ -184,7 +190,8 @@ beforeAll(async () => {
      values ($1, 'Ops Operator', 'admin', $2, now())`,
     [EMAIL.admin, await hashPassword(PASSWORD)],
   );
-  app = buildApp();
+  await mkdir(config.uploadDir, { recursive: true });
+  app = buildApp(createNodePhotoServices(config.uploadDir));
   await app.ready();
   const signin = await call('/api/auth/signin', {
     method: 'POST',
@@ -213,6 +220,48 @@ describe('database setup', () => {
       from pg_roles where rolname = current_user
     `);
     expect(rows[0]).toEqual({ member: true, is_superuser: false, bypass_rls: false });
+  });
+
+  it('denies temporary DDL for the login and request role while permitting normal reads', async () => {
+    const client = await appPool.connect();
+    try {
+      for (const switchRole of [false, true]) {
+        await client.query('begin');
+        try {
+          if (switchRole) await client.query('set local role findnearpg_api');
+          await client.query('select id from properties limit 0');
+          await expect(client.query('create temporary table denied_temp_probe(id int)'))
+            .rejects.toMatchObject({ code: '42501' });
+        } finally {
+          await client.query('rollback');
+        }
+      }
+    } finally {
+      client.release();
+    }
+    expect((await call('/api/health')).status).toBe(200);
+  });
+
+  it('refuses startup when the runtime group regains TEMP, then recovers after revocation', async () => {
+    await adminQuery('grant temporary on database findnearpg_test to findnearpg_runtime');
+    try {
+      await expect(verifyDatabaseBoundaries()).rejects.toThrow('not restricted');
+    } finally {
+      await adminQuery('revoke temporary on database findnearpg_test from findnearpg_runtime');
+    }
+    await verifyDatabaseBoundaries();
+  });
+
+  it('indexes linked deletion jobs without retaining null user IDs in the index', async () => {
+    const rows = await adminQuery(`
+      select i.indisvalid and i.indisready as ready,
+        pg_get_indexdef(i.indexrelid, 1, true) as first_key,
+        pg_get_expr(i.indpred, i.indrelid) as predicate
+      from pg_index i
+      where i.indrelid = 'account_deletion_jobs'::regclass
+        and i.indexrelid = 'account_deletion_jobs_user_idx'::regclass
+    `);
+    expect(rows).toEqual([{ ready: true, first_key: 'user_id', predicate: '(user_id IS NOT NULL)' }]);
   });
 
   it('shares fixed-window counters across separate rate-limit store instances', async () => {
@@ -456,6 +505,18 @@ describe('ownership and moderation', () => {
     ).listing;
     expect(detail.owner.verificationStatus).toBe('approved');
     expect(detail.rooms).toHaveLength(3);
+    expect(detail).not.toHaveProperty('pin');
+    const map = await call('/api/search?city=Bengaluru&map=1');
+    expect(map.status).toBe(200);
+    expect(map.body).toMatchObject({ zones: [{ count: 1, rent: null, beds: null }] });
+    const cell = (map.body as { zones: { id: string }[] }).zones[0]!.id;
+    for (const suffix of ['', '&radius=2']) {
+      const scoped = await call('/api/search?city=Bengaluru&cell=' + cell + suffix);
+      expect(scoped.body).toMatchObject({ total: 1, items: [{ id: state.listingId, cell }] });
+      expect(JSON.stringify(scoped.body)).not.toContain('12.935');
+    }
+    expect((await call('/api/search?radius=2')).status).toBe(400);
+    expect((await call('/api/search?cell=88fffffffffffff')).status).toBe(400);
     state.roomA1 = detail.rooms.find((room) => room.name === 'Single room')?.id;
     state.roomA2 = detail.rooms.find((room) => room.name === 'Triple sharing')?.id;
     expect(state.roomA1).toBeTruthy();
@@ -593,6 +654,23 @@ describe('guest search', () => {
     expect(cheap.status).toBe(200);
     expect((cheap.body as { items: unknown[] }).items).toHaveLength(1);
 
+    const single = await call('/api/search?city=Bengaluru&sharing=1&available=1');
+    expect(single.body).toMatchObject({ total: 1, items: [{ minRent: 13500 }] });
+    for (const criteria of ['sharing=1&maxRent=7000', 'available=1&maxRent=7000']) {
+      const result = await call('/api/search?city=Bengaluru&' + criteria);
+      expect(result.body).toMatchObject({ total: 0, items: [] });
+    }
+    expect((await call('/api/search?sharing=7')).status).toBe(400);
+    expect((await call('/api/search?available=false')).status).toBe(400);
+
+    const meals = await call('/api/search?city=Bengaluru&food=veg&amenities=WiFi,Geyser');
+    expect(meals.body).toMatchObject({ total: 1 });
+    for (const filter of ['food=none', 'amenities=WiFi,AC']) {
+      expect((await call('/api/search?city=Bengaluru&' + filter)).body).toMatchObject({ total: 0 });
+    }
+    expect((await call('/api/search?amenities=unknown')).status).toBe(400);
+    expect((await call('/api/search?food=unknown')).status).toBe(400);
+
     const badBudget = await call('/api/search?city=Bengaluru&maxRent=100');
     expect(badBudget.status).toBe(400);
 
@@ -613,6 +691,14 @@ describe('guest search', () => {
     const rents = (sorted.body as { items: { minRent: number }[] }).items.map((item) => item.minRent);
     expect([...rents].sort((a, b) => a - b)).toEqual(rents);
 
+    const places = await call('/api/locations?q=kora');
+    expect(places.body).toMatchObject({
+      items: expect.arrayContaining([expect.objectContaining({
+        city: 'Bengaluru', area: expect.stringMatching(/kora/i), listings: expect.any(Number),
+      })]),
+    });
+    expect((await call('/api/locations?q=%25')).body).toEqual({ items: [], hasMore: false });
+    expect((await call('/api/locations?page=0')).status).toBe(400);
     const cities = await call('/api/cities');
     expect((cities.body as { items: { city: string }[] }).items[0]?.city).toBe('Bengaluru');
   });
@@ -1200,7 +1286,7 @@ describe('release regressions', () => {
     expect(signup.status).toBe(200);
     const second = await call('/api/auth/signup', {
       method: 'POST',
-      body: { ...input, role: 'owner', fullName: 'Unexpected' },
+      body: { ...input, fullName: 'Unexpected' },
     });
     expect(second.status).toBe(429);
     const code = await latestOtp(email);
@@ -1230,8 +1316,54 @@ describe('release regressions', () => {
     expect(r.status).toBe(429);
   });
 
+  it('isolates installed app logins, bearer tokens, web cookies and device alerts', async () => {
+    const tenant = { 'x-findnearpg-client': 'app-tenant' };
+    const owner = { 'x-findnearpg-client': 'app-owner' };
+    const login = (headers: Record<string, string>, email: string) =>
+      call('/api/auth/signin', { method: 'POST', headers, body: { email, password: PASSWORD } });
+    expect((await login(tenant, EMAIL.ownerB)).status).toBe(403);
+    expect((await login(owner, EMAIL.tenant)).status).toBe(403);
+    expect((await login(owner, EMAIL.admin)).status).toBe(403);
+    const signed = await login(owner, EMAIL.ownerB);
+    expect(signed.status).toBe(200);
+    expect(signed.headers['set-cookie']).toBeUndefined();
+    const { token } = signed.body as { token: string };
+    expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect((await call('/api/auth/me', { token, headers: owner })).status).toBe(200);
+    expect((await call('/api/auth/me', { token, headers: tenant })).status).toBe(401);
+    expect((await call('/api/auth/me', { token })).status).toBe(401);
+    expect((await call('/api/me/shortlist', { token, headers: owner })).status).toBe(403);
+    expect((await call('/api/auth/me', { headers: {
+      host: 'owner.localhost:3000', 'x-findnearpg-client': 'web', cookie: 'fnpg_owner=' + token,
+    } })).status).toBe(401);
+    expect((await call('/api/auth/signup', { method: 'POST', headers: tenant,
+      body: { email: 'wrong-app@example.com', fullName: 'New Owner', role: 'owner', password: PASSWORD },
+    })).status).toBe(403);
+    const dir = await mkdtemp(path.join(tmpdir(), 'fnpg-push-'));
+    const file = path.join(dir, 'test.json');
+    const digest = hashSecret('app:owner:' + token);
+    const address = 'ExpoPushToken[test-fixture]';
+    await writeFile(file, JSON.stringify({ address, digest, since: new Date(0).toISOString() }));
+    const sent: string[] = [];
+    const deliver = async (value: string) => { sent.push(value); return true; };
+    try {
+      await adminQuery(`insert into notifications(user_id, kind, title, body)
+        select user_id, 'test_alert', 'Test', 'Private fixture' from auth_sessions where token_hash = $1`, [digest]);
+      await notifyDevice(file, deliver);
+      await notifyDevice(file, deliver);
+      expect(sent).toEqual([address]);
+      expect((await call('/api/auth/logout', { method: 'POST', token, headers: owner })).status).toBe(200);
+      await notifyDevice(file, deliver);
+      await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' });
+      expect((await call('/api/auth/me', { token, headers: owner })).status).toBe(401);
+    } finally {
+      await adminQuery("delete from notifications where kind = 'test_alert'");
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('protects browser sessions with HttpOnly cookies and explicit browser requests', async () => {
-    const headers = { 'x-findnearpg-client': 'web' };
+    const headers = { 'x-findnearpg-client': 'web', host: 'admin.localhost:3000', origin: 'http://admin.localhost:3000' };
     const signed = await app.inject({
       method: 'POST',
       url: '/api/auth/signin',
@@ -1242,11 +1374,48 @@ describe('release regressions', () => {
     const raw = String(signed.headers['set-cookie']);
     expect(raw).toContain('HttpOnly');
     expect(raw).toContain('SameSite=Strict');
+    expect(raw).toMatch(/^fnpg_admin=/);
+    expect(raw).not.toMatch(/domain=/i);
     const cookie = raw.split(';')[0]!;
     expect((await call('/api/admin/stats', { headers: { cookie } })).status).toBe(401);
     expect((await call('/api/admin/stats', { headers: { cookie, ...headers } })).status).toBe(200);
+    expect((await call('/api/owner/dashboard', { headers: { cookie, ...headers } })).status).toBe(403);
+    expect((await call('/api/me/shortlist', { headers: { cookie, ...headers } })).status).toBe(403);
+    const renter = { host: 'localhost:3000', origin: 'http://localhost:3000', 'x-findnearpg-client': 'web' };
+    expect((await call('/api/auth/me', { headers: { ...renter, cookie: cookie.replace('fnpg_admin', 'fnpg_tenant') } })).status).toBe(401);
+    expect((await call('/api/auth/me', { token: cookie.split('=')[1] })).status).toBe(401);
+    expect((await call('/api/auth/logout', { method: 'POST', headers: { ...headers, cookie, origin: renter.origin } })).status).toBe(403);
+    expect((await call('/api/auth/me', { headers: { ...headers, cookie } })).status).toBe(200);
     await call('/api/auth/logout', { method: 'POST', headers: { cookie, ...headers } });
     expect((await call('/api/auth/me', { headers: { cookie, ...headers } })).status).toBe(401);
+  });
+
+  it('keeps credentials, registration and reset codes on the intended site', async () => {
+    const owner = { host: 'owner.localhost:3000', origin: 'http://owner.localhost:3000', 'x-findnearpg-client': 'web' };
+    const renter = { host: 'localhost:3000', origin: 'http://localhost:3000', 'x-findnearpg-client': 'web' };
+    const admin = { host: 'admin.localhost:3000', origin: 'http://admin.localhost:3000', 'x-findnearpg-client': 'web' };
+    const email = 'portal-owner@example.test';
+    const body = { email, role: 'owner', fullName: 'Portal Owner', password: PASSWORD };
+    const post = (path: string, headers: Record<string, string>, body: unknown) =>
+      call('/api/auth/' + path, { method: 'POST', headers, body });
+    for (const headers of [admin, renter, { ...owner, host: 'unknown.example' }]) {
+      expect((await post('signup', headers, body)).status).toBe(403);
+    }
+    expect((await post('signup', owner, body)).status).toBe(200);
+    expect((await post('signup', renter, { ...body, role: 'tenant' })).status).toBe(409);
+    const verify = { email, code: await latestOtp(email) };
+    expect((await post('otp/verify', renter, verify)).status).toBe(400);
+    expect((await post('otp/verify', owner, verify)).status).toBe(200);
+    const wrong = await post('signin', renter, { email, password: PASSWORD });
+    expect(wrong.status).toBe(403);
+    expect(wrong.headers['set-cookie']).toBeUndefined();
+    const reset = { email, purpose: 'password_reset' };
+    expect((await post('otp/request', admin, reset)).status).toBe(200);
+    expect(await latestOtp(email)).toBe(verify.code);
+    expect((await post('otp/request', owner, reset)).status).toBe(200);
+    const recovery = { email, code: await latestOtp(email), password: 'ChangedPassword456!' };
+    expect((await post('recover', renter, recovery)).status).toBe(400);
+    expect((await post('recover', owner, recovery)).status).toBe(200);
   });
 
   it('reports malformed requests without leaking SQL details', async () => {
@@ -1268,8 +1437,20 @@ describe('release regressions', () => {
       body: { email: EMAIL.ownerA, password: 'NewBrightRoom456!' },
     });
     const token = (signin.body as { token: string }).token;
+    const propertyPath = '/api/owner/properties/' + state.listingId;
+    expect((await call(propertyPath, { token })).body).toMatchObject({
+      listing: { pin: { lat: 12.935, lng: 77.622 } },
+    });
+    expect((await call(propertyPath, {
+      method: 'PATCH', token, body: { pin: { lat: 99, lng: 1 } },
+    })).status).toBe(400);
     const original = await call('/api/listings/' + state.listingId);
     const before = (original.body as { listing: { amenities: string[] } }).listing;
+    const moved = await call(propertyPath, {
+      method: 'PATCH', token, body: { pin: { lat: 12.99, lng: 77.61 } },
+    });
+    expect(moved.body).toMatchObject({ listing: { status: 'pending' } });
+    expect((await call('/api/search?map=1&city=Bengaluru')).body).toMatchObject({ zones: [] });
     const edit = await call('/api/owner/properties/' + state.listingId, {
       method: 'PATCH',
       token,

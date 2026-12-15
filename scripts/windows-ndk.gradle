@@ -8,6 +8,15 @@ if (System.getProperty('os.name').startsWith('Windows')) {
                 project.extensions.getByName('androidComponents').finalizeDsl { android ->
                     // React Native supplies the app CMake path after this callback.
                     if (pluginId == 'com.android.application' || android.externalNativeBuild.cmake.path != null) {
+                        // AGP invokes Ninja directly. Honor the same per-build limit
+                        // as cmake --build on Windows machines with limited RAM.
+                        def jobs = System.getenv('CMAKE_BUILD_PARALLEL_LEVEL')
+                        if (jobs != null && jobs ==~ /[1-9][0-9]*/) {
+                            android.defaultConfig.externalNativeBuild.cmake.arguments.addAll([
+                                "-DCMAKE_JOB_POOLS=fnpg_compile=${jobs}".toString(),
+                                '-DCMAKE_JOB_POOL_COMPILE=fnpg_compile'
+                            ])
+                        }
                         android.defaultConfig.externalNativeBuild.cmake.arguments.add(
                             '-DCMAKE_SHARED_LINKER_FLAGS=--driver-mode=g++'
                         )

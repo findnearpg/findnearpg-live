@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import type { ReactNode } from 'react';
 import { endpoints } from './api';
 import { useAuth } from './auth';
+import { usePushInbox } from './usePushInbox';
 
 type NotificationsContextValue = {
   unread: number;
@@ -35,6 +36,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     void refresh();
   }, [ready, refresh]);
 
+  usePushInbox(refresh);
   const value = useMemo(() => ({ unread, refresh }), [unread, refresh]);
 
   return <NotificationsContext.Provider value={value}>{children}</NotificationsContext.Provider>;

@@ -33,3 +33,5 @@ export { default as Phone } from 'lucide-react-native/icons/phone';
 export { default as ImageOff } from 'lucide-react-native/icons/image-off';
 export { default as TriangleAlert } from 'lucide-react-native/icons/triangle-alert';
 export { default as Menu } from 'lucide-react-native/icons/menu';
+export { default as Clock } from 'lucide-react-native/icons/clock';
+export { default as Download } from 'lucide-react-native/icons/download';

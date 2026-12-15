@@ -4,7 +4,9 @@ import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { endpoints, errorMessage } from '../../src/api';
 import { useAuth, signInPath } from '../../src/auth';
-import { ownerLabel } from '../../src/format';
+import { workspace } from '../../src/portal';
+import { Status } from '../../src/owner/OwnerDesk';
+import { longDate, ownerLabel } from '../../src/format';
 import { useQuery } from '../../src/hooks';
 import { space } from '../../src/theme';
 import { AppText, Badge, Button, Card, Field, LoadingList, Notice, Screen } from '../../src/ui';
@@ -19,6 +21,7 @@ export default function OwnerVerificationScreen() {
     [token, ready],
   );
 
+  const [editing, setEditing] = useState(false);
   const [businessName, setBusinessName] = useState('');
   const [contactPhone, setContactPhone] = useState('');
   const [whatsapp, setWhatsapp] = useState('');
@@ -73,14 +76,29 @@ export default function OwnerVerificationScreen() {
         const key = issue.path[0];
         if (typeof key === 'string' && !fieldErrors[key]) fieldErrors[key] = issue.message;
       }
+      if (fieldErrors.city) fieldErrors.city = 'Enter a city with 3 to 60 characters.';
+      if (fieldErrors.area) fieldErrors.area = area.trim().length < 3
+        ? 'Enter at least 3 characters for the locality.' : 'Use up to 80 characters for the locality.';
+      if (fieldErrors.documents) fieldErrors.documents = documents.length
+        ? 'Use 4 to 120 characters per proof reference.' : 'Enter an ID or property proof reference.';
       setErrors(fieldErrors);
+      if (workspace) {
+        setFormError('Check the highlighted fields before submitting.');
+        requestAnimationFrame(() => {
+          const invalid = document.querySelector<HTMLElement>('.op-page [aria-invalid="true"]');
+          invalid?.focus();
+          invalid?.scrollIntoView({ block: 'center' });
+        });
+      }
       return;
     }
     setErrors({});
     setBusy(true);
     try {
       const result = await endpoints.requestVerification(token, parsed.data);
-      setNotice(
+      setEditing(false);
+      setNotice(workspace ? (data?.profile?.verificationStatus === 'approved'
+        ? 'Business details updated.' : 'Verification submitted. You’ll see the decision in Notifications.') :
         `Verification submitted. Status: ${ownerLabel(result.profile.verificationStatus)}. An admin reviews it before your contact details go live.`,
       );
       reload();
@@ -94,7 +112,7 @@ export default function OwnerVerificationScreen() {
   if (!ready) {
     return (
       <Screen title="Owner verification" back>
-        <LoadingList rows={1} />
+        <LoadingList layout="form" label="Loading verification details" rows={1} />
       </Screen>
     );
   }
@@ -122,7 +140,7 @@ export default function OwnerVerificationScreen() {
   if (loading) {
     return (
       <Screen title="Owner verification" back>
-        <LoadingList rows={1} />
+        <LoadingList layout="form" label="Loading verification details" rows={1} />
       </Screen>
     );
   }
@@ -139,10 +157,40 @@ export default function OwnerVerificationScreen() {
   }
 
   const profile = data?.profile;
+  const approved = profile?.verificationStatus === 'approved';
+  const submitted = approved || profile?.verificationStatus === 'pending';
+
+  if (workspace && profile && submitted && !editing) {
+    const date = approved ? profile.verifiedAt : profile.submittedAt;
+    return <Screen testID="owner-verification-screen">
+      <div><h1>Owner verification</h1><p className="op-sub">{approved
+        ? 'Your business is verified. Keep your contact information up to date.'
+        : 'Your details are under review. We’ll notify you when a decision is ready.'}</p></div>
+      {notice && <Notice tone="success">{notice}</Notice>}
+      <section className="op-panel op-box">
+        <div className="op-heading"><h2>{profile.businessName}</h2>
+          <Status tone={profile.verificationStatus} label={ownerLabel(profile.verificationStatus)} /></div>
+        <dl className="op-details">
+          <div><dt>Location</dt><dd>{profile.area}, {profile.city}</dd></div>
+          {date && <div><dt>{approved ? 'Verified on' : 'Submitted on'}</dt><dd>{longDate(date)}</dd></div>}
+          <div><dt>Contact phone</dt><dd>{profile.contactPhone}</dd></div>
+          <div><dt>WhatsApp</dt><dd>{profile.whatsapp || 'Same as contact phone'}</dd></div>
+          {profile.bio && <div><dt>About your PG</dt><dd>{profile.bio}</dd></div>}
+          <div><dt>Proofs provided</dt><dd>{data?.documents.map(doc => doc.docType === 'id_proof' ? 'ID proof' : 'Property proof').join(', ') || 'None'}</dd></div>
+        </dl>
+        <div className="op-actions">
+          <button className="op-btn secondary" onClick={() => { setEditing(true); setNotice(null); }}>Edit details</button>
+          <button className="op-link" onClick={() => router.push('/support')}>Get help</button>
+        </div>
+      </section>
+    </Screen>;
+  }
 
   return (
     <Screen title="Owner verification" back testID="owner-verification-screen">
-      <View style={{ gap: 4 }}>
+      {workspace ? <div><h1>{editing ? 'Edit business details' : 'Owner verification'}</h1>
+        <p className="op-sub">Add your business details and one proof reference. Renters can contact you after verification.</p>
+      </div> : <View style={{ gap: 4 }}>
         <AppText variant="eyebrow">Owner verification</AppText>
         <AppText variant="display" accessibilityRole="header" style={{ fontSize: 32, lineHeight: 39 }}>
           Tell us who runs this PG.
@@ -163,12 +211,16 @@ export default function OwnerVerificationScreen() {
             }
           />
         ) : null}
-      </View>
+      </View>}
+      {workspace && profile?.verificationStatus === 'rejected' && <Notice tone="warning" title="Changes requested">
+        {profile.rejectionReason || 'Check the information below and resubmit your details.'}
+      </Notice>}
 
       {notice ? <Notice tone="success">{notice}</Notice> : null}
       {formError ? <Notice tone="danger">{formError}</Notice> : null}
 
       <Card style={{ gap: space.md, padding: space.lg }}>
+        {workspace && <h2>1. Business details</h2>}
         <Field
           label="PG or business name"
           placeholder="Sri Lakshmi Residency"
@@ -238,10 +290,10 @@ export default function OwnerVerificationScreen() {
       </Card>
 
       <Card style={{ gap: space.md, padding: space.lg }}>
-        <AppText variant="subtitle">Proof references</AppText>
+        {workspace ? <h2>2. Proof references</h2> : <AppText variant="subtitle">Proof references</AppText>}
         <AppText muted style={{ fontSize: 13.5 }}>
-          Add at least one reference an admin can check. Use the last 4 digits or a document number;
-          never paste a full ID number or a photo.
+          Add at least one reference an admin can check. Use the last four digits of an ID or a
+          partial property reference. Keep full ID numbers and photos private.
         </AppText>
         <Field
           label="ID proof reference"
@@ -258,8 +310,13 @@ export default function OwnerVerificationScreen() {
         />
       </Card>
 
-      <Button label={busy ? 'Submitting…' : 'Submit for verification'} onPress={submit} loading={busy} />
-      <Button label="Back to dashboard" variant="ghost" onPress={() => router.replace('/owner')} />
+      <Button label={busy ? 'Submitting…' : workspace && approved ? 'Save changes' : 'Submit for verification'} onPress={submit} loading={busy} />
+      {workspace && editing ? <Button label="Cancel" variant="ghost" disabled={busy} onPress={() => {
+        setEditing(false);
+        setErrors({});
+        setFormError(null);
+        reload();
+      }} /> : <Button label="Back to dashboard" variant="ghost" onPress={() => router.replace('/owner')} />}
       <View style={{ height: space.sm }} />
     </Screen>
   );

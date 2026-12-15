@@ -7,20 +7,48 @@
  * not already running, then serves dist/ on PORT (default 3000).
  */
 import { createServer, request as httpRequest } from 'node:http';
-import { createReadStream, existsSync } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { createReadStream, existsSync, readFileSync } from 'node:fs';
+import { parseEnv } from 'node:util';
+import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { portalPage, publicPages, webPortals } from '../packages/shared/src/web-portals.mjs';
+import { discovery, renterHead } from './portal-pages.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
 const mobileDir = path.join(root, 'apps', 'mobile');
-for (const name of ['.env.local', '.env']) {
+const explicitDatabase = process.env.DATABASE_URL || process.env.APP_DATABASE_URL;
+const hosted = ['staging', 'production'].includes(process.env.APP_ENV);
+for (const name of hosted ? [] : ['.env.local', '.env']) {
   const file = path.join(root, name);
   if (existsSync(file)) process.loadEnvFile(file);
 }
 const distDir = path.join(mobileDir, 'dist');
+if (!['local', 'staging', 'production'].includes(process.env.APP_ENV)) {
+  throw new Error('Set APP_ENV for this web server.');
+}
+
+// A preview may use a migrated local copy without modifying either app login,
+// the shared dotenv files or the original uploads. Explicit test environments win.
+const localPreview = path.join(root, '.env.web.local');
+if (!explicitDatabase && process.env.APP_ENV === 'local' && existsSync(localPreview)) {
+  const { DATABASE_NAME, UPLOAD_DIR } = parseEnv(readFileSync(localPreview, 'utf8'));
+  if (!/^findnearpg_[a-z0-9_]+$/.test(DATABASE_NAME ?? '') || !UPLOAD_DIR || !path.isAbsolute(UPLOAD_DIR)) {
+    throw new Error('Check DATABASE_NAME and UPLOAD_DIR in .env.web.local');
+  }
+  for (const key of ['DATABASE_URL', 'APP_DATABASE_URL']) {
+    const url = new URL(process.env[key]);
+    if (!['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) || url.search || url.hash) {
+      throw new Error('A web preview copy requires two local Postgres URLs');
+    }
+    url.pathname = '/' + DATABASE_NAME;
+    process.env[key] = url.href;
+  }
+  process.env.UPLOAD_DIR = UPLOAD_DIR;
+  console.log('[web] selected local database copy ' + DATABASE_NAME);
+}
 
 function npmCliArgs(args) {
   if (!process.env.npm_execpath) {
@@ -31,6 +59,10 @@ function npmCliArgs(args) {
 
 const PORT = Number(process.env.PORT ?? 3000);
 const API_PORT = Number(process.env.API_PORT ?? 4000);
+const sites = webPortals(process.env.APP_ENV === 'local', PORT, process.env.WEB_DOMAIN);
+const only = process.env.WEB_PORTAL;
+const production = process.env.APP_ENV === 'production';
+if (only && !['tenant', 'owner', 'admin'].includes(only)) throw new Error('Invalid WEB_PORTAL');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -59,10 +91,13 @@ function buildWeb() {
     'APP_DATABASE_URL',
     'APP_DATABASE_PASSWORD',
     'SUPABASE_DB_PASSWORD',
+    'LOCAL_POSTGRES_DIR',
     'TEST_DATABASE_URL',
     'TEST_APP_DATABASE_URL',
     'AUTH_SECRET',
     'SMTP_URL',
+    'EXPO_ACCESS_TOKEN',
+    'PUSH_DEVICE_DIR',
   ]) {
     delete env[key];
   }
@@ -79,6 +114,32 @@ function buildWeb() {
     console.error('[web] expo export failed');
     process.exit(result.status ?? 1);
   }
+}
+
+// Opt in only for a dedicated development cluster. Never initialize or migrate it here.
+function startLocalPostgres() {
+  const dir = process.env.LOCAL_POSTGRES_DIR;
+  if (!dir || process.env.APP_ENV !== 'local') return;
+  const urls = [process.env.DATABASE_URL, process.env.APP_DATABASE_URL ?? process.env.DATABASE_URL];
+  const isLocal = (url) => URL.canParse(url) &&
+    ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(url).hostname);
+  if (!urls.every(isLocal)) return;
+  if (!path.isAbsolute(dir) || !existsSync(path.join(dir, 'data', 'PG_VERSION'))) {
+    throw new Error('LOCAL_POSTGRES_DIR must point to an initialized local PostgreSQL installation.');
+  }
+
+  const ctl = path.join(dir, 'bin', process.platform === 'win32' ? 'pg_ctl.exe' : 'pg_ctl');
+  const run = (...args) => spawnSync(ctl, ['-D', 'data', ...args], {
+    cwd: dir, stdio: 'ignore', windowsHide: true,
+  }).status;
+  const status = run('status');
+  if (status === 0) return;
+  if (status !== 3) throw new Error('Could not check PostgreSQL. Check LOCAL_POSTGRES_DIR and bin/pg_ctl.');
+  console.log('[db] starting local PostgreSQL…');
+  if (run('-l', 'dev.log', '-w', 'start') !== 0) {
+    throw new Error('Local PostgreSQL failed to start. Check dev.log in LOCAL_POSTGRES_DIR.');
+  }
+  process.once('exit', () => run('-m', 'fast', '-w', 'stop'));
 }
 
 function apiIsUp() {
@@ -105,6 +166,7 @@ async function ensureApi() {
     console.log(`[api] already running on ${API_PORT}`);
     return null;
   }
+  startLocalPostgres();
   console.log(`[api] starting on ${API_PORT}…`);
   const child = spawn(process.execPath, npmCliArgs(['run', 'start', '--workspace=@findnearpg/api']), {
     cwd: root,
@@ -130,7 +192,7 @@ async function serveFile(req, res, filePath) {
   const info = await stat(source);
   if (extension === '.js') res.setHeader('Vary', 'Accept-Encoding');
   if (encoded) res.setHeader('Content-Encoding', 'br');
-  res.writeHead(200, {
+  const headers = {
     'content-type': MIME[extension] ?? 'application/octet-stream',
     'content-length': info.size,
     'cache-control':
@@ -139,14 +201,29 @@ async function serveFile(req, res, filePath) {
         : /[a-f\d]{32}\.[a-z0-9]+$/.test(filePath)
           ? 'public, max-age=31536000, immutable'
           : 'public, max-age=3600',
-  });
+  };
+  res.writeHead(200, headers);
   if (req.method === 'HEAD') return res.end();
   createReadStream(source)
     .on('error', () => res.destroy())
     .pipe(res);
 }
 
-async function handleStatic(req, res) {
+function sendText(req, res, status, type, body) {
+  res.writeHead(status, {
+    'Content-Type': type + '; charset=utf-8',
+    'Content-Length': Buffer.byteLength(body),
+    'Cache-Control': 'no-cache',
+  });
+  res.end(req.method === 'HEAD' ? undefined : body);
+}
+
+async function handleStatic(req, res, site) {
+  const { role, origin } = site;
+  if (!['GET', 'HEAD'].includes(req.method)) {
+    res.writeHead(405, { Allow: 'GET, HEAD' }).end();
+    return;
+  }
   let decoded;
   try {
     decoded = decodeURIComponent(new URL(req.url ?? '/', 'http://localhost').pathname);
@@ -154,12 +231,8 @@ async function handleStatic(req, res) {
     res.writeHead(400).end('Invalid path');
     return;
   }
-  if (decoded.includes('\\') || decoded.includes(':') || decoded.includes('\0')) {
+  if (decoded.includes('\\') || decoded.includes(':') || decoded.includes('\0') || decoded.split('/').includes('..')) {
     res.writeHead(400).end('Invalid path');
-    return;
-  }
-  if (decoded.startsWith('/downloads/') || /\.apk$/i.test(decoded)) {
-    res.writeHead(404).end('Download not found');
     return;
   }
   const candidate = path.normalize(path.join(distDir, decoded));
@@ -168,26 +241,54 @@ async function handleStatic(req, res) {
     res.writeHead(403).end('Forbidden');
     return;
   }
-  if (existsSync(candidate)) {
+  if (decoded.startsWith('/downloads/') || /\.apk$/i.test(decoded)) {
+    return sendText(req, res, 404, 'text/plain', 'Download not found');
+  }
+  const asset = decoded.startsWith('/_expo/') || decoded.startsWith('/assets/') || decoded === '/favicon.ico';
+  if (asset && !/\.html?$/i.test(decoded) && existsSync(candidate)) {
     const info = await stat(candidate);
     if (info.isFile()) {
       await serveFile(req, res, candidate);
       return;
     }
   }
-  if (decoded.startsWith('/_expo/') || decoded.startsWith('/assets/')) {
+  if (asset) {
     res.writeHead(404).end('Missing asset');
     return;
   }
-  const index = path.join(distDir, 'index.html');
+  const route = decoded.replace(/\/+$/, '') || '/';
+  const resource = discovery(route, site, production);
+  if (resource) return sendText(req, res, resource.status, resource.type, resource.body);
+  if (!production || role !== 'tenant' || !publicPages.has(route)) {
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  }
+  if (!portalPage(role, route)) {
+    if (['tenant', 'owner', 'admin'].some(other => portalPage(other, route))) {
+      res.writeHead(302, { location: '/', 'cache-control': 'no-store' }).end();
+    } else {
+      sendText(req, res, 404, 'text/html', '<!doctype html><html lang="en"><title>Page not found | FindNearPG</title><main><h1>Page not found</h1><a href="/">Return to FindNearPG</a></main></html>');
+    }
+    return;
+  }
+  const index = path.join(distDir, role === 'tenant' ? 'index.html' : role + '.html');
   if (!existsSync(index)) {
     res.writeHead(503, { 'content-type': 'text/plain' }).end('Web build missing');
     return;
+  }
+  if (role === 'tenant') {
+    const html = (await readFile(index, 'utf8'))
+      .replace('<html ', '<html data-indexing="' + (production ? 'public' : 'off') + '" ')
+      .replace(/<!--renter-meta-->[\s\S]*?<!--\/renter-meta-->/, () => renterHead(route, origin, production));
+    return sendText(req, res, 200, 'text/html', html);
   }
   await serveFile(req, res, index);
 }
 
 function proxyApi(req, res) {
+  const headers = { ...req.headers };
+  // Preserve the validated public Host. The browser cannot pick the portal via forwarding headers.
+  delete headers['x-forwarded-host'];
+  delete headers.forwarded;
   const upstream = httpRequest(
     {
       host: '127.0.0.1',
@@ -195,7 +296,7 @@ function proxyApi(req, res) {
       path: req.url,
       timeout: 30_000,
       method: req.method,
-      headers: { ...req.headers, host: `127.0.0.1:${API_PORT}` },
+      headers,
     },
     (upstreamRes) => {
       res.writeHead(upstreamRes.statusCode ?? 502, upstreamRes.headers);
@@ -208,19 +309,28 @@ function proxyApi(req, res) {
       res.destroy();
       return;
     }
-    res.writeHead(502, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ error: 'The API is not reachable. Start it with npm run api.' }));
+    res.writeHead(502, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    res.end(JSON.stringify({ error: 'FindNearPG is temporarily unavailable. Please try again shortly.' }));
   });
   req.pipe(upstream);
 }
 
-if (!existsSync(path.join(distDir, 'index.html'))) {
+if (['index', 'owner', 'admin'].some(name => !existsSync(path.join(distDir, name + '.html')))) {
+  if (process.env.APP_ENV !== 'local') throw new Error('Run npm run web:build before starting the web server.');
   buildWeb();
 }
 
-const apiChild = await ensureApi();
+
+// Hosted deployments run the API separately. The static server needs no server secrets.
+const apiChild = process.env.APP_ENV === 'local' ? await ensureApi() : null;
 
 const server = createServer((req, res) => {
+  const site = sites.get(req.headers.host?.toLowerCase());
+  if (!site || (only && site.role !== only)) {
+    res.writeHead(421).end('Unknown site');
+    return;
+  }
+  if (site.role !== 'tenant') res.setHeader('X-Robots-Tag', 'noindex, nofollow');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader(
@@ -229,17 +339,21 @@ const server = createServer((req, res) => {
   );
   const pathname = req.url?.split('?')[0] || '/';
   if (pathname === '/api' || pathname.startsWith('/api/')) {
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     proxyApi(req, res);
     return;
   }
-  handleStatic(req, res).catch((error) => {
+  handleStatic(req, res, site).catch((error) => {
     console.error('[web] static error', error);
-    res.writeHead(500).end('Server error');
+    if (res.headersSent) res.destroy();
+    else res.writeHead(500).end('Server error');
   });
 });
 
 server.listen(PORT, process.env.WEB_HOST ?? '127.0.0.1', () => {
-  console.log(`[web] FindNearPG on http://localhost:${PORT} (API proxied at /api)`);
+  for (const site of sites.values()) {
+    if (!only || only === site.role) console.log(`[web] ${site.role}  ${site.origin}`);
+  }
 });
 
 const shutdown = () => {

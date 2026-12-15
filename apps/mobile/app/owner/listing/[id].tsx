@@ -1,3 +1,4 @@
+import { PropertyPin, parsePin, pinText } from '../../../src/PropertyPin';
 import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
@@ -9,7 +10,9 @@ import {
   roomTypeInputSchema,
 } from '@findnearpg/shared';
 import type { FoodPolicy, GenderPolicy, ListingDetail, PropertyStatus } from '@findnearpg/shared';
-import { useEffect, useState } from 'react';
+import { workspace } from '../../../src/portal';
+import { Choices, Status } from '../../../src/owner/OwnerDesk';
+import { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { ArrowLeft, ArrowRight } from '../../../src/icons';
 import { photoSource, endpoints, errorMessage } from '../../../src/api';
@@ -34,7 +37,7 @@ import {
   Segmented,
 } from '../../../src/ui';
 
-import { RoomFields, blankRoom, type RoomDraft } from '../../../src/RoomFields';
+import { RoomFields, roomError, blankRoom, type RoomDraft } from '../../../src/RoomFields';
 
 const STATUS_TONE: Record<PropertyStatus, 'success' | 'warning' | 'danger' | 'neutral'> = {
   draft: 'neutral',
@@ -62,8 +65,11 @@ export default function EditListingScreen() {
   );
   const listing = data?.listing ?? null;
 
+  const [tab, setTab] = useState('rooms');
+  const previous = useRef<ListingDetail | null>(null);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [pin, setPin] = useState('');
   const [address, setAddress] = useState('');
   const [city, setCity] = useState('');
   const [area, setArea] = useState('');
@@ -80,14 +86,19 @@ export default function EditListingScreen() {
 
   useEffect(() => {
     if (!listing) return;
-    setTitle(listing.title);
-    setDescription(listing.description);
-    setAddress(listing.address);
-    setCity(listing.city);
-    setArea(listing.area);
-    setGender(listing.genderPolicy);
-    setFood(listing.foodPolicy);
-    setAmenities(listing.amenities);
+    const last = previous.current;
+    previous.current = listing;
+    // A room or photo save refreshes the whole listing. Keep other in-progress edits.
+    const fresh = !workspace || last?.id !== listing.id;
+    setTitle(current => fresh || current === last?.title ? listing.title : current);
+    setDescription(current => fresh || current === last?.description ? listing.description : current);
+    setPin(current => fresh || current === pinText(last?.pin) ? pinText(listing.pin) : current);
+    setAddress(current => fresh || current === last?.address ? listing.address : current);
+    setCity(current => fresh || current === last?.city ? listing.city : current);
+    setArea(current => fresh || current === last?.area ? listing.area : current);
+    setGender(current => fresh || current === last?.genderPolicy ? listing.genderPolicy : current);
+    setFood(current => fresh || current === last?.foodPolicy ? listing.foodPolicy : current);
+    setAmenities(current => fresh || current === last?.amenities ? listing.amenities : current);
     const drafts: Record<string, RoomDraft> = {};
     for (const room of listing.rooms) {
       drafts[room.id] = {
@@ -99,8 +110,24 @@ export default function EditListingScreen() {
         availableBeds: String(room.availableBeds),
       };
     }
-    setRoomDrafts(drafts);
+    setRoomDrafts(current => {
+      if (fresh) return drafts;
+      const next = { ...drafts };
+      for (const room of last?.rooms ?? []) {
+        const draft = current[room.id];
+        if (draft && next[room.id] && (Object.keys(draft) as (keyof RoomDraft)[]).some(key => draft[key] !== String(room[key]))) {
+          next[room.id] = draft;
+        }
+      }
+      return next;
+    });
   }, [listing]);
+
+  useEffect(() => {
+    if (workspace && notice && !loading) {
+      document.querySelector('[data-testid="edit-listing-screen"] [role="alert"]')?.scrollIntoView({ block: 'center' });
+    }
+  }, [notice, loading]);
 
   const saveDetails = async () => {
     if (!token) return;
@@ -109,6 +136,7 @@ export default function EditListingScreen() {
       title,
       description,
       address,
+      pin: parsePin(pin),
       city,
       area,
       genderPolicy: gender,
@@ -148,7 +176,7 @@ export default function EditListingScreen() {
     if (!parsed.success) {
       setErrors((current) => ({
         ...current,
-        [roomId]: parsed.error.issues[0]?.message ?? 'Check this room',
+        [roomId]: parsed.error.issues[0] ? roomError(parsed.error.issues[0]) : 'Check this room',
       }));
       return;
     }
@@ -187,7 +215,7 @@ export default function EditListingScreen() {
     if (!parsed.success) {
       setErrors((current) => ({
         ...current,
-        newRoom: parsed.error.issues[0]?.message ?? 'Check the room details',
+        newRoom: parsed.error.issues[0] ? roomError(parsed.error.issues[0]) : 'Check the room details',
       }));
       return;
     }
@@ -323,7 +351,7 @@ export default function EditListingScreen() {
   if (!ready) {
     return (
       <Screen title="Edit listing" back>
-        <LoadingList rows={1} />
+        <LoadingList layout="form" label="Loading listing editor" rows={1} />
       </Screen>
     );
   }
@@ -343,7 +371,7 @@ export default function EditListingScreen() {
   if (loading) {
     return (
       <Screen title="Edit listing" back>
-        <LoadingList rows={2} />
+        <LoadingList layout="form" label="Loading listing editor" rows={2} />
       </Screen>
     );
   }
@@ -364,7 +392,13 @@ export default function EditListingScreen() {
 
   return (
     <Screen title="Edit listing" back testID="edit-listing-screen">
-      <View style={{ gap: 6, paddingTop: space.xs }}>
+      {workspace ? <div>
+        <h1>{listing.title}</h1>
+        <div className="op-sub">
+          <Status tone={listing.status} label={propertyLabel(listing.status)} />
+          {listing.area}, {listing.city} · {listing.rooms.reduce((sum, room) => sum + room.availableBeds, 0)} beds free
+        </div>
+      </div> : <View style={{ gap: 6, paddingTop: space.xs }}>
         <AppText variant="eyebrow">Owner listing</AppText>
         <AppText variant="display" accessibilityRole="header" style={{ fontSize: 30, lineHeight: 36 }}>
           {listing.title}
@@ -377,7 +411,7 @@ export default function EditListingScreen() {
           />
           <Badge label={`${listing.photos.length} photos`} />
         </View>
-      </View>
+      </View>}
 
       {notice ? <Notice tone={notice.tone}>{notice.text}</Notice> : null}
       {listing.moderationNote ? (
@@ -385,7 +419,7 @@ export default function EditListingScreen() {
           {listing.moderationNote}
         </Notice>
       ) : null}
-      {listing.status === 'approved' ? (
+      {listing.status === 'approved' && (!workspace || tab !== 'rooms') ? (
         <Notice tone="info">
           Live in search. Saving content changes puts it back in moderation until an admin approves the
           edit.
@@ -401,12 +435,9 @@ export default function EditListingScreen() {
             onPress={submitForReview}
           />
         ) : null}
-        <Button
-          label="Back to dashboard"
-          variant="secondary"
-          size="small"
-          onPress={() => router.replace('/owner')}
-        />
+        {workspace ?
+          <a className="op-btn secondary op-preview" href={'/listing/' + id} target="_blank" rel="noopener noreferrer">Preview saved listing ↗</a> :
+          <Button label="Back to dashboard" variant="secondary" size="small" onPress={() => router.replace('/owner')} />}
         {listing.status === 'approved' || listing.status === 'pending' ? (
           <ConfirmButton
             confirmLabel="Confirm archive"
@@ -419,7 +450,10 @@ export default function EditListingScreen() {
         ) : null}
       </View>
 
-      <View style={{ gap: space.sm }}>
+      {workspace && <Choices label="Edit listing sections" value={tab}
+        onChange={next => { setTab(next); setNotice(null); }}
+        options={[['rooms', 'Rooms and availability'], ['photos', 'Photos (' + listing.photos.length + ')'], ['details', 'Property details']]} />}
+      {(!workspace || tab === 'photos') && <View nativeID={workspace ? 'listing-photos' : undefined} style={{ gap: space.sm }}>
         <SectionHeading
           title="Photos"
           description="The first photo is the cover. Order the photos renters see first."
@@ -429,7 +463,7 @@ export default function EditListingScreen() {
         ) : (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
             {listing.photos.map((photo, index) => (
-              <Card key={photo.id} style={{ width: 160, gap: 6, padding: 8 }}>
+              <Card key={photo.id} style={{ width: workspace ? 218 : 160, maxWidth: '100%', gap: 6, padding: 8 }}>
                 <Image
                   source={photoSource(photo.url, token)}
                   cachePolicy="none"
@@ -437,7 +471,7 @@ export default function EditListingScreen() {
                   contentFit="cover"
                   style={{
                     width: '100%',
-                    height: 96,
+                    height: workspace ? 142 : 96,
                     borderRadius: radii.sm,
                     backgroundColor: colors.surfaceAlt,
                   }}
@@ -487,10 +521,11 @@ export default function EditListingScreen() {
           loading={busy === 'upload'}
           onPress={addPhoto}
         />
-      </View>
+      </View>}
 
-      <View style={{ gap: space.sm }}>
-        <SectionHeading title="Rooms and sharing prices" />
+      {(!workspace || tab === 'rooms') && <View style={{ gap: space.sm }}>
+        {workspace ? <p>Set monthly rent per bed and save each room separately. Free beds cannot exceed total beds.</p> :
+          <SectionHeading title="Rooms and sharing prices" />}
         {listing.rooms.length === 0 ? (
           <Notice tone="warning">Add a room before submitting this listing.</Notice>
         ) : null}
@@ -554,9 +589,9 @@ export default function EditListingScreen() {
             onPress={() => setNewRoom(blankRoom(1))}
           />
         )}
-      </View>
+      </View>}
 
-      <View style={{ gap: space.md }}>
+      {(!workspace || tab === 'details') && <View nativeID={workspace ? 'listing-details' : undefined} style={{ gap: space.md }}>
         <SectionHeading
           title="Listing details"
           description="Edited content returns to moderation before renters see it."
@@ -577,6 +612,7 @@ export default function EditListingScreen() {
           error={errors.address}
           required
         />
+        <PropertyPin value={pin} change={setPin} error={errors.pin} />
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
           <View style={{ flexGrow: 1, minWidth: 180 }}>
             <Field label="City" value={city} onChangeText={setCity} error={errors.city} required />
@@ -631,11 +667,11 @@ export default function EditListingScreen() {
           loading={busy === 'details'}
           onPress={saveDetails}
         />
-      </View>
+      </View>}
 
-      <AppText muted style={{ fontSize: 12.5 }}>
-        Availability changes are checked on the server; requests already accepted are never overwritten.
-      </AppText>
+      {(!workspace || tab === 'rooms') && <AppText muted style={{ fontSize: 12.5 }}>
+        Availability changes do not overwrite accepted requests.
+      </AppText>}
       <View style={{ height: space.sm }} />
     </Screen>
   );

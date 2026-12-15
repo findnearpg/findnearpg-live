@@ -7,7 +7,7 @@ export default defineConfig({
   timeout: 90000,
   expect: { timeout: 9000 },
   use: {
-    baseURL: 'http://127.0.0.1:' + port,
+    baseURL: 'http://localhost:' + port,
     channel: process.env.PW_CHANNEL || undefined,
     viewport: { width: 390, height: 844 },
     reducedMotion: 'reduce',

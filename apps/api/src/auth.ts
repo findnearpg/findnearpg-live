@@ -9,9 +9,10 @@ import {
 import type { FastifyRequest } from 'fastify';
 import type { AuthUser, UserRole } from '@findnearpg/shared';
 import { config } from './config.js';
-import type { PoolClient } from 'pg';
+import type { QueryResult, QueryResultRow } from 'pg';
 import { pool, adminQuery } from './db.js';
 import { forbidden, unauthorized } from './errors.js';
+import { cookieName, sessionKey } from './web-portal.js';
 
 const PASSWORD_HASH_VERSION = 'v2';
 const PASSWORD_COST = { N: 16_384, r: 8, p: 5 };
@@ -81,22 +82,31 @@ type SessionRow = {
   owner_status: string | null;
 };
 
+type SessionDatabaseClient = {
+  query<T extends QueryResultRow = QueryResultRow>(
+    text: string,
+    values?: unknown[],
+  ): Promise<QueryResult<T>>;
+};
+
 export async function createSession(
   userId: string,
   userAgent: string | null,
-  client: PoolClient | typeof pool = pool,
+  client: SessionDatabaseClient = pool,
+  portal: UserRole | null = null,
+  nativeApp = false,
 ): Promise<{ token: string; expiresAt: Date }> {
   const token = createSessionToken();
   const expiresAt = new Date(Date.now() + config.sessionDays * 24 * 60 * 60 * 1000);
   await client.query(
     `insert into auth_sessions (user_id, token_hash, expires_at, user_agent)
      values ($1, $2, $3, $4)`,
-    [userId, hashSecret(token), expiresAt, userAgent?.slice(0, 200) ?? null],
+    [userId, hashSecret(sessionKey(token, portal, nativeApp)), expiresAt, userAgent?.slice(0, 200) ?? null],
   );
   return { token, expiresAt };
 }
 
-export async function resolveSession(token: string | null): Promise<AuthUser | null> {
+export async function resolveSession(token: string | null, portal: UserRole | null): Promise<AuthUser | null> {
   if (!token) return null;
   const rows = await adminQuery<SessionRow>(
     `select s.last_seen_at, u.id as user_id, u.email, u.full_name, u.role, u.phone, u.email_verified_at,
@@ -108,7 +118,7 @@ export async function resolveSession(token: string | null): Promise<AuthUser | n
     [hashSecret(token)],
   );
   const row = rows[0];
-  if (!row) return null;
+  if (!row || (portal && row.role !== portal)) return null;
   if (Date.now() - row.last_seen_at.getTime() > 300_000)
     await adminQuery('update auth_sessions set last_seen_at = now() where token_hash = $1', [
       hashSecret(token),
@@ -126,19 +136,22 @@ export async function resolveSession(token: string | null): Promise<AuthUser | n
 
 export function bearerToken(request: FastifyRequest): string | null {
   const header = request.headers.authorization;
-  if (!header?.startsWith('Bearer ')) {
+  if (request.portal && !request.nativeApp) {
     const imageRead = request.method === 'GET' && request.url.startsWith('/api/files/');
     if (!imageRead && request.headers['x-findnearpg-client'] !== 'web') return null;
-    return (
-      request.headers.cookie?.match(/(?:^|;\s*)fnpg_session=([A-Za-z0-9_-]{43})(?:;|$)/)?.[1] ?? null
-    );
+    const prefix = cookieName(request.portal) + '=';
+    const matches = request.headers.cookie?.split(';').map(s => s.trim()).filter(s => s.startsWith(prefix));
+    if (matches?.length !== 1) return null;
+    const token = matches[0]!.slice(prefix.length);
+    return /^[A-Za-z0-9_-]{43}$/.test(token) ? sessionKey(token, request.portal) : null;
   }
+  if (!header?.startsWith('Bearer ')) return null;
   const token = header.slice('Bearer '.length).trim();
-  return token.length > 0 ? token : null;
+  return /^[A-Za-z0-9_-]{43}$/.test(token) ? sessionKey(token, request.portal, request.nativeApp) : null;
 }
 
 export async function requireUser(request: FastifyRequest): Promise<AuthUser> {
-  const user = await resolveSession(bearerToken(request));
+  const user = await resolveSession(bearerToken(request), request.portal);
   if (!user) throw unauthorized('Your session expired. Sign in again.');
   return user;
 }
@@ -151,7 +164,7 @@ export async function requireAdmin(request: FastifyRequest): Promise<AuthUser> {
 
 export async function requireOwner(request: FastifyRequest): Promise<AuthUser> {
   const user = await requireUser(request);
-  if (user.role !== 'owner' && user.role !== 'admin') {
+  if (user.role !== 'owner' && (request.portal || user.role !== 'admin')) {
     throw forbidden('Owner accounts only');
   }
   return user;

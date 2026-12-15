@@ -1,8 +1,118 @@
 # FindNearPG release blocker remediation audit
 
+## Phase 5 authorization review · 12 December 2026
+
+**NOT READY FOR PRODUCTION.** No signed record was supplied for either decision. The review covered local evidence for `6f10a8e24b32`. See the [owner report](PHASE5_OWNER_HANDOFF.md) for the evidence inspected, exact missing fields and return procedure.
+
+| Gate | Evidence and result | Owner action |
+| --- | --- | --- |
+| F-01 · High · Blocked | [Credential record](CREDENTIAL_REMEDIATION.md) and ten empty rotation fields. No affected project confirmation, independent rejection, log review or approval for repository cleanup. The Phase 4 historical Git finding remains open. | Security administrator to supply [record A](operations/phase5-security-administrator.md). Verify before considering separately authorized cleanup. |
+| F-05, F-02 and F-04 · High · Blocked | [Staging record](STAGING_INVENTORY.md) and 32 empty staging fields. No authorized hosted identity, matched backups, permissions or role inventory. Local catalog checks confer no hosted assurance. | Infrastructure owner to supply [record B](operations/phase5-infrastructure-owner.md). DBA verifies identity and scope before any staging activity. |
+| F-06, F-10, F-12, F-13, F-14, F-16 and release approval | No new signed builds, device results, distributed-service evidence, workload or recovery limits, index approval or monitoring attestations. | Mobile, QA, DBA, SRE, support and release owners must close their separate gates in the [decision](FINAL_RELEASE_DECISION.md). |
+
+No external scope was inferred. This review did not repeat the completed test suite, retrieve credentials or modify application code or infrastructure. All earlier findings remain subject to their documented evidence requirements.
+
+## Phase 4 security enforcement · 12 December 2026
+
+**NOT READY FOR PRODUCTION.** The proposed source is `6f10a8e24b32`. The earlier reports remain below. [Results](DATABASE_SECURITY_REGRESSION_RESULTS.md) and the [control matrix](DATABASE_SECURITY_CONTROL_MATRIX.md) distinguish implemented controls from operator evidence.
+
+| Finding | Evidence and affected files | Owner and required action |
+| --- | --- | --- |
+| F-04 · High · Locally verified, hosted blocked | Earlier `apps/api/src/db.ts` checked reachable names, flags and ownership without checking email grants, PUBLIC execution, delegation or shortlist RLS. `database-security.ts`, `security-catalog.ts`, `db/security-expectations.json` and `server.ts` now reject all four. Independent CLI and startup blocked 18 scripted changes and an additional same-signature body edit. All restorations passed. | Security and DBA must validate the role graph, owner/service separation, provider roles, TLS, approved profile and real journeys on authorized staging. Require a failed promotion rehearsal. |
+| F-16 · Medium · Pending owner approval | `apps/api/scripts/database-security.ts` provides one-shot read-only verification and monitoring. No hosted job, alert test, incident acknowledgement or promotion policy is verified. | Operations and release engineering must approve and prove the [monitoring procedure](DATABASE_SECURITY_MONITORING.md) and [mandatory deployment sequence](DATABASE_SECURITY_ENFORCEMENT.md). |
+| F-01 · High · Blocked | The local object scan still identifies the known historical credential in unreachable blob `56702fbd`. Reachable/reflog and staged Gitleaks scans returned no findings. This does not prove revocation. | Security administrator must supply signed provider rotation, rejection and investigation evidence. No secret was retrieved for authentication or used in testing. |
+| F-14 · Pending DBA review | `011_deletion_job_user_index.sql` remains byte-identical. Local rollback and reapplication passed. Phase 3 synthetic linked writes took 13.6–18.0% longer and produced 36.3–40.6% more WAL despite faster lookup and parent deletion. | DBA must compare representative staging reads, writes, WAL, locks and recovery before approval. |
+
+**Staging and production** remain unverified. All other external gates in the [decision](FINAL_RELEASE_DECISION.md) remain open. No user interface, migration or deployed infrastructure was changed in this phase.
+
+## Historical audit record
+
+## Phase 3 independent review · 12 December 2026
+
+The final documentation scan covered 144 working paths and 610 local Git objects, including 60 unreachable blobs and 48 unreachable trees. The only historical-value match was blob `56702fbdab42a5d084d0dc310bda7a203df3d780`. The other assignment matches mapped to synthetic database configuration tests. Counts reflect the local snapshot at scan time. No cleanup, authentication attempt or remote verification was performed.
+
+**NOT READY FOR PRODUCTION.** [Phase 3 verification](DELIVERY.md) tests the exact Phase 2 archive source, `8b66a875e64e`. The [change comparison](PHASE3_COMPATIBILITY.md) covers all four application changes and both original operator controls. No new application commit was created.
+
+| Finding and severity | Phase 3 evidence | Remaining risk, owner and acceptance |
+| --- | --- | --- |
+| F-04 high and F-11 medium | Fresh cluster denied 20 restricted operations, including privileged role changes, internal functions, raw email, RLS bypass and DDL. Normal workflows passed. Both direct and inherited residual TEMP caused ACL rollback. | The application startup check missed four [administrator-induced drift cases](DATABASE_RECOVERY_EVIDENCE.md). The new [read-only regression](operations/phase3-access-regression.sql) rejected all four. It is separate from startup. DBA and SRE must establish ongoing review, verify the actual logins and enforce these checks on the authorized target. |
+| F-14 low | The 011 partial index was used in 36/36 observed parent deletes. Linked inserts took 13.6–18.0% longer and generated 36.3–40.6% more measured WAL in two local distributions. | DBA must review [staging write costs and lock duration](LOAD_TEST_EVIDENCE.md) before approving 011. No hosted benefit is established. |
+| F-02 high and F-13 medium | Order, idempotence, rollback, forced lock failure, reapplication and synthetic recovery passed. All 19 tables and nine file references matched. | Original customer snapshots, paired rollback, erasure replay and durability across hosts require authorized DBA and storage-owner evidence. |
+| F-17 low and F-10 medium | The independent run passed 83 API/unit and 11 Edge cases, web accessibility automation, workspace checks and a production-mode export. | Release engineering must review and approve the actual revision. Accessibility QA still needs both signed physical builds and assistive-technology evidence. |
+| F-01 high and F-07 medium | Redacted scans and all-object comparison found the same one historical blob. Its parent tree remains outside the checked local refs, reflogs and index. | Security must complete [provider revocation, access-log and copy review](CREDENTIAL_REMEDIATION.md). Ignored environments were excluded and no provider was queried. |
+| F-05 and F-06 high, F-03 high, F-08, F-09, F-12, F-15 and F-16 medium | No new external authority. Local application tests and configuration checks supply no hosted or native evidence. | Infrastructure, API, mobile, operations and privacy owners retain the [earlier mandatory gates](FINAL_RELEASE_DECISION.md). No exception is accepted. |
+
+The Phase 2 startup query verifies roles, flags, TEMP, CREATE and selected ownership. It is neither a complete privilege audit nor continuous monitoring. The initial defaults on the migrated private schema passed the separate regression. Tests changed only a disposable cluster under administrator control. No evidence showed that the restricted login could make those changes.
+
+## Earlier Phase 2 assessment
+
+## Phase 2 gate changes · 12 December 2026
+
+**NOT READY FOR PRODUCTION.** Candidate `8b66a875e64e` is a separate uncommitted local source snapshot. The findings below supersede the corresponding earlier statuses for this snapshot. No staging or production permission was granted. [Decision](FINAL_RELEASE_DECISION.md) · [Test record](DELIVERY.md).
+
+| Finding | Action and observed evidence | Status, responsible role and next verification |
+| --- | --- | --- |
+| F-01 high, F-07 medium | In-memory object and path matching found the same historical blob and tree only. Local pointers preserved separately. | BLOCKED. Security administrator must document rotation, rejection, audit interval, copy review and [approved cleanup](CREDENTIAL_REMEDIATION.md). |
+| F-02, F-05 high | Inspected both worksheets, documentation, configuration and owner response. No approved project, data pair or permission. | BLOCKED. Infrastructure and data owners must complete [19 required inputs](STAGING_INVENTORY.md) and authorize each operation. |
+| F-04 high, F-11 medium | `apps/api/src/db.ts` checks effective rights. The [manual ACL procedure](operations/restrict-runtime-temp.sql) rolled back a residual-grant trial. Seven direct denials and normal health passed locally. | Local correction verified. Hosted BLOCKED. DBA must prove restricted login, provider-role isolation, TLS, grants and [ACL rollback](DATABASE_RECOVERY_EVIDENCE.md) before adoption. |
+| F-14 low | `apps/api/db/migrations/011_deletion_job_user_index.sql` adds a partial index. Real FK trigger trial, index rollback, reapplication and isolated write comparisons completed. | Local migration verified. DBA must assess [measured write cost](LOAD_TEST_EVIDENCE.md) and staging plans before approval. |
+| F-03 high, F-08, F-09, F-12, F-13 and F-15 medium | Candidate API tests exercised the local workflows under the corrected ACL. No external mail, storage or staging traffic. | Hosted NOT TESTED. Service owners must verify erasure, delivery, cross-host limits, queues, durability and recovery within signed budgets. |
+| F-06 high, F-10 and F-18 medium | No new signer, artifact or device record. Local Android digest remains debug-only. | BLOCKED. Mobile and QA must verify both signed artifacts and all physical journeys. |
+| F-16 medium, F-17 low | Operational inputs absent. Candidate is identified by SHA-256, without an approved commit. | BLOCKED. SRE must supply operational evidence. Release engineering needs explicit approval for a reviewed commit, complete verification and independent acceptance. |
+
+## Baseline audit for c4386b8
+
 **NOT READY FOR PRODUCTION** · 12 December 2026
 
 **Candidate identity and measurements** are in [DELIVERY.md](DELIVERY.md).
+
+## Latest independent review · 12 December 2026
+
+**Decision remains [NOT READY FOR PRODUCTION](FINAL_RELEASE_DECISION.md).** This register updates the detailed historical findings below. Six files had unstaged edits at intake. Earlier clean-tree observations and object counts describe different snapshots. All new regression results apply to `c4386b8`. No staging or production check is verified.
+
+| Finding and severity | Status and evidence | Accountable role | Required action and pass criterion | Remaining limitation |
+| --- | --- | --- | --- | --- |
+| F-01 High · exposed database password | BLOCKED. One unreachable blob and referencing tree confirmed in [investigation](CREDENTIAL_REMEDIATION.md). | Security lead and provider admin | Rotate, drain sessions, verify rejection independently, review access and rescan affected copies. | No provider proof or external copy inventory. |
+| F-02 High · existing-data transition | BLOCKED. [Synthetic restore](DATABASE_RECOVERY_EVIDENCE.md) matched data and two files. | DBA and storage owner | Rehearse authorized copy and rollback. Match rows, keys, relations, sequences, file hashes and post-freeze writes. | Original installation and snapshots unknown. |
+| F-03 High · deletion | Locally verified. API and browser tests covered confirmation, revocation, associated data and cleanup. | API and privacy leads | Demonstrate retry to completion, old-session denial and non-resurrection after hosted restore. | Retention approval and multi-host recovery pending. |
+| F-04 High · database privilege boundary | BLOCKED. Direct local probes denied permanent DDL but initially permitted TEMP. See below. | DBA and security | Prove least privilege including no temporary or permanent DDL, distinct principals, trusted schemas, validated TLS and policy denials on actual target. | Local hardening trial has no hosted effect. |
+| F-05 High · hosted environment | BLOCKED. [Owner inventory](STAGING_INVENTORY.md) lacks authorized identifiers. | Infrastructure owner | Approve isolated target and restore permissions. Verify both origins, configuration and role workflows there. | No staging execution. |
+| F-06 High · signing | BLOCKED. Only a [debug APK](MOBILE_RELEASE_EVIDENCE.md) was verified. | Mobile release lead | Match approved signers, package metadata and endpoints on both signed internal builds. Install and cold-start on real devices. | No profiles, authorized builder or signed RCs. |
+| F-07 Medium · ignored secrets | Locally verified. Environment variants ignored and template tracked. | Repository maintainer | Retain ignore checks and redacted export and object scans on each revision. | Ignores cannot protect prior objects or external copies. |
+| F-08 Medium · password security | Locally verified. Legacy upgrade and malformed-parameter cases passed. | API security and SRE | Meet approved sustained sign-in and legacy-upgrade budgets under production-like load. | [Capacity inputs](LOAD_TEST_EVIDENCE.md) missing. |
+| F-09 Medium · mail | Locally verified TLS configuration. | Mail operator | Verify encrypted delivery, expiry, resend, failure and bounce handling at an approved sink. | No sender or relay proof. |
+| F-10 Medium · accessibility | BLOCKED. Web checks passed. [Physical matrix](ACCESSIBILITY_TEST_RESULTS.md) has zero completed journeys. | Accessibility QA | Complete 20 journeys per platform and document each applicable mode and defect retest. | No physical device evidence. |
+| F-11 Medium · email privacy | Locally verified. Direct email read denied with SQLSTATE 42501 and guarded function tests passed. | DBA and API security | Repeat self/admin visibility and unrelated-user denial via actual role and provider paths. | Provider grants unknown. |
+| F-12 Medium · distributed limits | Locally verified. Shared counters and bounded cleanup passed. Prior two-process restart retained 429. | SRE and API owner | Verify proxy attribution, quotas across hosts and restarts, cleanup and fail-closed outage recovery within budgets. | Same-host results only. |
+| F-13 Medium · uploads | Locally verified. Hash recovery, quarantine guard and private upload cases passed. | Storage owner | Prove cross-host authorization, durable failover and paired restore with deletion replay. | No hosted storage or job history. |
+| F-14 Low · FK indexes | Open. 47 valid indexes, one unindexed referencing column. | DBA | Measure deletion plans and write overhead at approved scale and verify a reviewed index change or document acceptance. | Prior six-index measurements omit this FK. |
+| F-15 Medium · queue pagination | Locally verified beyond 100 records. | Admin QA | Reconcile IDs across large staging queues and page changes with no lost items or unauthorized access. | Live distributions unknown. |
+| F-16 Medium · operations | BLOCKED. Local failure injection redacted markers. [Operations controls](PRODUCTION_OPERATIONS_CHECKLIST.md) unverified. | SRE and support lead | Demonstrate monitoring, alert receipt and escalation, privacy handling and rollback with accountable coverage. | No production attestations. |
+| F-17 Low · candidate drift | Pinned export locally verified. [Fresh suite](DELIVERY.md) passed. | Release engineer | Review all working changes separately, scan final index and freeze approved clean source and lock hashes. | Working copy has pending edits. |
+| F-18 Medium · manifest | Locally verified on retained merged XML. | Android release engineer | Compare final signed artifact permissions, backup rules and exported handlers with the approved list. | Release binary unavailable. |
+
+### Additional evidence affecting existing findings
+
+- **F-04** — `apps/api/src/db.ts` and `apps/api/db/migrations/009_runtime_role.sql` do not establish an effective ban on database TEMP. A freshly provisioned test login created a temporary table. A disposable database ACL change made the same probe fail with 42501. The [read-only role inventory](operations/runtime-inventory.sql) also checks extra memberships, schema creation and ownership. The DBA must review database-wide effects before any grant change. No request handling code or policy was weakened.
+- **F-14** — `apps/api/db/migrations/008_privilege_deletion_and_indexes.sql` creates `account_deletion_jobs.user_id` with ON DELETE SET NULL and only a primary-key index on `id`. The catalog confirmed the missing leading index. Potential cost depends on queue growth. No staging latency regression is asserted.
+- **F-02** — `apps/api/scripts/copy-schema-data.ts` uses numeric conversion and maximum-value logic for owned sequences. The two local fixtures had no sequences. Require a dedicated review of nonstandard increments, large values and independent sequences before a copy. See [recovery safeguards](DATABASE_RECOVERY_EVIDENCE.md).
+
+## Controlled release review · 12 December 2026
+
+**Decision — Hold the release.** Local evidence supports packaging the source and web export for review. No distribution build has been accepted. The historical credential and missing external evidence prevent production approval.
+
+| Gate | Current evidence | Owner and remaining decision |
+| --- | --- | --- |
+| F-01 / F-07 / F-17 | The checkout was clean at `71f0a19`. Git integrity checks passed. Separate scans of 131 tracked files and 544 local objects confirmed the known value only in unreachable blob `56702fbd`. | Security must supply rotation, log review and cleanup evidence. The Git review covers local refs and reflogs. Remote copies remain unknown. |
+| F-02 / F-04 / F-11 | A new synthetic backup and restore on a fresh local cluster matched the source data and inventory. The legacy fixture has 17 tables including migration history, 18 validated foreign keys, zero sequences and two referenced files. | The DBA needs the approved sanitized snapshot, role inventory, paired uploads and isolated staging target. No conclusion about hosted roles, sequence recovery or live data follows from this fixture. |
+| F-05 / F-08 / F-09 / F-12–F-16 | The connected project inventory did not identify an authorized staging target. No project query was issued. Local API failure injection confirmed a generic 500 and request ID correlation with no test marker in captured logs. | Platform and SRE must approve the origins, workload, recovery objectives and test window, then supply hosted results. SMTP delivery, shared storage, alert routing, logging coverage and peak capacity remain open. |
+| F-06 / F-10 / F-18 | The only APK in local Android build outputs verified with an Android debug certificate. No signed release AAB or IPA was provided. ADB listed zero devices and Windows reported no attached iPhone or iPad. | Mobile release and QA need authorized credentials, a builder, approved endpoint configuration and devices. Every physical accessibility result is pending. |
+
+### Limits found during preparation
+
+- **F-17 · Candidate drift.** After the clean intake check, independent edits appeared in the working directory, including `apps/mobile/tsconfig.json`, `.env.example` and `scripts/serve-web.mjs`. The TypeScript edit removed `.expo/types/**/*.ts` and `expo-env.d.ts` from the explicit include list. The release engineer must review and verify any later changes before including them. The package uses the original committed inputs and separate updated reports.
+- **F-02 · High for an existing installation.** `apps/api/scripts/copy-schema-data.ts` reads both schemas through the same database connection. It enumerates all base tables except `schema_migrations` and its plan mode reports the source table count only. The plan does not establish compatibility, target emptiness or file integrity. A mixed-use public schema or active writers make this procedure unsafe. Use an isolated restored copy, reconcile its full table inventory and freeze writes. A failed attempt can leave target DDL and upload files. Restart on a fresh destination after preserving evidence.
+- **F-05 / F-16 · Open.** `apps/api/src/routes/listings.ts` checks a restricted database query for health. That response cannot establish storage, SMTP or monitoring readiness. `apps/mobile/app.config.js` accepts a syntactically valid synthetic HTTPS origin. Compare configuration and the signed binaries with the owner-approved origins before acceptance. The bundled web export uses same-origin `/api` and needs a verified proxy.
 
 ## Scope and decision
 

@@ -44,7 +44,7 @@ export async function publicRoutes(app: FastifyInstance) {
   app.post('/support', async (request: FastifyRequest) => {
     const input = parse(supportRequestSchema, request.body);
     const token = bearerToken(request);
-    const user = token ? await resolveSession(token) : null;
+    const user = token ? await resolveSession(token, request.portal) : null;
     // The id is made here rather than with `returning id`: a signed-out insert
     // has user_id null, which the select policy hides, and `insert ... returning`
     // needs the new row to be selectable.

@@ -1,7 +1,5 @@
-import sharp from 'sharp';
-import path from 'node:path';
+import { latLngToCell } from 'h3-js';
 import { randomUUID } from 'node:crypto';
-import { mkdir, writeFile, unlink } from 'node:fs/promises';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
@@ -14,7 +12,7 @@ import {
   type PropertyInput,
 } from '@findnearpg/shared';
 import { requireOwner } from '../auth.js';
-import { config } from '../config.js';
+import type { ApiServices } from '../photo-services.js';
 import type { PoolClient } from 'pg';
 import { withUser } from '../db.js';
 import { badRequest, notFound } from '../errors.js';
@@ -69,7 +67,7 @@ async function ownProperty(client: PoolClient, propertyId: string, userId: strin
   return property;
 }
 
-export async function ownerRoutes(app: FastifyInstance) {
+export async function ownerRoutes(app: FastifyInstance, services: ApiServices) {
   app.get('/owner/profile', async (request) => {
     const user = await requireOwner(request);
     const rows = await withUser({ userId: user.id, role: user.role }, async (client) => {
@@ -198,8 +196,8 @@ export async function ownerRoutes(app: FastifyInstance) {
     const propertyId = await withUser({ userId: user.id, role: user.role }, async (client) => {
       const created = await client.query<{ id: string }>(
         `insert into properties (owner_id, title, description, address, city, area,
-            gender_policy, food_policy, amenities, status)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'draft')
+            gender_policy, food_policy, amenities, status, pin, h3_cell)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'draft', $10, $11)
          returning id`,
         [
           user.id,
@@ -211,6 +209,8 @@ export async function ownerRoutes(app: FastifyInstance) {
           input.genderPolicy,
           input.foodPolicy,
           input.amenities,
+          input.pin ?? null,
+          input.pin ? latLngToCell(input.pin.lat, input.pin.lng, 8) : null,
         ],
       );
       const id = created.rows[0]!.id;
@@ -248,6 +248,7 @@ export async function ownerRoutes(app: FastifyInstance) {
       const fields: string[] = [];
       const values: unknown[] = [];
       const map: Record<keyof PropertyInput, string> = {
+        pin: 'pin',
         title: 'title',
         description: 'description',
         address: 'address',
@@ -262,6 +263,10 @@ export async function ownerRoutes(app: FastifyInstance) {
           values.push(input[key]);
           fields.push(`${column} = $${values.length}`);
         }
+      }
+      if (input.pin !== undefined) {
+        values.push(input.pin ? latLngToCell(input.pin.lat, input.pin.lng, 8) : null);
+        fields.push(`h3_cell = $${values.length}`);
       }
       if (fields.length === 0) return;
       values.push(id);
@@ -284,7 +289,7 @@ export async function ownerRoutes(app: FastifyInstance) {
     const detail = await withUser({ userId: user.id, role: user.role }, async (client) => {
       await ownProperty(client, id, user.id);
       const listing = await client.query<ListingRow>(
-        `select ${LISTING_FIELDS} ${LISTING_FROM} where p.id = $1`,
+        `select p.pin, ${LISTING_FIELDS} ${LISTING_FROM} where p.id = $1`,
         [id],
       );
       if (!listing.rows[0]) return null;
@@ -301,7 +306,7 @@ export async function ownerRoutes(app: FastifyInstance) {
         'select * from owner_profiles where user_id = $1',
         [user.id],
       );
-      return mapDetail(listing.rows[0], rooms.rows, reviews.rows, owner.rows[0] ?? null);
+      return { ...mapDetail(listing.rows[0], rooms.rows, reviews.rows, owner.rows[0] ?? null), pin: listing.rows[0].pin };
     });
     if (!detail) throw notFound('Listing not found');
     return { listing: detail };
@@ -376,23 +381,14 @@ export async function ownerRoutes(app: FastifyInstance) {
       throw badRequest('That file does not look like a real photo');
     }
 
-    let clean: Buffer;
+    let clean: Uint8Array;
     try {
-      const photo = sharp(buffer, { limitInputPixels: 25_000_000, failOn: 'warning' });
-      const info = await photo.metadata();
-      if (info.format !== file.mimetype.slice(6) || (info.pages ?? 1) > 1) throw new Error();
-      clean = await photo
-        .rotate()
-        .resize(1600, 1600, { fit: 'inside', withoutEnlargement: true })
-        .jpeg({ quality: 84, mozjpeg: true })
-        .toBuffer();
+      clean = await services.photoNormalizer.normalize(buffer, file.mimetype);
     } catch {
       throw badRequest('Use a readable JPEG, PNG or WebP photo up to 25 megapixels.');
     }
     const fileName = id.toLowerCase() + '/' + randomUUID() + '.jpg';
-    const target = path.join(config.uploadDir, fileName);
-    await mkdir(path.dirname(target), { recursive: true });
-    await writeFile(target, clean, { flag: 'wx' });
+    await services.photos.put(fileName, clean);
     try {
       const photoId = await withUser({ userId: user.id, role: user.role }, async (client) => {
         await ownProperty(client, id, user.id);
@@ -413,7 +409,7 @@ export async function ownerRoutes(app: FastifyInstance) {
       });
       return { ok: true, photoId, url: '/files/' + fileName };
     } catch (error) {
-      await unlink(target).catch(() => undefined);
+      await services.photos.delete(fileName).catch(() => undefined);
       throw error;
     }
   });
@@ -440,7 +436,7 @@ export async function ownerRoutes(app: FastifyInstance) {
       return deleted.rows[0]?.storage_path ?? null;
     });
     if (!storagePath) throw notFound('Photo not found');
-    await unlink(path.join(config.uploadDir, storagePath)).catch(() => undefined);
+    await services.photos.delete(storagePath).catch(() => undefined);
     return { ok: true };
   });
 

@@ -5,6 +5,7 @@ import { endpoints, errorMessage, retryAfterSeconds } from '../../src/api';
 import { returnPath, useAuth } from '../../src/auth';
 import { codeFailure, useCooldown, useQuery } from '../../src/hooks';
 import { space } from '../../src/theme';
+import { nativeRole, workspace } from '../../src/portal';
 import { AppText, BrandMark, Button, Card, Chip, Field, Notice, Screen } from '../../src/ui';
 
 export default function VerifyScreen() {
@@ -81,7 +82,7 @@ export default function VerifyScreen() {
   return (
     <Screen title="Confirm email" back testID="verify-screen">
       <View style={{ gap: 6, paddingTop: space.xs }}>
-        <BrandMark />
+        {!workspace && nativeRole !== 'tenant' && <BrandMark />}
         <AppText variant="display" accessibilityRole="header" style={{ fontSize: 32, lineHeight: 39 }}>
           Check your email.
         </AppText>

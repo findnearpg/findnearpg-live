@@ -1,0 +1,51 @@
+.renter-footer {
+  width: 100%;
+  margin-top: auto;
+  background: var(--sand);
+  color: var(--text);
+  border-top: 1px solid var(--border);
+  font: 14px/1.55 Inter_400Regular, system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+.renter-footer :is(.rf-main, .rf-base > div) {
+  box-sizing: border-box;
+  max-width: 1240px;
+  margin-inline: auto;
+  padding-inline: 20px;
+}
+.rf-main {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr 1fr 1.1fr;
+  gap: 24px;
+  padding-block: 36px 30px;
+}
+.rf-main nav { display: flex; flex-direction: column; align-items: start }
+.rf-main h2 { margin: 4px 0 8px; font: 16px/1.5 Inter_700Bold, sans-serif }
+.rf-main p { margin: 10px 0 0; max-width: 28ch; color: var(--muted) }
+.renter-footer a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  color: inherit;
+  font: 14px/1.5 Inter_500Medium, system-ui, sans-serif;
+  text-decoration: none;
+}
+.renter-footer a:hover { text-decoration: underline; text-underline-offset: 4px }
+.renter-footer a:focus-visible { outline: 3px solid currentColor; outline-offset: 2px }
+.renter-footer .rf-owner a { margin-top: 6px; color: var(--accentPressed); font-family: Inter_600SemiBold, sans-serif }
+.rf-base { color: var(--white); background: var(--secondary) }
+.rf-base > div { display: flex; flex-wrap: wrap; align-items: center; gap: 0 24px; padding-block: 10px }
+.rf-base span { margin-right: auto }
+@media (max-width: 840px) {
+  .rf-main { grid-template-columns: 1fr 1fr }
+}
+@media (max-width: 580px) {
+  .renter-footer :is(.rf-main, .rf-base > div) { padding-inline: 16px }
+  .rf-main { padding-block: 24px 16px; gap: 18px 12px }
+  .rf-brand, .rf-owner { grid-column: 1 / -1 }
+  .rf-main p { max-width: none; margin-top: 4px }
+  .rf-owner { border-top: 1px solid var(--border); padding-top: 14px }
+  .rf-base span { width: 100%; padding-top: 8px }
+  .rf-base > div { gap: 0 16px }
+}

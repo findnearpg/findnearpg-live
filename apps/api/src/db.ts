@@ -1,25 +1,90 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Pool, type PoolClient, type QueryResultRow } from 'pg';
 import { config } from './config.js';
+import { checkLedger, DatabaseGateError, inspectSecurity, violation } from './database-security.js';
+import { readOnly } from './security-catalog.js';
 
-export const pool = new Pool({
+type DatabaseRole = 'admin' | 'app';
+type DatabasePools = Record<DatabaseRole, Pool>;
+const databaseScope = new AsyncLocalStorage<DatabasePools>();
+const workerRuntime = process.env.FINDNEARPG_WORKER === '1';
+
+class ContextPool {
+  private readonly fallback: Pool;
+
+  constructor(private readonly role: DatabaseRole, options: ConstructorParameters<typeof Pool>[0]) {
+    this.fallback = new Pool(options);
+    this.fallback.on('error', (error) => {
+      console.error('[db] idle client error', error.name);
+    });
+  }
+
+  private current(): Pool {
+    const scoped = databaseScope.getStore()?.[this.role];
+    if (scoped) return scoped;
+    if (workerRuntime) throw new Error('Worker database access requires a request scope');
+    return this.fallback;
+  }
+
+  query<T extends QueryResultRow = QueryResultRow>(text: string, values: unknown[] = []) {
+    return this.current().query<T>(text, values as never[]);
+  }
+
+  connect(): Promise<PoolClient> {
+    return this.current().connect();
+  }
+
+  on(event: 'error', listener: (error: Error) => void): this {
+    this.fallback.on(event, listener);
+    return this;
+  }
+
+  end(): Promise<void> {
+    return this.fallback.end();
+  }
+}
+
+export const pool = new ContextPool('admin', {
   ...config.database.connection,
   connectionTimeoutMillis: 10_000,
-  max: config.isProduction ? 12 : 5,
+  max: workerRuntime ? 1 : config.isProduction ? 12 : 5,
   idleTimeoutMillis: 10_000,
 });
 
 /** Request data pool. In staging and production it uses a separate login that
  * is a member only of the restricted findnearpg_runtime role. */
-export const appPool = new Pool({
+export const appPool = new ContextPool('app', {
   ...config.runtimeDatabase.connection,
   connectionTimeoutMillis: 10_000,
-  max: config.isProduction ? 12 : 5,
+  max: workerRuntime ? 1 : config.isProduction ? 12 : 5,
   idleTimeoutMillis: 10_000,
 });
 
-for (const clientPool of [pool, appPool]) clientPool.on('error', (error) => {
-  console.error('[db] idle client error', error.name);
-});
+/** Workers discard database pools after each invocation and let PostgreSQL
+ * handle transactions inside that request. Local Node servers keep warm pools. */
+export async function withRequestDatabase<T>(operation: () => Promise<T>): Promise<T> {
+  if (!workerRuntime) return operation();
+  const pools: DatabasePools = {
+    admin: new Pool({ ...config.database.connection, connectionTimeoutMillis: 10_000, max: 1 }),
+    app: new Pool({ ...config.runtimeDatabase.connection, connectionTimeoutMillis: 10_000, max: 1 }),
+  };
+  for (const scoped of Object.values(pools)) {
+    scoped.on('error', (error) => console.error('[db] request client error', error.name));
+  }
+  return databaseScope.run(pools, async () => {
+    try {
+      const readiness = await Promise.allSettled([
+        pools.admin.query('select 1'),
+        pools.app.query('select 1'),
+      ]);
+      const failure = readiness.find((result) => result.status === 'rejected');
+      if (failure?.status === 'rejected') throw failure.reason;
+      return await operation();
+    } finally {
+      await Promise.all([pools.admin.end(), pools.app.end()]);
+    }
+  });
+}
 
 /** Server-level query (migrations, auth, mail). Bypasses row level security. */
 export async function adminQuery<T extends QueryResultRow>(
@@ -30,40 +95,47 @@ export async function adminQuery<T extends QueryResultRow>(
   return result.rows;
 }
 
-/** Fail closed when the configured runtime login can bypass the restricted role. */
+/** Startup reuses catalog checks without receiving the independent reader credential. */
 export async function verifyDatabaseBoundaries(): Promise<void> {
   if (config.appEnv === 'local' && !config.runtimeDatabaseExplicit) return;
-  const runtimeIdentity = await appPool.query<{
-    current_user: string;
-    active_schema: string | null;
-    is_superuser: boolean;
-    bypass_rls: boolean;
-    create_role: boolean;
-    create_db: boolean;
-    member: boolean;
-    create_schema: boolean;
-  }>(`
-    select current_user, current_schema() as active_schema,
-      r.rolsuper as is_superuser, r.rolbypassrls as bypass_rls,
-      r.rolcreaterole as create_role, r.rolcreatedb as create_db,
-      pg_has_role(current_user, 'findnearpg_api', 'member') as member,
-      has_schema_privilege(current_user, current_schema(), 'CREATE') as create_schema
-    from pg_roles r where r.rolname = current_user
-  `);
-  const identity = runtimeIdentity.rows[0];
-  if (!identity) throw new Error('Unable to verify the restricted database login');
-  if (
-    identity.active_schema !== config.runtimeDatabase.schema || identity.is_superuser ||
-    identity.bypass_rls || identity.create_role || identity.create_db ||
-    identity.create_schema || !identity.member
-  ) {
-    throw new Error('APP_DATABASE_URL is not restricted to the FindNearPG runtime role');
+  const schema = config.runtimeDatabase.schema;
+  if (schema !== 'public' && schema !== 'findnearpg') throw new Error('Invalid database schema');
+  const service = await pool.connect();
+  let deployment;
+  try {
+    deployment = await readOnly(service, async () => {
+      const result = await service.query<{ login: string; database: string; namespace: number }>(
+        'select current_user as login, current_database() as database, to_regnamespace($1)::oid as namespace',
+        [schema],
+      );
+      const identity = result.rows[0];
+      if (!identity) throw new Error('Missing database service identity');
+      const owner = process.env.SECURITY_OWNER_ROLE || identity.login;
+      return { identity, owner, ledger: await checkLedger(service, schema, owner) };
+    });
+  } finally {
+    service.release();
   }
-  if (config.appEnv !== 'local') {
-    const privileged = await pool.query<{ current_user: string }>('select current_user');
-    if (identity.current_user === privileged.rows[0]?.current_user) {
-      throw new Error('DATABASE_URL and APP_DATABASE_URL resolved to the same PostgreSQL login');
+  const client = await appPool.connect();
+  try {
+    const identity = (await client.query<{
+      login: string; database: string; namespace: number; active_schema: string;
+    }>(`select current_user as login, current_database() as database,
+        to_regnamespace($1)::oid as namespace, current_schema() as active_schema`, [schema])).rows[0];
+    const privileged = deployment.identity;
+    if (!identity || !privileged || identity.login === privileged.login ||
+        identity.active_schema !== schema || identity.database !== privileged.database ||
+        !identity.namespace || identity.namespace !== privileged.namespace) {
+      throw new DatabaseGateError([violation('identity', 'database/session', 'matching target, distinct logins', 'mismatch')]);
     }
+    const findings = await inspectSecurity(client, {
+      schema, runtime: identity.login, database: identity.database,
+      owner: deployment.owner,
+    });
+    findings.push(...deployment.ledger);
+    if (findings.length) throw new DatabaseGateError(findings);
+  } finally {
+    client.release();
   }
 }
 

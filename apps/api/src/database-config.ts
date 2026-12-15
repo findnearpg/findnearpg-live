@@ -4,7 +4,12 @@ import type { PoolConfig } from 'pg';
 const placeholder = '[YOUR-DATABASE-PASSWORD]';
 
 /** Keep the Supabase password separate so punctuation never changes the URL. */
-export function databaseConfig(rawUrl: string, supabasePassword?: string, schema?: string) {
+export function databaseConfig(
+  rawUrl: string,
+  supabasePassword?: string,
+  schema?: string,
+  cloudflareWorker = false,
+) {
   let url: URL;
   try {
     url = new URL(rawUrl);
@@ -42,10 +47,12 @@ export function databaseConfig(rawUrl: string, supabasePassword?: string, schema
       database: decodeURIComponent(url.pathname.slice(1)) || 'postgres',
       user: decodeURIComponent(url.username) || 'postgres',
       password,
-      ssl: {
-        rejectUnauthorized: true,
-        ca: readFileSync(new URL('../db/prod-ca-2021.crt', import.meta.url), 'utf8'),
-      },
+      ssl: cloudflareWorker
+        ? { rejectUnauthorized: true }
+        : {
+          rejectUnauthorized: true,
+          ca: readFileSync(new URL('../db/prod-ca-2021.crt', import.meta.url), 'utf8'),
+        },
     };
   }
 

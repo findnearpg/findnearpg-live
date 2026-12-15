@@ -1,7 +1,60 @@
 // EAS release builds must never silently fall back to an emulator address.
 module.exports = ({ config }) => {
   const profile = process.env.EAS_BUILD_PROFILE;
-  if (profile === 'production' || profile === 'preview') {
+  const variant = process.env.EXPO_PUBLIC_APP_VARIANT ?? 'renter';
+  if (!['renter', 'owner'].includes(variant)) throw new Error('Choose renter or owner.');
+  const owner = variant === 'owner';
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- Expo loads this synchronous config as CommonJS.
+  const { name, packageId: identifier } = require('./store-apps.json')[variant];
+  const projectId = owner ? process.env.OWNER_EAS_PROJECT_ID : process.env.RENTER_EAS_PROJECT_ID;
+  const googleServicesFile = owner ? process.env.OWNER_GOOGLE_SERVICES_FILE : process.env.RENTER_GOOGLE_SERVICES_FILE;
+  const push = process.env.EXPO_PUBLIC_ENABLE_PUSH === '1';
+  const localUsb = process.env.EXPO_PUBLIC_API_URL === 'http://127.0.0.1:4000' && !profile;
+  if (push && (!projectId || (process.env.EAS_BUILD_PLATFORM === 'android' && !googleServicesFile))) {
+    throw new Error('Push requires the selected project ID and Android Firebase configuration.');
+  }
+  config = {
+    ...config,
+    name,
+    slug: owner ? 'findnearpg-owner' : 'findnearpg',
+    scheme: owner ? 'findnearpg-owner' : 'findnearpg',
+    extra: { ...config.extra, variant, push, ...(projectId && { eas: { projectId } }) },
+    ios: {
+      ...config.ios,
+      bundleIdentifier: identifier,
+      infoPlist: { ...config.ios?.infoPlist, ...(!owner && { NSPhotoLibraryUsageDescription: undefined }) },
+    },
+    android: {
+      ...config.android,
+      package: identifier,
+      adaptiveIcon: { ...config.android?.adaptiveIcon, backgroundColor: owner ? '#FFF0E7' : '#FFF6EB' },
+      blockedPermissions: [
+        ...(config.android?.blockedPermissions ?? []).filter(name => !push || !name.endsWith('POST_NOTIFICATIONS')),
+        'android.permission.ACCESS_BACKGROUND_LOCATION',
+        ...(owner ? ['android.permission.ACCESS_FINE_LOCATION', 'android.permission.ACCESS_COARSE_LOCATION'] : []),
+      ],
+      ...(push && googleServicesFile && { googleServicesFile }),
+    },
+    plugins: [
+      ...(config.plugins ?? []).map(plugin => !owner && Array.isArray(plugin) && plugin[0] === 'expo-image-picker'
+        ? [plugin[0], { ...plugin[1], photosPermission: false }] : plugin),
+      ['expo-location', {
+        locationWhenInUsePermission: owner ? false : 'Use your location to suggest a city or locality for your PG search.',
+        locationAlwaysAndWhenInUsePermission: false,
+        locationAlwaysPermission: false,
+        locationFullAccuracyPermission: false,
+        motionUsagePermission: false,
+        isIosReducedAccuracyByDefault: !owner,
+        isAndroidForegroundServiceEnabled: false,
+        isAndroidBackgroundLocationEnabled: false,
+      }],
+      ...(push ? [['expo-notifications', { color: '#BC4321', defaultChannel: 'updates' }]] : []),
+      ...(localUsb ? ['./plugins/usb-api'] : []),
+    ],
+  };
+  const distributed = profile && /^(production|preview)(-|$)/.test(profile);
+  if (distributed) {
+    if (profile.endsWith('-owner') !== owner) throw new Error('Mismatched EAS profile and app.');
     const origin = process.env.EXPO_PUBLIC_API_URL?.trim().replace(/\/+$/, '');
     if (
       !origin?.startsWith('https://') ||
@@ -15,6 +68,8 @@ module.exports = ({ config }) => {
     if (process.env.EXPO_PUBLIC_APP_ENV === 'local') {
       throw new Error('The local inbox cannot be enabled in release builds.');
     }
+  }
+  if (distributed || localUsb) {
     // Development tools can use a LAN Metro server and overlay controls.
     // The distributed app uses a public HTTPS API and no biometric prompts.
     const android = config.android ?? {};

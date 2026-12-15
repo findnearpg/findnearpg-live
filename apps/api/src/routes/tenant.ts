@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { bookingCreateSchema, reviewCreateSchema, type Paginated } from '@findnearpg/shared';
 import { requireUser } from '../auth.js';
 import { withUser } from '../db.js';
-import { badRequest, notFound } from '../errors.js';
+import { badRequest, forbidden, notFound } from '../errors.js';
 import { iso, parse } from '../http.js';
 import {
   BOOKING_FIELDS,
@@ -16,6 +16,13 @@ import {
 } from '../sql.js';
 
 export async function tenantRoutes(app: FastifyInstance) {
+  // Notifications and their badge are shared with the owner workspace.
+  app.addHook('onRequest', async (request) => {
+    if (request.portal && request.portal !== 'tenant' &&
+        !/^\/api\/me\/(?:summary|notifications(?:\/|$))/.test(request.routeOptions.url ?? '')) {
+      throw forbidden('Renter accounts only');
+    }
+  });
   app.get('/me/shortlist', async (request) => {
     const user = await requireUser(request);
     const rows = await withUser({ userId: user.id, role: user.role }, async (client) =>

@@ -2,7 +2,11 @@
 
 FindNearPG is a mobile-first way to find and shortlist paying-guest (PG) rooms in Bengaluru, request a visit, and let verified owners manage listings through moderation.
 
-The Expo app calls a Fastify API backed by Supabase Postgres. The API handles authentication, file access and booking requests. Only the server connects to Postgres.
+The renter and owner apps share a Fastify API backed by Supabase Postgres. The API handles authentication, file access and booking requests. Only the server connects to Postgres. Administration is web-only.
+
+See [Android and iOS builds, testing and release preparation](docs/MOBILE_APPS.md) and [the three web portals](docs/WEB_PORTALS.md).
+
+Follow the [project engineering standards](AGENTS.md) for changes and verification. Keep browser tests on an isolated local database with separate uploads.
 
 See the [audit and implementation plan](docs/AUDIT.md), [delivery and test report](docs/DELIVERY.md) and [release runbook](docs/RELEASE.md).
 
@@ -12,7 +16,7 @@ See the [audit and implementation plan](docs/AUDIT.md), [delivery and test repor
 apps/mobile      Expo app (Android + iOS compatible, web export for previews)
 apps/api         Fastify API, SQL migrations, seed scripts, integration tests
 packages/shared  Zod contracts, labels and shared types
-scripts          serve-web.mjs: static web export + /api proxy for one-origin previews
+scripts          serve-web.mjs: portal routing and same-origin /api proxy on each site
 PLAN.md          phased build plan and verification notes
 ```
 
@@ -49,11 +53,14 @@ Use Node 22+ and npm. A local PostgreSQL server is only needed for integration t
 4. Start the API and the app:
 
    ```bash
-   npm run api        # Fastify on http://localhost:4000
-   npm run dev        # builds the Expo web export and serves it on http://localhost:3000
+   npm run dev        # starts the local API and the three websites
    ```
 
-   Check [health](http://localhost:4000/api/health) and [plans](http://localhost:4000/api/plans). The plans endpoint should return three plans on a new database. `npm run dev` can also start the API and proxies `/api` to it. For a phone or emulator:
+   Open [Renters](http://localhost:3000), [Owners](http://owner.localhost:3000) and [Admins](http://admin.localhost:3000) in separate tabs. Each site has its own session. Use a different email for each role. Owner signup is available on the owner site. An operator provisions admins.
+
+   Rebuild with `npm run web:build` after frontend changes. See [web portals and deployment](docs/WEB_PORTALS.md) for local database copies, host mapping, independent processes and HTTPS configuration.
+
+   Check [health](http://localhost:3000/api/health) and [plans](http://localhost:3000/api/plans). The plans endpoint should return three plans on a new database. Use `npm run api` to run Fastify alone. For a phone or emulator:
 
    ```bash
    npm run mobile
@@ -90,7 +97,7 @@ Use a disposable loopback cluster. Set `TEST_DATABASE_URL` and `TEST_APP_DATABAS
 
 Use a separate local PostgreSQL instance with a disposable database and upload directory. The tests create real accounts, listings, support tickets, visits and reviews. Run `npm run db:setup` only on that loopback database. For a second run, use `npm run db:seed:reset` there to restore the fixture accounts. It intentionally removes their demo history.
 
-1. Set `APP_ENV=local`, `PORT=3312`, `API_PORT=4312` and `CORS_ORIGINS=http://127.0.0.1:3312` for the preview process. Leave SMTP disabled for this test. Keep database credentials in the server environment only.
+1. Set `APP_ENV=local`, `PORT=3312`, `API_PORT=4312` and `CORS_ORIGINS=http://localhost:3312,http://owner.localhost:3312,http://admin.localhost:3312` for the preview process. Explicitly supply the disposable database URLs and upload directory. Leave SMTP disabled for this test. Keep database credentials in the server environment only.
 2. Run `npm run web:build` and then `npm run dev`. If an export exists, the preview uses it until rebuilt.
 3. In a second terminal, set `E2E_DISPOSABLE=1`. Set `PW_CHANNEL=msedge` for installed Edge or install the Playwright browser using `npx playwright install chromium`. Run `npm run test:e2e`. Use `E2E_PORT` to override 3312.
 4. Stop the preview. Destroy disposable databases and uploads according to the local test policy. The API suite has a different reset target, `findnearpg_test`.

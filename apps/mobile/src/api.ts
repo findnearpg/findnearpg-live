@@ -1,4 +1,7 @@
+import { zonesSchema } from '@findnearpg/shared';
 import { Platform } from 'react-native';
+import { nativeRole } from './portal';
+import { requestText, RequestTimeout } from './request';
 import type {
   AuthUser,
   Booking,
@@ -13,6 +16,7 @@ import type {
 } from '@findnearpg/shared';
 
 const configured = process.env.EXPO_PUBLIC_API_URL?.trim();
+const client = nativeRole ? 'app-' + nativeRole : 'web';
 
 /**
  * On web the app is served from the same origin as the API, so requests stay
@@ -31,7 +35,7 @@ export function assetUrl(path: string): string {
 export function photoSource(path: string, token?: string | null) {
   const uri = assetUrl(path);
   return token && Platform.OS !== 'web' && path.startsWith('/files/')
-    ? { uri, headers: { Authorization: 'Bearer ' + token } }
+    ? { uri, headers: { Authorization: 'Bearer ' + token, 'x-findnearpg-client': client } }
     : { uri };
 }
 
@@ -85,23 +89,28 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
   const headers: Record<string, string> = { accept: 'application/json' };
   const isForm = typeof FormData !== 'undefined' && body instanceof FormData;
   if (body !== undefined && !isForm) headers['content-type'] = 'application/json';
-  if (Platform.OS === 'web') headers['x-findnearpg-client'] = 'web';
+  headers['x-findnearpg-client'] = client;
   if (token && token !== 'cookie') headers.authorization = `Bearer ${token}`;
 
   let response: Response;
+  let text: string;
   try {
-    response = await fetch(`${API_BASE}${path}`, {
+    ({ response, text } = await requestText(`${API_BASE}${path}`, {
       method,
       headers,
       signal,
       body: isForm ? (body as FormData) : body === undefined ? undefined : JSON.stringify(body),
-    });
+    }, isForm ? 60_000 : 30_000));
   } catch (error) {
+    if (error instanceof RequestTimeout) {
+      throw new ApiError(method === 'GET'
+        ? 'The request timed out. Check your connection and try again.'
+        : 'The server did not confirm this change. Refresh to check its status before trying again.', 0, 'timeout');
+    }
     if (error instanceof Error && error.name === 'AbortError') throw error;
     throw new ApiError('Could not reach FindNearPG. Check your connection and try again.', 0);
   }
 
-  const text = await response.text();
   let payload: unknown = null;
   if (text) {
     try {
@@ -116,14 +125,14 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
     if (token && response.status === 401 && detail?.code === 'unauthorized')
       unauthorizedHandler?.(token);
     throw new ApiError(
-      detail?.error ?? 'Something went wrong on our side. Try again in a moment.',
+      typeof detail?.error === 'string' ? detail.error : 'Something went wrong on our side. Try again in a moment.',
       response.status,
       detail?.code,
       detail?.details,
     );
   }
 
-  if (!payload)
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload))
     throw new ApiError('The server returned an unreadable response. Try again.', response.status);
   return payload as T;
 }
@@ -220,8 +229,14 @@ export type AdminStats = {
 };
 
 export const endpoints = {
+  device: (token: string, address: string, enabled: boolean) =>
+    api<{ ok: true }>('/me/device', { method: enabled ? 'POST' : 'DELETE', token, body: { address } }),
   search: (query: string, signal?: AbortSignal) =>
-    api<Paginated<ListingSummary>>(`/search?${query}`, { signal }),
+    api<Paginated<ListingSummary> & { zones?: unknown; truncated?: boolean }>(`/search?${query}`, { signal })
+      .then(result => ({ ...result, zones: zonesSchema.parse(result.zones ?? []) })),
+  locations: (query: string, page: number, signal: AbortSignal) =>
+    api<{ items: { city: string; area: string; listings: number }[]; hasMore: boolean }>(
+      '/locations?q=' + encodeURIComponent(query) + '&page=' + page, { signal }),
   cities: (signal?: AbortSignal) =>
     api<{ items: { city: string; listings: number }[] }>('/cities', { signal }),
   listing: (id: string, signal?: AbortSignal, token?: string | null) =>

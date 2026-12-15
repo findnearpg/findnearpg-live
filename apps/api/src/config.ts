@@ -3,9 +3,13 @@ import path from 'node:path';
 import { assertSeparateDatabaseLogins, databaseConfig } from './database-config.js';
 
 const repoRoot = path.resolve(import.meta.dirname, '../../..');
-for (const file of ['.env.local', '.env']) {
-  const candidate = path.join(repoRoot, file);
-  if (existsSync(candidate)) process.loadEnvFile(candidate);
+const cloudflareWorker = process.env.FINDNEARPG_WORKER === '1';
+// Like the portal server, explicitly hosted processes use only injected settings.
+if (!cloudflareWorker && (!process.env.APP_ENV || process.env.APP_ENV === 'local')) {
+  for (const file of ['.env.local', '.env']) {
+    const candidate = path.join(repoRoot, file);
+    if (existsSync(candidate)) process.loadEnvFile(candidate);
+  }
 }
 
 function required(name: string): string {
@@ -25,12 +29,14 @@ const runtimeDatabaseUrl = process.env.APP_DATABASE_URL ?? (
   appEnv === 'local' ? privilegedDatabaseUrl : ''
 );
 if (!runtimeDatabaseUrl) throw new Error('Set APP_DATABASE_URL to a dedicated restricted runtime login');
-if (appEnv !== 'local') {
+// Hyperdrive supplies connection strings through separate bindings. The Worker
+// startup gate verifies the actual PostgreSQL users and role graph after connect.
+if (appEnv !== 'local' && !cloudflareWorker) {
   assertSeparateDatabaseLogins(privilegedDatabaseUrl, runtimeDatabaseUrl);
 }
 
 const uploadDirSetting = process.env.UPLOAD_DIR ?? './var/uploads';
-if (appEnv !== 'local') {
+if (appEnv !== 'local' && !cloudflareWorker) {
   if (!process.env.UPLOAD_DIR || !path.isAbsolute(process.env.UPLOAD_DIR)) {
     throw new Error('Set UPLOAD_DIR to an absolute mounted storage path outside local development');
   }
@@ -43,29 +49,31 @@ const uploadDir = path.resolve(repoRoot, uploadDirSetting);
 export const config = {
   appEnv,
   isProduction: appEnv === 'production',
-  trustProxy: process.env.TRUST_PROXY?.split(',')
+    trustProxy: cloudflareWorker ? true : process.env.TRUST_PROXY?.split(',')
     .map((item) => item.trim())
     .filter(Boolean),
   database: databaseConfig(
     privilegedDatabaseUrl,
     process.env.SUPABASE_DB_PASSWORD,
     databaseSchema,
+    cloudflareWorker,
   ),
   runtimeDatabase: databaseConfig(
     runtimeDatabaseUrl,
     process.env.APP_DATABASE_PASSWORD,
     databaseSchema,
+    cloudflareWorker,
   ),
   runtimeDatabaseExplicit: Boolean(process.env.APP_DATABASE_URL),
   authSecret: required('AUTH_SECRET'),
   port: Number(process.env.API_PORT ?? 4000),
-  publicApiUrl: process.env.PUBLIC_API_URL ?? `http://localhost:${process.env.API_PORT ?? 4000}`,
-  uploadDir,
+  publicApiUrl: process.env.PUBLIC_API_URL ?? (cloudflareWorker ? '' : `http://localhost:${process.env.API_PORT ?? 4000}`),
+  uploadDir: cloudflareWorker ? '/findnearpg/r2' : uploadDir,
   corsOrigins: (process.env.CORS_ORIGINS ?? 'http://localhost:3000')
     .split(',')
     .map((origin) => origin.trim())
     .filter(Boolean),
-  mailFrom: process.env.MAIL_FROM ?? 'FindNearPG <no-reply@findnearpg.example>',
+  mailFrom: process.env.MAIL_FROM?.trim() || (cloudflareWorker ? '' : 'FindNearPG <no-reply@findnearpg.example>'),
   smtpUrl: process.env.SMTP_URL ?? '',
   sessionDays: 30,
   otpTtlMinutes: 10,
@@ -93,17 +101,21 @@ if (appEnv !== 'local') {
   } catch {
     // Avoid logging a URL that might contain credentials.
   }
+  const realMailFrom = /[^\s<>]+@[^\s<>]+\.[^\s<>]+/.test(config.mailFrom) &&
+    !config.mailFrom.includes('.example');
   if (
-    !smtpReady ||
-    !/[^\s<>]+@[^\s<>]+\.[^\s<>]+/.test(config.mailFrom) ||
-    config.mailFrom.includes('.example')
+    (!smtpReady && (!cloudflareWorker || Boolean(config.smtpUrl))) ||
+    ((!cloudflareWorker || smtpReady) && !realMailFrom)
   ) {
-    throw new Error('Set SMTP_URL and a real MAIL_FROM outside local development');
+    throw new Error('Set a valid SMTP_URL and real MAIL_FROM outside local development');
   }
-  if (!config.corsOrigins.length || !config.corsOrigins.every(isHttpsOrigin)) {
+  if ((!config.corsOrigins.length && !cloudflareWorker) || !config.corsOrigins.every(isHttpsOrigin)) {
     throw new Error('Set exact HTTPS origins in CORS_ORIGINS');
   }
-  if (!isHttpsOrigin(required('PUBLIC_API_URL').replace(/\/+$/, ''))) {
+  if (
+    (!cloudflareWorker && !config.publicApiUrl) ||
+    (config.publicApiUrl && !isHttpsOrigin(config.publicApiUrl.replace(/\/+$/, '')))
+  ) {
     throw new Error('Use an HTTPS origin for PUBLIC_API_URL');
   }
 }

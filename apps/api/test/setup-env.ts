@@ -26,7 +26,9 @@ if (testUrl.host !== runtimeUrl.host || testUrl.username === runtimeUrl.username
 }
 
 process.env.APP_ENV = 'local';
+process.env.PORT = '3000';
 process.env.SMTP_URL = '';
+delete process.env.PUSH_DEVICE_DIR;
 process.env.DATABASE_URL = testUrl.toString();
 process.env.APP_DATABASE_URL = runtimeUrl.toString();
 delete process.env.APP_DATABASE_PASSWORD;

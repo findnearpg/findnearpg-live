@@ -1,8 +1,10 @@
+import type { SearchFilters } from './search-state';
 import { Image } from 'expo-image';
-import { useRouter } from 'expo-router';
-import { useState } from 'react';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useCallback, useState } from 'react';
 import type { ListingSummary } from '@findnearpg/shared';
-import { Platform, Pressable, View, StyleSheet } from 'react-native';
+import { Platform, Pressable, ScrollView, View, StyleSheet, useWindowDimensions } from 'react-native';
+import { nativeRole } from './portal';
 import { assetUrl, endpoints, errorMessage } from './api';
 import { useAuth, signInPath } from './auth';
 import { useQuery } from './hooks';
@@ -13,10 +15,16 @@ import { BedDouble, Heart, ImageOff, MapPin, Star, Utensils } from './icons';
 
 export function ListingGrid({
   items,
+  carousel = false,
+  match,
+  largePhotos,
   shortlist = false,
   onRemove,
 }: {
   items: ListingSummary[];
+  carousel?: boolean;
+  match?: Pick<SearchFilters, 'sharing' | 'maxRent'>;
+  largePhotos?: boolean;
   shortlist?: boolean;
   onRemove?: (id: string) => void;
 }) {
@@ -49,50 +57,113 @@ export function ListingGrid({
       setBusy(null);
     }
   };
-  const columns = width >= 1080 ? 4 : width >= 815 ? 3 : width >= 550 ? 2 : 1;
-  const gap = 20;
+  const { width: windowWidth, fontScale } = useWindowDimensions();
+  const mobile = nativeRole === 'tenant';
+  useFocusEffect(useCallback(() => {
+    if (mobile) setChanges({});
+  }, [mobile]));
+  const gap = mobile ? 12 : 20;
+  const available = width || Math.max(0, windowWidth - 32);
+  const columns = mobile ? Math.max(1, Math.floor(available / (320 * Math.max(1, fontScale))))
+    : width >= 1080 ? 4 : width >= 815 ? 3 : width >= 550 ? 2 : 1;
+  const tileWidth = carousel
+    ? Math.min(370, available - (items.length > 1 ? 29 : 0))
+    : Math.floor((available - gap * (columns - 1)) / columns);
+  const cards = items.map(item => {
+    const selected = changes[item.id] ?? (shortlist || !!saved.data?.includes(item.id));
+    const props = {
+      listing: item, selected, disabled: !!busy || saved.loading,
+      onOpen: () => {
+        const room = new URLSearchParams();
+        if (match?.sharing) room.set('sharing', String(match.sharing));
+        if (match?.maxRent) room.set('maxRent', String(match.maxRent));
+        const query = room.toString();
+        router.push('/listing/' + item.id + (query ? '?' + query : ''));
+      },
+      onSave: () => toggle(item.id, selected),
+    };
+    return (
+      <View key={item.id} style={{ width: !carousel && columns === 1 ? '100%' : tileWidth }}>
+        {mobile ? <MobileListing {...props} featured={carousel || (largePhotos ?? (items.length === 1 && columns === 1)) || fontScale > 1.28 || tileWidth < 286} />
+          : <ListingCard {...props} />}
+      </View>
+    );
+  });
   return (
     <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)} style={{ gap: 12 }}>
       {error && <Notice tone="danger">{error}</Notice>}
       {saved.error && <Notice tone="warning">{saved.error}</Notice>}
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap }}>
-        {items.map((item) => {
-          const selected = changes[item.id] ?? (shortlist || !!saved.data?.includes(item.id));
-          return (
-            <View
-              key={item.id}
-              style={{
-                width: columns === 1 ? '100%' : Math.floor((width - gap * (columns - 1)) / columns),
-              }}
-            >
-              <ListingCard
-                listing={item}
-                selected={selected}
-                disabled={!!busy || saved.loading}
-                onOpen={() => router.push('/listing/' + item.id)}
-                onSave={() => toggle(item.id, selected)}
-              />
-            </View>
-          );
-        })}
-      </View>
+      {carousel ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} decelerationRate="fast"
+          snapToInterval={tileWidth + gap} disableIntervalMomentum
+          contentContainerStyle={{ gap, paddingBottom: 4 }}>
+          {cards}
+        </ScrollView>
+      ) : <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap }}>{cards}</View>}
     </View>
   );
 }
 
-function ListingCard({
-  listing,
-  selected,
-  disabled,
-  onOpen,
-  onSave,
-}: {
+type ListingProps = {
   listing: ListingSummary;
   selected: boolean;
   disabled: boolean;
   onOpen: () => void;
   onSave: () => void;
-}) {
+};
+
+function MobileListing({ listing, selected, disabled, onOpen, onSave, featured }: ListingProps & { featured: boolean }) {
+  const [failed, setFailed] = useState(false);
+  const cover = listing.photos[0];
+  const beds = listing.availableBeds;
+  const vacancy = beds ? beds + (beds === 1 ? ' bed free' : ' beds free') : 'Full';
+  const gender = genderLabel(listing.genderPolicy);
+  const meals = foodLabel(listing.foodPolicy);
+  return (
+    <View style={styles.mobileCard}>
+      <Pressable accessibilityRole="button" onPress={onOpen}
+        accessibilityLabel={`${listing.title}, ${listing.area}, ${listing.city}, ${gender}, ${meals}, from ${rent(listing.minRent)}, ${vacancy}${listing.isDemo ? ', demo' : ''}`}
+        style={({ pressed }) => [{ opacity: pressed ? 0.8 : 1 }, !featured && styles.compact]}>
+        <View style={[styles.photo, featured ? styles.panorama : styles.thumb]}>
+          {cover && !failed ? <Image source={{ uri: assetUrl(cover.url) }} contentFit="cover"
+            accessibilityLabel={cover.alt || listing.title} style={StyleSheet.absoluteFill} onError={() => setFailed(true)} />
+            : <ImageOff size={24} color={colors.muted} accessibilityLabel="Photo unavailable" />}
+          {featured && <View style={styles.tag}><AppText variant="caption" bold>{gender}</AppText></View>}
+          {listing.isDemo && <View style={styles.demo}><AppText style={{ color: colors.white, fontSize: 11, lineHeight: 18 }}>Demo</AppText></View>}
+        </View>
+        <View style={[styles.description, !featured && { flex: 1, padding: 0, paddingVertical: 3 }]}>
+          <View style={[styles.line, { flexWrap: 'wrap' }]}>
+            <AppText variant="subtitle" style={{ fontSize: featured ? 20 : 17 }}>{inr(listing.minRent)}</AppText>
+            <AppText variant="caption" muted>/mo</AppText>
+            {listing.rating !== null && <View style={[styles.line, { marginLeft: 'auto' }]}>
+              <Star size={14} fill="#EAA12A" color="#C78009" />
+              <AppText variant="caption" bold>{listing.rating.toFixed(1)}</AppText>
+            </View>}
+          </View>
+          <AppText bold variant={featured ? 'body' : 'small'} numberOfLines={2}>{listing.title}</AppText>
+          <View style={styles.line}>
+            <MapPin size={14} color={colors.muted} />
+            <AppText muted variant="caption" style={{ flex: 1 }} numberOfLines={1}>{listing.area}, {listing.city}</AppText>
+          </View>
+          <View style={[styles.line, { flexWrap: 'wrap', columnGap: 7 }]}>
+            <AppText variant="caption" bold style={{ color: beds ? colors.success : colors.warning }}>{vacancy}</AppText>
+            <AppText variant="caption" muted>{featured ? meals : gender + ' · ' + meals}</AppText>
+          </View>
+        </View>
+      </Pressable>
+      <Pressable accessibilityRole="button" accessibilityState={{ selected, disabled }}
+        accessibilityLabel={(selected ? 'Remove from saved, ' : 'Save, ') + listing.title}
+        onPress={onSave} disabled={disabled}
+        style={[styles.save, featured ? { right: 5, top: 5 } : { left: 10, top: 10 }]}>
+        <View style={styles.saveCircle}>
+          <Heart color={selected ? colors.accent : colors.heading} fill={selected ? colors.accent : 'transparent'} size={18} />
+        </View>
+      </Pressable>
+    </View>
+  );
+}
+
+function ListingCard({ listing, selected, disabled, onOpen, onSave }: ListingProps) {
   const [focused, setFocused] = useState(false);
   const [failed, setFailed] = useState(false);
   const cover = listing.photos[0];
@@ -208,6 +279,17 @@ function ListingCard({
   );
 }
 const styles = StyleSheet.create({
+  mobileCard: {
+    backgroundColor: colors.surface, borderRadius: radii.lg, overflow: 'hidden',
+    borderWidth: 1, borderColor: colors.border,
+  },
+  compact: { flexDirection: 'row', gap: 12, padding: 9 },
+  photo: { alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surfaceAlt, overflow: 'hidden' },
+  panorama: { width: '100%', aspectRatio: 1.75 },
+  thumb: { width: '34%', minHeight: 126, borderRadius: radii.md },
+  description: { gap: 5, padding: 13 },
+  save: { position: 'absolute', width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  saveCircle: { backgroundColor: colors.surface, width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
   card: {
     flexGrow: 1,
     backgroundColor: colors.surface,

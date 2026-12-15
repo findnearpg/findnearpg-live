@@ -5,7 +5,8 @@ import { View } from 'react-native';
 import { errorMessage } from '../../src/api';
 import { returnPath, useAuth } from '../../src/auth';
 import { space } from '../../src/theme';
-import { AppText, BrandMark, Button, Card, Field, Notice, Screen, Segmented } from '../../src/ui';
+import { nativeRole, audience, portal } from '../../src/portal';
+import { AppText, BrandMark, Button, Card, Field, Notice, Screen } from '../../src/ui';
 
 type Role = 'tenant' | 'owner';
 
@@ -15,7 +16,7 @@ export default function SignUpScreen() {
   const next = returnPath(params.next);
   const { signUp } = useAuth();
 
-  const [role, setRole] = useState<Role>(params.role === 'owner' ? 'owner' : 'tenant');
+  const role: Role = audience === 'owner' ? 'owner' : 'tenant';
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -41,7 +42,6 @@ export default function SignUpScreen() {
       const result = await signUp(parsed.data);
       const query = new URLSearchParams({ email: result.email });
       if (next) query.set('next', next);
-      query.set('role', role);
       router.push(`/auth/verify?${query.toString()}` as never);
     } catch (caught) {
       setError(errorMessage(caught));
@@ -55,7 +55,7 @@ export default function SignUpScreen() {
   return (
     <Screen title="Create account" back testID="sign-up-screen">
       <View style={{ gap: 6, paddingTop: space.xs }}>
-        <BrandMark />
+        {portal !== 'owner' && nativeRole !== 'tenant' && <BrandMark />}
         <AppText variant="display" accessibilityRole="header" style={{ fontSize: 32, lineHeight: 39 }}>
           {role === 'owner' ? 'List your PG on FindNearPG.' : 'Start with a shortlist.'}
         </AppText>
@@ -67,18 +67,6 @@ export default function SignUpScreen() {
       </View>
 
       <Card style={{ gap: space.md, padding: space.lg }}>
-        <View style={{ gap: 6 }}>
-          <AppText variant="label">I am creating this account to</AppText>
-          <Segmented
-            label="Account type"
-            options={[
-              { label: 'Find a PG', value: 'tenant' },
-              { label: 'List a PG', value: 'owner' },
-            ]}
-            value={role}
-            onChange={(value) => setRole(value)}
-          />
-        </View>
         <Field
           label="Full name"
           placeholder="Meera Raghavan"

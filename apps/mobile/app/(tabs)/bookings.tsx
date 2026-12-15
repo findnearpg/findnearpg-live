@@ -9,6 +9,8 @@ import { bookingLabel, inr, longDate } from '../../src/format';
 import { isUnauthorized, useQuery } from '../../src/hooks';
 import { colors, radii, space } from '../../src/theme';
 import { TabGate } from '../../src/tab-gate';
+import { nativeRole } from '../../src/portal';
+import { GuestPrompt } from '../../src/renter/GuestPrompt';
 import {
   AppText,
   Badge,
@@ -21,6 +23,7 @@ import {
   LoadingList,
   Notice,
   Screen,
+  Segmented,
 } from '../../src/ui';
 
 const STATUS_TONE: Record<BookingStatus, 'accent' | 'success' | 'warning' | 'danger' | 'neutral'> = {
@@ -32,6 +35,8 @@ const STATUS_TONE: Record<BookingStatus, 'accent' | 'success' | 'warning' | 'dan
 };
 
 function BookingsContent() {
+  const mobile = nativeRole === 'tenant';
+  const [section, setSection] = useState<'all' | 'active' | 'past'>('all');
   const router = useRouter();
   const { user, token, ready } = useAuth();
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -49,6 +54,10 @@ function BookingsContent() {
   );
 
   const items = data?.items ?? [];
+  const visible = items.filter(item => {
+    const active = item.status === 'requested' || item.status === 'accepted';
+    return section === 'all' || (section === 'active' ? active : !active);
+  });
 
   const cancel = async (booking: Booking) => {
     if (!token) return;
@@ -98,12 +107,13 @@ function BookingsContent() {
   if (!ready) {
     return (
       <Screen title="My bookings">
-        <LoadingList rows={2} />
+        <LoadingList layout="rows" label="Loading visit requests" rows={2} />
       </Screen>
     );
   }
 
   if (!user) {
+    if (mobile) return <Screen title="Bookings" testID="bookings-screen"><GuestPrompt page="/bookings" /></Screen>;
     return (
       <Screen title="My bookings" testID="bookings-screen">
         <View style={{ gap: 6, paddingTop: space.xs }}>
@@ -130,18 +140,22 @@ function BookingsContent() {
   }
 
   return (
-    <Screen title="My bookings" testID="bookings-screen">
-      <View style={{ gap: 4, paddingTop: space.xs }}>
+    <Screen title={mobile ? 'Bookings' : 'My bookings'} testID="bookings-screen"
+      onRefresh={reload} refreshing={loading && !!data}>
+      {mobile ? (
+        <Segmented label="Filter bookings" value={section} onChange={setSection} options={[
+          { value: 'all', label: 'All' }, { value: 'active', label: 'Active' }, { value: 'past', label: 'History' },
+        ]} />
+      ) : <View style={{ gap: 4, paddingTop: space.xs }}>
         <AppText variant="display" accessibilityRole="header" style={{ fontSize: 32, lineHeight: 39 }}>
           My bookings.
         </AppText>
         <AppText muted>
           Visit requests and their status. Rents show what was agreed when you sent each request.
         </AppText>
-      </View>
-
+      </View>}
       {notice ? <Notice tone="info">{notice}</Notice> : null}
-      {loading ? <LoadingList rows={2} /> : null}
+      {loading ? <LoadingList layout="rows" label="Loading visit requests" rows={2} /> : null}
       {!loading && error ? (
         <ErrorState title="Bookings did not load" message={error} onRetry={reload} />
       ) : null}
@@ -154,15 +168,19 @@ function BookingsContent() {
         />
       ) : null}
 
-      {!loading && !error && items.length > 0
-        ? items.map((booking) => {
+      {!loading && !error && items.length > 0 && !visible.length && (
+        <EmptyState title={section === 'active' ? 'No active visits' : 'No past visits'}
+          body="Switch to All to see your other visit requests." actionLabel="Show all" onAction={() => setSection('all')} />
+      )}
+      {!loading && !error && visible.length > 0
+        ? visible.map((booking) => {
             const canCancel = booking.status === 'requested' || booking.status === 'accepted';
             const canReview =
               booking.status === 'completed' && !booking.hasReview && !reviewed.includes(booking.id);
             return (
               <Card key={booking.id} style={{ gap: space.sm, padding: space.md }}>
-                <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
-                  <View style={{ flex: 1, gap: 2 }}>
+                <View style={{ flexDirection: mobile ? 'column-reverse' : 'row', alignItems: 'flex-start', gap: 8 }}>
+                  <View style={{ flex: mobile ? undefined : 1, gap: 2 }}>
                     <AppText variant="subtitle" style={{ fontSize: 18 }}>
                       {booking.propertyTitle}
                     </AppText>
@@ -170,7 +188,12 @@ function BookingsContent() {
                       {booking.propertyArea} · {booking.roomTypeName}
                     </AppText>
                   </View>
-                  <Badge label={bookingLabel(booking.status)} tone={STATUS_TONE[booking.status]} />
+                  {mobile ? (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                      <Badge label={bookingLabel(booking.status)} tone={STATUS_TONE[booking.status]} />
+                      <AppText variant="caption" muted>Requested {longDate(booking.createdAt)}</AppText>
+                    </View>
+                  ) : <Badge label={bookingLabel(booking.status)} tone={STATUS_TONE[booking.status]} />}
                 </View>
 
                 <View
@@ -183,18 +206,18 @@ function BookingsContent() {
                     padding: space.sm,
                   }}
                 >
-                  <View style={{ gap: 2 }}>
+                  <View style={{ gap: 2, flexGrow: mobile ? 1 : 0 }}>
                     <AppText variant="label">Rent at request</AppText>
                     <AppText bold>{inr(booking.rentAtSubmission)}/mo</AppText>
                   </View>
-                  <View style={{ gap: 2 }}>
+                  <View style={{ gap: 2, flexGrow: mobile ? 1 : 0 }}>
                     <AppText variant="label">Visit</AppText>
                     <AppText>{longDate(booking.visitAt)}</AppText>
                   </View>
-                  <View style={{ gap: 2 }}>
+                  {!mobile && <View style={{ gap: 2 }}>
                     <AppText variant="label">Requested</AppText>
                     <AppText>{longDate(booking.createdAt)}</AppText>
-                  </View>
+                  </View>}
                 </View>
 
                 {booking.ownerNote ? (
@@ -297,8 +320,7 @@ function BookingsContent() {
           })
         : null}
 
-      <View style={{ height: 8 }} />
-      <SignOutButton variant="ghost" />
+      {!mobile && <><View style={{ height: 8 }} /><SignOutButton variant="ghost" /></>}
     </Screen>
   );
 }

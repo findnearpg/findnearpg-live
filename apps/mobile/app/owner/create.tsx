@@ -1,3 +1,4 @@
+import { PropertyPin, parsePin } from '../../src/PropertyPin';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
@@ -17,7 +18,14 @@ import { foodLabel, genderLabel } from '../../src/format';
 import { space } from '../../src/theme';
 import { AppText, Button, Card, Chip, Field, Notice, Screen, Segmented } from '../../src/ui';
 
-import { RoomFields, blankRoom, type RoomDraft } from '../../src/RoomFields';
+import { workspace } from '../../src/portal';
+import { RoomFields, roomError, blankRoom, type RoomDraft } from '../../src/RoomFields';
+
+function goToSection(id: string) {
+  const section = document.getElementById(id);
+  section?.scrollIntoView({ block: 'start' });
+  section?.focus({ preventScroll: true });
+}
 
 type PickedPhoto = { uri: string; name: string; type: string; size: number };
 
@@ -29,6 +37,7 @@ export default function CreateListingScreen() {
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [pin, setPin] = useState('');
   const [address, setAddress] = useState('');
   const [city, setCity] = useState('Bengaluru');
   const [area, setArea] = useState('');
@@ -96,6 +105,7 @@ export default function CreateListingScreen() {
       title,
       description,
       address,
+      pin: parsePin(pin),
       city,
       area,
       genderPolicy: gender,
@@ -122,12 +132,19 @@ export default function CreateListingScreen() {
     parsedRooms.forEach((room, index) => {
       if (room.success) return;
       const issue = room.error.issues[0];
-      if (issue) fieldErrors[`room-${index}`] = `${String(issue.path[0])}: ${issue.message}`;
+      if (issue) fieldErrors[`room-${index}`] = roomError(issue);
     });
     if (submitForReview && photos.length === 0) fieldErrors.photos = 'Add at least one photo of the PG.';
     if (Object.keys(fieldErrors).length > 0) {
       setErrors(fieldErrors);
       setFormError('Check the highlighted fields before continuing.');
+      if (workspace) requestAnimationFrame(() => {
+        if (!parsed.success) {
+          const invalid = document.querySelector<HTMLElement>('.op-page [aria-invalid="true"]');
+          invalid?.focus();
+          invalid?.scrollIntoView({ block: 'center' });
+        } else goToSection(fieldErrors.photos ? 'photos' : 'rooms');
+      });
       return;
     }
 
@@ -221,7 +238,13 @@ export default function CreateListingScreen() {
 
   return (
     <Screen title="New listing" back testID="create-listing-screen">
-      <View style={{ gap: 4 }}>
+      {workspace ? <>
+        <div><h1>New listing</h1><p className="op-sub">Save a draft with property and room details. Add a photo when you’re ready for review.</p></div>
+        <nav className="op-jump" aria-label="Listing sections">
+          {['Details', 'Facilities', 'Photos', 'Rooms', 'Save'].map((label, i) =>
+            <button key={label} onClick={() => goToSection(label.toLowerCase())}><span>{i + 1}.</span>{label}</button>)}
+        </nav>
+      </> : <View style={{ gap: 4 }}>
         <AppText variant="eyebrow">New listing</AppText>
         <AppText variant="display" accessibilityRole="header" style={{ fontSize: 32, lineHeight: 39 }}>
           Add your PG details.
@@ -230,11 +253,12 @@ export default function CreateListingScreen() {
           Renters see photos, rent, sharing and meals. Every new listing goes to moderation before it
           appears in search.
         </AppText>
-      </View>
+      </View>}
 
-      {formError ? <Notice tone="danger">{formError}</Notice> : null}
+      {!workspace && formError ? <Notice tone="danger">{formError}</Notice> : null}
 
       <Card style={{ gap: space.md, padding: space.lg }}>
+        {workspace && <h2 id="details" tabIndex={-1}>1. Property details</h2>}
         <Field
           label="Listing title"
           placeholder="Sunny double sharing near Koramangala"
@@ -245,7 +269,7 @@ export default function CreateListingScreen() {
         />
         <Field
           label="Description"
-          hint="At least 30 characters about the rooms, house rules and meals."
+          hint="At least 20 characters about the rooms, house rules and meals."
           value={description}
           onChangeText={setDescription}
           multiline
@@ -261,6 +285,7 @@ export default function CreateListingScreen() {
           error={errors.address}
           required
         />
+        <PropertyPin value={pin} change={setPin} error={errors.pin} />
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
           <View style={{ flexGrow: 1, minWidth: 180 }}>
             <Field label="City" value={city} onChangeText={setCity} error={errors.city} required />
@@ -277,6 +302,7 @@ export default function CreateListingScreen() {
           </View>
         </View>
 
+        {workspace && <h2 id="facilities" tabIndex={-1}>2. Policies and facilities</h2>}
         <View style={{ gap: 6 }}>
           <AppText variant="label">Who is it for</AppText>
           <Segmented
@@ -320,11 +346,10 @@ export default function CreateListingScreen() {
         </View>
       </Card>
 
-      <View style={{ gap: space.sm }}>
+      <View nativeID={workspace ? 'photo-panel' : undefined} style={{ gap: space.sm }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <AppText variant="title" style={{ flex: 1 }}>
-            Photos
-          </AppText>
+          {workspace ? <h2 id="photos" tabIndex={-1} className="op-grow">3. Photos</h2> :
+            <AppText variant="title" style={{ flex: 1 }}>Photos</AppText>}
           <AppText muted style={{ fontSize: 13 }}>
             {photos.length}/6
           </AppText>
@@ -368,7 +393,8 @@ export default function CreateListingScreen() {
       </View>
 
       <View style={{ gap: space.sm }}>
-        <AppText variant="title">Rooms and prices</AppText>
+        {workspace ? <h2 id="rooms" tabIndex={-1}>4. Rooms and prices</h2> :
+          <AppText variant="title">Rooms and prices</AppText>}
         <AppText muted style={{ fontSize: 13.5 }}>
           Rent is per bed, per month. Available beds must not be more than total beds.
         </AppText>
@@ -403,6 +429,8 @@ export default function CreateListingScreen() {
         />
       </View>
 
+      {workspace && <h2 id="save" tabIndex={-1}>5. Save your listing</h2>}
+      {workspace && formError && <Notice tone="danger">{formError}</Notice>}
       <View style={{ paddingVertical: space.xs }}>
         <AppText muted style={{ fontSize: 12.5 }}>
           By submitting you confirm these details are accurate for the PG you own or manage. Admin

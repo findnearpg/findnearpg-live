@@ -1,12 +1,14 @@
 {
   "name": "@findnearpg/api",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "start": "tsx src/server.ts",
     "db:migrate": "tsx scripts/migrate.ts",
+    "db:security:verify": "tsx scripts/database-security.ts verify",
+    "db:security:monitor": "tsx scripts/database-security.ts monitor",
     "db:schema:copy": "tsx scripts/copy-schema-data.ts",
     "db:seed": "tsx scripts/seed.ts",
     "db:seed:reset": "tsx scripts/seed.ts --reset",
@@ -20,6 +22,7 @@
     "@fastify/rate-limit": "^10.2.2",
     "@findnearpg/shared": "*",
     "fastify": "^5.2.1",
+    "h3-js": "^4.5.0",
     "nodemailer": "^10.6.6",
     "pg": "8.23.1",
     "sharp": "^0.35.6",

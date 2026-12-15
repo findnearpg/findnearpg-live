@@ -39,7 +39,10 @@ apps/mobile/ios/
 *.p12
 *.mobileprovision
 play-service-account.json
+**/*google-services*.json
+**/GoogleService-Info*.plist
 playwright-report/
 test-results/
 var/qa/
+/.cloudflare/
 /.cxx/

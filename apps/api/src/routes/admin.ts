@@ -61,7 +61,7 @@ export async function adminRoutes(app: FastifyInstance) {
         [ownerCursor?.id ?? null, ownerCursor?.time ?? null, ownerCursor?.time === null, PAGE_SIZE + 1],
       );
       const propertyRows = await client.query<ListingRow & { owner_name: string; cursor_time: string | null; cursor_id: string }>(
-        `select ${LISTING_FIELDS}, u.full_name as owner_name,
+        `select ${LISTING_FIELDS}, p.pin, u.full_name as owner_name,
                 to_char(p.submitted_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor_time,
                 p.id as cursor_id
          ${LISTING_FROM}
@@ -131,6 +131,7 @@ export async function adminRoutes(app: FastifyInstance) {
       })),
       properties: result.properties.map((row) => ({
         ...mapListing(row),
+        pin: row.pin,
         ownerName: row.owner_name,
       })),
       ownersNextCursor: result.ownersNextCursor,

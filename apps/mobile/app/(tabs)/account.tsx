@@ -3,22 +3,28 @@ import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
 import { profileUpdateSchema } from '@findnearpg/shared';
 import { useState } from 'react';
-import { ChevronRight } from '../../src/icons';
+import { Bell, CalendarDays, ChevronRight, CircleUserRound, Heart, Info, ShieldCheck } from '../../src/icons';
 import { Pressable, View } from 'react-native';
 import { ROLE_LABELS, endpoints, errorMessage, type AccountDeletionResult } from '../../src/api';
 import { useAuth } from '../../src/auth';
+import { initials } from '../../src/owner/OwnerFrame';
+import { audience, nativeRole, openOwnerSite, portal, workspace } from '../../src/portal';
 import { ownerLabel } from '../../src/format';
-import { space } from '../../src/theme';
+import { colors, space } from '../../src/theme';
 import { TabGate } from '../../src/tab-gate';
-import { AppText, Badge, BrandMark, Button, Card, Divider, Field, Notice, Screen } from '../../src/ui';
+import { AppText, Badge, BrandMark, Button, Card, Divider, Field, LoadingList, Notice, Screen } from '../../src/ui';
+
+const mobile = nativeRole === 'tenant';
 
 function Row({
   label,
+  icon: Icon,
   value,
   onPress,
   hint,
 }: {
   label: string;
+  icon?: typeof Heart;
   value?: string;
   onPress: () => void;
   hint?: string;
@@ -30,21 +36,23 @@ function Row({
       onPress={onPress}
       style={{ minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 12 }}
     >
+      {mobile && Icon && <Icon size={20} color={colors.accent} />}
       <View style={{ flex: 1, gap: 2 }}>
         <AppText bold>{label}</AppText>
-        {value ? (
+        {value && !mobile ? (
           <AppText muted variant="caption">
             {value}
           </AppText>
         ) : null}
       </View>
-      <ChevronRight size={18} color="#606762" />
+      <ChevronRight size={18} color={colors.muted} />
     </Pressable>
   );
 }
 
 function ProfileEditor() {
   const { user, token, refresh } = useAuth();
+  const [saved, setSaved] = useState(false);
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
@@ -61,6 +69,7 @@ function ProfileEditor() {
     try {
       await endpoints.updateProfile(token, parsed.data.fullName, parsed.data.phone ?? '');
       await refresh();
+      setSaved(true);
       setEditing(false);
     } catch (e) {
       setError(errorMessage(e));
@@ -71,24 +80,28 @@ function ProfileEditor() {
   if (!user) return null;
   if (!editing)
     return (
+      <>
+      {saved && portal === 'owner' && <Notice tone="success">Profile updated.</Notice>}
       <Button
         label="Edit profile"
         size="small"
         variant="secondary"
         onPress={() => {
+          setSaved(false);
           setName(user.fullName);
           setPhone(user.phone ?? '');
           setEditing(true);
           setError('');
         }}
       />
+      </>
     );
   return (
     <View style={{ gap: 12 }}>
       <Field label="Full name" value={name} onChangeText={setName} maxLength={80} required />
       <Field
         label="Mobile number"
-        hint="Optional. Shared with owners when you request a visit."
+        hint={audience === 'owner' ? 'Optional. Update listing contact details in Verification.' : 'Optional. Shared with owners when you request a visit.'}
         value={phone}
         onChangeText={setPhone}
         keyboardType="phone-pad"
@@ -154,7 +167,8 @@ function AccountContent() {
   if (!ready) {
     return (
       <Screen title="Account">
-        <AppText muted>Restoring your session…</AppText>
+        {mobile ? <LoadingList label="Loading account" layout="rows" rows={2} />
+          : <AppText muted>Restoring your session…</AppText>}
       </Screen>
     );
   }
@@ -164,12 +178,13 @@ function AccountContent() {
       <Screen title="Account" testID="account-screen">
         {deletionReport}
         <View style={{ paddingTop: space.xs, gap: 4 }}>
-          <BrandMark />
-          <AppText variant="display" accessibilityRole="header" style={{ fontSize: 32, lineHeight: 39 }}>
+          {mobile ? <CircleUserRound size={38} color={colors.accent} /> : !workspace && <BrandMark />}
+          {!mobile && <AppText variant="display" accessibilityRole="header" style={{ fontSize: 32, lineHeight: 39 }}>
             Your account.
-          </AppText>
+          </AppText>}
           <AppText muted>
-            Search and browse without an account. Sign in when you want to save PGs or request a visit.
+            {workspace ? 'Sign in to manage your properties and visit requests.' :
+              'Search and browse without an account. Sign in when you want to save PGs or request a visit.'}
           </AppText>
         </View>
         <Card style={{ gap: space.sm, padding: space.lg }}>
@@ -180,7 +195,8 @@ function AccountContent() {
             onPress={() => router.push('/auth/sign-up')}
           />
           <AppText muted style={{ fontSize: 13 }}>
-            Renter accounts save PGs and request visits. Owner accounts add and manage PG listings.
+            {workspace ? 'Create an owner account to list your PG.' :
+              'Renter accounts save PGs and request visits.'}
           </AppText>
         </Card>
 
@@ -202,42 +218,70 @@ function AccountContent() {
           />
         </Card>
 
-        <Card tone="alt" style={{ gap: space.sm }}>
-          <AppText variant="label">Owner or admin?</AppText>
-          <Button
-            label="Owner sign in"
-            variant="secondary"
-            size="small"
-            onPress={() => router.push('/auth/sign-in?next=%2Fowner')}
-          />
-          <Button
-            label="Admin moderation sign in"
-            variant="secondary"
-            size="small"
-            onPress={() => router.push('/auth/sign-in?next=%2Fadmin')}
-          />
-          <AppText muted style={{ fontSize: 12.5 }}>
-            Admin access is provisioned by an operator. It cannot be created from this screen.
-          </AppText>
-        </Card>
-
-        <Notice tone="info" title="Plans and payments">
+        {!workspace && !mobile && <Notice tone="info" title="Plans and payments">
           Booking requests and verified owner contact are included in this release. Online payments and
           automatic plan activation are not enabled yet.
-        </Notice>
+        </Notice>}
       </Screen>
     );
   }
 
+  if (portal === 'owner') return (
+    <Screen wide testID="account-screen">
+      <div><h1>Account</h1><p className="op-sub">Manage your personal profile and business settings.</p></div>
+      <div className="op-split">
+        <section className="op-panel op-box">
+          <div className="op-row"><span className="op-avatar">{initials(user.fullName)}</span>
+            <div><h2>{user.fullName}</h2><small>Property owner</small></div></div>
+          <dl className="op-details">
+            <div><dt>Sign-in email</dt><dd>{user.email}</dd></div>
+            <div><dt>Personal phone</dt><dd>{user.phone || 'Not added'}</dd></div>
+          </dl>
+          <p>To change the phone number renters see, edit your business details in Verification.</p>
+          <ProfileEditor />
+        </section>
+        <div className="op-column">
+          <section className="op-panel op-box">
+            <h2>Business settings</h2>
+            <Row label="Business details and verification" onPress={() => router.push('/owner/verification')} />
+            <Row label="Owner plans" onPress={() => router.push('/owner/plan')} />
+            <Row label="Notifications" onPress={() => router.push('/notifications')} />
+          </section>
+          <section className="op-panel op-box">
+            <h2>Help and policies</h2>
+            <Row label="Help and support" onPress={() => router.push('/support')} />
+            <Row label="Terms of use" onPress={() => router.push('/legal/terms')} />
+            <Row label="Privacy policy" onPress={() => router.push('/legal/privacy')} />
+          </section>
+        </div>
+      </div>
+      <section className="op-panel op-box op-heading">
+        <div className="op-grow"><h2>Account deletion</h2><p>Review what will be removed before confirming your request.</p></div>
+        <button className="op-btn danger" onClick={() => router.push('/account-deletion')}>Delete account</button>
+      </section>
+    </Screen>
+  );
+
   return (
     <Screen title="Account" testID="account-screen">
-      <View style={{ gap: 4, paddingTop: space.xs }}>
-        <BrandMark />
+      {mobile ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
+          <View style={{ width: 54, height: 54, borderRadius: 27, alignItems: 'center', justifyContent: 'center',
+            backgroundColor: colors.accentSoft }}>
+            <AppText bold accent>{initials(user.fullName)}</AppText>
+          </View>
+          <View style={{ flex: 1, gap: 2 }}>
+            <AppText variant="subtitle">{user.fullName}</AppText>
+            <AppText variant="small" muted>{user.email}</AppText>
+          </View>
+        </View>
+      ) : <View style={{ gap: 4, paddingTop: space.xs }}>
+        {!workspace && <BrandMark />}
         <AppText variant="display" accessibilityRole="header" style={{ fontSize: 32, lineHeight: 39 }}>
           {user.fullName}
         </AppText>
         <AppText muted>{user.email}</AppText>
-      </View>
+      </View>}
 
       <Card style={{ gap: space.sm }}>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
@@ -263,56 +307,48 @@ function AccountContent() {
       </Card>
 
       <Card style={{ gap: 2 }}>
-        <Row
+        {audience === 'tenant' && <><Row
+          icon={Heart}
           label="Saved PGs"
           value="Your shortlist, stored on your account"
           onPress={() => router.push('/(tabs)/saved')}
         />
-        <Divider />
+        <Divider /></>}
         <Row
+          icon={Bell}
           label="Notifications"
           value="Moderation decisions, visit requests and reviews"
           onPress={() => router.push('/notifications')}
         />
         <Divider />
-        <Row
+        {audience === 'tenant' && <><Row
+          icon={CalendarDays}
           label="My bookings"
           value="Visit requests, owner notes and reviews"
           onPress={() => router.push('/(tabs)/bookings')}
         />
-        <Divider />
+        <Divider /></>}
         <Row
+          icon={Info}
           label="Help and support"
           value="Common questions, contact form, policies"
           onPress={() => router.push('/support')}
         />
         <Divider />
-        <Row label="Terms of use" onPress={() => router.push('/legal/terms')} />
+        <Row icon={Info} label="Terms of use" onPress={() => router.push('/legal/terms')} />
         <Divider />
-        <Row label="Privacy policy" onPress={() => router.push('/legal/privacy')} />
+        <Row icon={ShieldCheck} label="Privacy policy" onPress={() => router.push('/legal/privacy')} />
         {user.role === 'owner' ? (
           <>
             <Divider />
-            <Row
-              label="Owner dashboard"
-              value="Listings, verification and visit requests"
-              onPress={() => router.push('/owner')}
-            />
-          </>
-        ) : null}
-        {user.role === 'admin' ? (
-          <>
-            <Divider />
-            <Row
-              label="Admin moderation"
-              value="Owner and listing review queue"
-              onPress={() => router.push('/admin')}
-            />
+            <Row label="Business verification" onPress={() => router.push('/owner/verification')} />
+            <Row label="Plans" onPress={() => router.push('/owner/plan')} />
+            <Row label="Renter reviews" onPress={() => router.push('/owner?view=reviews')} />
           </>
         ) : null}
       </Card>
 
-      {user.role === 'tenant' ? (
+      {portal === 'tenant' && user.role === 'tenant' ? (
         <Card style={{ gap: space.sm }}>
           <AppText variant="subtitle">Run a PG?</AppText>
           <AppText muted>
@@ -320,20 +356,20 @@ function AccountContent() {
             profile. Create one with a different email if you also rent out rooms.
           </AppText>
           <Button
-            label="Create an owner account"
+            label="List your PG"
             variant="secondary"
-            onPress={() => router.push('/auth/sign-up?role=owner')}
+            onPress={openOwnerSite}
           />
         </Card>
       ) : null}
 
-      <Notice tone="info" title="Policies">
+      {audience === 'tenant' && <Notice tone="info" title="Policies">
         Rents shown are monthly and exclude the deposit. A visit request is not a confirmed booking.
         Owner contact details are shared only after verification, and both owners and renters agree to
         keep them private.
-      </Notice>
+      </Notice>}
 
-      <SignOutButton variant="danger" />
+      {!workspace && <SignOutButton variant="danger" />}
       <Card tone="alt" style={{ gap: space.sm }}>
         <AppText variant="subtitle">Delete account</AppText>
         <AppText muted>
@@ -393,7 +429,7 @@ function AccountContent() {
       <AppText muted center style={{ fontSize: 12.5 }}>
         FindNearPG · Bengaluru · App version {Constants.expoConfig?.version}
       </AppText>
-      <View style={{ height: 8 }} />
+      {!mobile && <View style={{ height: 8 }} />}
     </Screen>
   );
 }

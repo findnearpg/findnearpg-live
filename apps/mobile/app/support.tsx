@@ -5,6 +5,7 @@ import { Pressable, View } from 'react-native';
 import { SUPPORT_CATEGORIES, supportRequestSchema } from '@findnearpg/shared';
 import { endpoints, errorMessage, retryAfterSeconds } from '../src/api';
 import { useAuth } from '../src/auth';
+import { audience, portal } from '../src/portal';
 import { useCooldown } from '../src/hooks';
 import { colors, radii, space } from '../src/theme';
 import { AppText, Button, Card, Field, Notice, Screen } from '../src/ui';
@@ -120,26 +121,27 @@ export default function SupportScreen() {
   const sendLabel =
     cooldown.seconds > 0 ? `Send another in ${cooldown.seconds}s` : 'Send another message';
 
-  return (
-    <Screen title="Help and support" back testID="support-screen">
-      <View style={{ gap: 4 }}>
-        <AppText variant="display" accessibilityRole="header" style={{ fontSize: 30, lineHeight: 37 }}>
-          Help and support.
-        </AppText>
-        <AppText muted>Answers to the questions renters ask most, and a way to reach a person.</AppText>
-      </View>
-
-      <Card style={{ paddingVertical: space.xs }}>
-        <AppText variant="label">Common questions</AppText>
-        {FAQ.map((item, index) => (
+  const owner = portal === 'owner';
+  const questions = (
+      <Card style={{ paddingVertical: space.md }}>
+        <AppText variant="subtitle">Common questions</AppText>
+        {(audience === 'owner' ? [
+          { question: 'How do I publish a listing?', answer: 'Choose New listing, enter your property and room details and add a photo. Submit for review. Once approved, the PG appears in renter search.' },
+          { question: 'How do I update available beds?', answer: 'Go to My listings and edit your PG. Under Rooms and availability, update Beds free now for each room and choose Save room.' },
+          { question: 'Where do I find new enquiries?', answer: 'Open Visit requests to accept or decline visits. After a visit, mark it complete so the renter can leave a review.' },
+          { question: 'How do I change my business phone?', answer: 'Go to Verification to update your business contact details. The personal number in Account is separate.' },
+          { question: 'What if my listing needs changes?', answer: 'Open the listing to read the review note. Save your changes, then choose Submit for review.' },
+          FAQ[4],
+        ] : FAQ).map((item, index) => (
           <View key={item.question}>
             {index > 0 ? <View style={{ height: 1, backgroundColor: colors.border }} /> : null}
             <FaqItem question={item.question} answer={item.answer} />
           </View>
         ))}
       </Card>
+  );
 
-      {receipt ? (
+  const contact = receipt ? (
         <Card tone="alt" style={{ gap: space.sm, padding: space.lg }}>
           <Notice tone="success" title={`Message ${receipt.reference} received`}>
             {receipt.message}
@@ -207,14 +209,28 @@ export default function SupportScreen() {
             maxLength={2000}
             required
           />
+          {owner && <small>{message.length} / 2,000 characters</small>}
           {error ? <Notice tone="danger">{error}</Notice> : null}
           <Button label="Send message" onPress={send} loading={busy} />
           <AppText muted style={{ fontSize: 12.5 }}>
             We only use these details to answer you. See how we handle data in the privacy policy below.
           </AppText>
         </Card>
-      )}
+      );
 
+  return (
+    <Screen title="Help and support" back wide={owner} testID="support-screen">
+      {owner ? <>
+        <div><h1>Help and support</h1><p className="op-sub">Find an answer or send a question to the support team.</p></div>
+        <div className="op-split">{questions}{contact}</div>
+      </> : <>
+        <View style={{ gap: 4 }}>
+          <AppText variant="display" accessibilityRole="header" style={{ fontSize: 30, lineHeight: 37 }}>Help and support.</AppText>
+          <AppText muted>{audience === 'owner' ? 'Get help with your listings, verification and visit requests.' :
+            'Answers to the questions renters ask most, and a way to reach a person.'}</AppText>
+        </View>
+        {questions}{contact}
+      </>}
       <Card style={{ gap: 2 }}>
         <Button
           label="Terms of use"

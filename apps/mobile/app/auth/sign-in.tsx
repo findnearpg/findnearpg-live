@@ -1,10 +1,12 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
-import { errorMessage } from '../../src/api';
+import { ApiError, errorMessage } from '../../src/api';
+import { nativeRole, audience, openOwnerSite, portal, workspace } from '../../src/portal';
 import { returnPath, useAuth } from '../../src/auth';
 import { colors, space } from '../../src/theme';
 import { AppText, BrandMark, Button, Card, Field, Notice, Screen } from '../../src/ui';
+import { PortalAppLinks } from '../../src/StoreLinks';
 
 export default function SignInScreen() {
   const router = useRouter();
@@ -16,11 +18,13 @@ export default function SignInScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [ownerLink, setOwnerLink] = useState(false);
   const [busy, setBusy] = useState(false);
   const [focusedField, setFocusedField] = useState<string | null>(null);
 
   const submit = async () => {
     setError(null);
+    setOwnerLink(false);
     if (!email.trim()) {
       setError('Enter the email you signed up with.');
       setFocusedField('email');
@@ -40,6 +44,7 @@ export default function SignInScreen() {
       router.replace(destination as never);
     } catch (caught) {
       setError(errorMessage(caught));
+      setOwnerLink(caught instanceof ApiError && caught.code === 'owner_site');
     } finally {
       setBusy(false);
     }
@@ -49,14 +54,16 @@ export default function SignInScreen() {
   const recoverPath = `/auth/recover?email=${encodeURIComponent(email.trim())}${next ? '&next=' + encodeURIComponent(next) : ''}`;
 
   return (
-    <Screen title="Sign in" back testID="sign-in-screen">
+    <Screen title={workspace ? undefined : 'Sign in'} back={audience === 'tenant'} testID="sign-in-screen">
       <View style={{ gap: 6, paddingTop: space.xs }}>
-        <BrandMark />
+        {!workspace && nativeRole !== 'tenant' && <BrandMark />}
         <AppText variant="display" accessibilityRole="header" style={{ fontSize: 32, lineHeight: 39 }}>
-          Welcome back.
+          {portal === 'admin' ? 'Admin sign in' : audience === 'owner' ? 'Owner sign in' : 'Welcome back.'}
         </AppText>
         <AppText muted>
-          Sign in to save PGs, request visits and follow your bookings.
+          {portal === 'admin' ? 'Use your assigned administrator account to review listings, verify owners and manage support.'
+            : audience === 'owner' ? 'Manage your properties, update room availability and respond to visit requests.'
+            : 'Sign in to save PGs, request visits and follow your bookings.'}
           {next ? ' You will return to where you left off.' : ''}
         </AppText>
       </View>
@@ -92,6 +99,7 @@ export default function SignInScreen() {
           error={focusedField === 'password' ? error : null}
         />
         {error && !focusedField ? <Notice tone="danger">{error}</Notice> : null}
+        {ownerLink && portal === 'tenant' && <Button label="Open owner portal" variant="secondary" onPress={openOwnerSite} />}
         <Button label={busy ? 'Signing in…' : 'Sign in'} onPress={submit} loading={busy} />
         <View style={{ flexDirection: 'row', gap: 12, flexWrap: 'wrap' }}>
           <Button
@@ -100,27 +108,28 @@ export default function SignInScreen() {
             size="small"
             onPress={() => router.push(recoverPath as never)}
           />
-          <Button
-            label="Create an account"
+          {portal !== 'admin' && <Button
+            label={audience === 'owner' ? 'Create an owner account' : 'Create an account'}
             variant="ghost"
             size="small"
             onPress={() => router.push(signUpPath as never)}
-          />
+          />}
         </View>
       </Card>
 
-      <Button
+      {audience === 'tenant' && <Button
         label="Keep browsing without an account"
         variant="ghost"
         onPress={() => router.replace('/(tabs)')}
-      />
+      />}
       <AppText muted center style={{ fontSize: 12.5 }}>
-        Sessions stay on this device. Sign out from Account when you finish.
+        {workspace ? 'On a shared device, sign out when you finish.' : 'Sessions stay on this device. Sign out from Account when you finish.'}
       </AppText>
-      <View style={{ height: space.sm }} />
-      <AppText muted center style={{ fontSize: 12.5, color: colors.muted }}>
+      {!workspace && <View style={{ height: space.sm }} />}
+      {!workspace && <AppText muted center style={{ fontSize: 12.5, color: colors.muted }}>
         Protected by password sign-in. OTP codes are sent by email and expire after ten minutes.
-      </AppText>
+      </AppText>}
+      <PortalAppLinks />
     </Screen>
   );
 }

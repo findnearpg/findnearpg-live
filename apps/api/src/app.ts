@@ -1,11 +1,10 @@
-import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
 import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
 import multipart from '@fastify/multipart';
 import rateLimit from '@fastify/rate-limit';
 import { config } from './config.js';
+import { identifyPortal } from './web-portal.js';
 import { bearerToken, resolveSession } from './auth.js';
 import { withUser } from './db.js';
 import { PostgresRateLimitStore } from './rate-limit-store.js';
@@ -16,6 +15,8 @@ import { listingRoutes } from './routes/listings.js';
 import { ownerRoutes } from './routes/owner.js';
 import { publicRoutes } from './routes/public.js';
 import { tenantRoutes } from './routes/tenant.js';
+import { pushRoutes } from './push.js';
+import type { ApiServices } from './photo-services.js';
 
 const CONTENT_TYPES: Record<string, string> = {
   jpg: 'image/jpeg',
@@ -24,19 +25,24 @@ const CONTENT_TYPES: Record<string, string> = {
   webp: 'image/webp',
 };
 
-export function buildApp(): FastifyInstance {
+export function buildApp(services: ApiServices): FastifyInstance {
   const app = Fastify({
     logger: config.isProduction || process.env.API_DEBUG === '1' ? { level: 'error' } : false,
     genReqId: () => randomUUID(),
     bodyLimit: 128 * 1024,
-    trustProxy: config.trustProxy?.length ? config.trustProxy : false,
+    trustProxy: typeof config.trustProxy === 'boolean'
+      ? config.trustProxy
+      : config.trustProxy?.length ? config.trustProxy : false,
     requestTimeout: 30_000,
   });
 
+  app.decorateRequest('portal', null);
+  app.decorateRequest('nativeApp', false);
   app.addHook('onRequest', async (request, reply) => {
     reply.header('cache-control', 'no-store')
       .header('x-content-type-options', 'nosniff')
       .header('x-request-id', request.id);
+    identifyPortal(request);
   });
   app.register(cors, {
     origin: (origin, callback) => {
@@ -119,7 +125,7 @@ export function buildApp(): FastifyInstance {
     if (!/^[0-9a-f-]{36}\/[0-9a-f-]{36}\.(jpg|jpeg|png|webp)$/.test(safe)) {
       return reply.status(404).send({ error: 'Photo not found', code: 'not_found' });
     }
-    const user = await resolveSession(bearerToken(request));
+    const user = await resolveSession(bearerToken(request), request.portal);
     const visible = await withUser({ userId: user?.id ?? null, role: user?.role ?? 'anon' }, (client) =>
       client.query('select 1 from property_photos where property_id = $1 and storage_path = $2', [
         safe.split('/')[0],
@@ -128,9 +134,9 @@ export function buildApp(): FastifyInstance {
     );
     if (!visible.rowCount)
       return reply.status(404).send({ error: 'Photo not found', code: 'not_found' });
-    const absolute = path.join(config.uploadDir, safe);
     try {
-      const file = await readFile(absolute);
+      const file = await services.photos.get(safe);
+      if (!file) return reply.status(404).send({ error: 'Photo not found', code: 'not_found' });
       const ext = safe.split('.').pop() ?? 'jpg';
       return reply
         .header('content-type', CONTENT_TYPES[ext] ?? 'application/octet-stream')
@@ -143,10 +149,11 @@ export function buildApp(): FastifyInstance {
 
   app.register(
     async (api) => {
-      await api.register(authRoutes);
+      await api.register(authRoutes, { photos: services.photos });
       await api.register(listingRoutes);
       await api.register(tenantRoutes);
-      await api.register(ownerRoutes);
+      await api.register(pushRoutes);
+      await api.register(ownerRoutes, services);
       await api.register(adminRoutes);
       await api.register(publicRoutes);
     },

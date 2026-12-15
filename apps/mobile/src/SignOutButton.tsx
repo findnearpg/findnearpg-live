@@ -2,6 +2,7 @@ import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { useAuth } from './auth';
 import { Button, Notice } from './ui';
+import { audience } from './portal';
 
 export function SignOutButton({ variant, size }: { variant: 'ghost' | 'danger'; size?: 'small' }) {
   const { signOut } = useAuth();
@@ -13,7 +14,7 @@ export function SignOutButton({ variant, size }: { variant: 'ghost' | 'danger'; 
     setFailed(false);
     try {
       await signOut();
-      router.replace('/(tabs)');
+      router.replace(audience === 'tenant' ? '/(tabs)' : '/auth/sign-in');
     } catch {
       setFailed(true);
     } finally {

@@ -23,6 +23,9 @@ export async function resetTestDatabase(): Promise<void> {
     );
     await admin.query(`drop database if exists findnearpg_test`);
     await admin.query(`create database findnearpg_test`);
+    // This database was just created by the guarded loopback-only test setup.
+    // Production and shared database ACLs require a separate DBA review.
+    await admin.query('revoke temporary on database findnearpg_test from public');
   } finally {
     await admin.end();
   }

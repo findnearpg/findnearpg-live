@@ -6,6 +6,7 @@ import { endpoints, errorMessage, retryAfterSeconds } from '../../src/api';
 import { returnPath, useAuth } from '../../src/auth';
 import { codeFailure, useCooldown } from '../../src/hooks';
 import { space } from '../../src/theme';
+import { nativeRole, workspace } from '../../src/portal';
 import { AppText, BrandMark, Button, Card, Field, Notice, Screen } from '../../src/ui';
 
 export default function RecoverScreen() {
@@ -14,7 +15,7 @@ export default function RecoverScreen() {
   const next = returnPath(params.next);
   const { recover } = useAuth();
 
-  const [step, setStep] = useState<'request' | 'reset'>(params.email ? 'reset' : 'request');
+  const [step, setStep] = useState<'request' | 'reset'>('request');
   const [email, setEmail] = useState(typeof params.email === 'string' ? params.email : '');
   const [code, setCode] = useState('');
   const [password, setPassword] = useState('');
@@ -68,7 +69,7 @@ export default function RecoverScreen() {
     setBusy(true);
     try {
       const user = await recover(parsed.data.email, parsed.data.code, parsed.data.password);
-      const destination = next ?? (user.role === 'owner' ? '/owner' : '/account');
+      const destination = next ?? (user.role === 'owner' ? '/owner' : user.role === 'admin' ? '/admin' : '/account');
       router.replace(destination as never);
     } catch (caught) {
       const issue = codeFailure(caught);
@@ -86,7 +87,7 @@ export default function RecoverScreen() {
   return (
     <Screen title="Reset password" back testID="recover-screen">
       <View style={{ gap: 6, paddingTop: space.xs }}>
-        <BrandMark />
+        {!workspace && nativeRole !== 'tenant' && <BrandMark />}
         <AppText variant="display" accessibilityRole="header" style={{ fontSize: 32, lineHeight: 39 }}>
           {step === 'request' ? 'Forgot your password?' : 'Choose a new password.'}
         </AppText>

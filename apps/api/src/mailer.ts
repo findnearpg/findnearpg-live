@@ -1,6 +1,7 @@
 import nodemailer from 'nodemailer';
 import { config } from './config.js';
 import { adminQuery } from './db.js';
+import { ApiError } from './errors.js';
 
 type Mail = { to: string; subject: string; text: string };
 
@@ -32,7 +33,7 @@ export async function sendMail(mail: Mail): Promise<void> {
     return;
   }
   if (config.isProduction) {
-    throw new Error('SMTP is not configured; refusing to drop an OTP email in production');
+    throw new ApiError(503, 'Email delivery is temporarily unavailable.');
   }
   await adminQuery('insert into mail_outbox (to_email, subject, body) values ($1, $2, $3)', [
     mail.to,
