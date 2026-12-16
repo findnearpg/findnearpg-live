@@ -61,7 +61,10 @@ function missingBindings(workerEnv: WorkerEnv): string[] {
   const missing: string[] = [];
   if (!workerEnv.ADMIN_DB) missing.push('ADMIN_DB');
   if (!workerEnv.RUNTIME_DB) missing.push('RUNTIME_DB');
-  if (!workerEnv.AUTH_SECRET) missing.push('AUTH_SECRET');
+  // Upload validation can supply a short stand-in for an encrypted binding.
+  // Only initialize Fastify with a production-strength secret at runtime.
+  if (typeof workerEnv.AUTH_SECRET !== 'string' || workerEnv.AUTH_SECRET.length < 32
+      || /change-me/i.test(workerEnv.AUTH_SECRET)) missing.push('AUTH_SECRET');
   return missing;
 }
 
