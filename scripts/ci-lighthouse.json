@@ -1,0 +1,10 @@
+[
+  {
+    "name": "home",
+    "url": "http://localhost:3318/"
+  },
+  {
+    "name": "public-search",
+    "url": "http://localhost:3318/search"
+  }
+]

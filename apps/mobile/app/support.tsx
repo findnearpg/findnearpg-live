@@ -28,7 +28,7 @@ const FAQ = [
   {
     question: 'What happens after I send a visit request?',
     answer:
-      'The owner accepts or declines it. Check My bookings for their decision and open the listing to contact a verified owner.',
+      'The owner accepts or declines it. Check Visit requests for their decision and open the listing to contact a verified owner.',
   },
   {
     question: 'When can I review a PG?',
@@ -38,7 +38,7 @@ const FAQ = [
   {
     question: 'Why can I not see the owner’s phone number?',
     answer:
-      'Contact details are shared only after the owner has passed verification, because both sides agree to keep them private. Look for the verified badge on the listing.',
+      'Verified owner contact details are public on a published listing, including before a visit request. Use them only to arrange a visit. Never share passwords or one-time codes.',
   },
   {
     question: 'I did not get my sign-in code.',

@@ -77,7 +77,7 @@ function command(mode: 'verify' | 'monitor', exit: number, overrides: NodeJS.Pro
   expect(record.findings.length === 0).toBe(exit === 0);
   if (exit === 0) {
     expect(record.matched).toMatchObject({ schema: 'findnearpg', tables: 19, policies: 35,
-      routines: 29, definers: 21, triggers: 10 });
+      routines: 31, definers: 23, triggers: 10 });
     expect(record.matched?.profile).toMatch(/^[a-f0-9]{64}$/);
   } else {
     expect(record.matched).toBeUndefined();

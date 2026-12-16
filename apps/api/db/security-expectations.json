@@ -131,7 +131,9 @@
       "findnearpg.is_admin()": "aa6b29ab738718d368e3da2b02a89d3537bff1e8da7f61a54ea2e8bb477ad1fd",
       "findnearpg.review_listing_content()": "c49aa7d53c2c1dc52db86fd91586dede18d86d6facc5416c7f81d77d4da57c31",
       "findnearpg.set_updated_at()": "42577a88cd2786f1e17ebfd0e621b3233a58e1b38000911c6660daaa9861b5eb",
-      "findnearpg.shares_booking_with_owner(uuid)": "56b19b5750224ec5ef0532fb3534ed7eda1d62c9520e30b714d04d0f6cb78b20"
+      "findnearpg.shares_booking_with_owner(uuid)": "56b19b5750224ec5ef0532fb3534ed7eda1d62c9520e30b714d04d0f6cb78b20",
+      "findnearpg.fn_admin_action(uuid,text,text)": "75b3b4dd96c70f3e07835907dc644d3455c3bf338f9a2c908c9c99c22909b244",
+      "findnearpg.fn_admin_sessions(timestamp with time zone,uuid)": "28a8cbf6eede7249711a2b583817717734dafeb399a1e7fc7e1137ed630bd542"
     },
     "definer": {
       "findnearpg.current_app_role()": "invoker",
@@ -162,7 +164,9 @@
       "findnearpg.is_admin()": "definer",
       "findnearpg.review_listing_content()": "definer",
       "findnearpg.set_updated_at()": "invoker",
-      "findnearpg.shares_booking_with_owner(uuid)": "definer"
+      "findnearpg.shares_booking_with_owner(uuid)": "definer",
+      "findnearpg.fn_admin_action(uuid,text,text)": "definer",
+      "findnearpg.fn_admin_sessions(timestamp with time zone,uuid)": "definer"
     },
     "execute": {
       "findnearpg.current_app_role()": "5f8d6d62a03a69711b45bda521092568a34660a04dddcaafb5163a5239ed7a30",
@@ -193,7 +197,9 @@
       "findnearpg.is_admin()": "5f8d6d62a03a69711b45bda521092568a34660a04dddcaafb5163a5239ed7a30",
       "findnearpg.review_listing_content()": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
       "findnearpg.set_updated_at()": "12d35173cb07695568e8e8299240d14194c4abf038d85bef7b59b85000fdf1ae",
-      "findnearpg.shares_booking_with_owner(uuid)": "5f8d6d62a03a69711b45bda521092568a34660a04dddcaafb5163a5239ed7a30"
+      "findnearpg.shares_booking_with_owner(uuid)": "5f8d6d62a03a69711b45bda521092568a34660a04dddcaafb5163a5239ed7a30",
+      "findnearpg.fn_admin_action(uuid,text,text)": "5f8d6d62a03a69711b45bda521092568a34660a04dddcaafb5163a5239ed7a30",
+      "findnearpg.fn_admin_sessions(timestamp with time zone,uuid)": "5f8d6d62a03a69711b45bda521092568a34660a04dddcaafb5163a5239ed7a30"
     },
     "trigger": {
       "app_users.app_users_guard": "d8e0625884c8c6ec7ec2feb19b30a696e057331d9d098b811089953a7d78b329",
@@ -275,7 +281,9 @@
       "public.is_admin()": "a3e51642762e4e106c4182dcfb12a0f94cb57c6d120591c9cf834c9a067e72a2",
       "public.review_listing_content()": "7ef66193214f1d68e5d0cd83bad4d821b4fdcb6d18ca99a1226efcc6833ff89b",
       "public.set_updated_at()": "094b020d6d99d147b251d475a7c7a4e8d6e855f5eba3b56b9e1d4b3d5b558422",
-      "public.shares_booking_with_owner(uuid)": "f854e747c0e9ed2dcfbf5afcb1fda1f5d7fda6911797829bb532f7e1125f405e"
+      "public.shares_booking_with_owner(uuid)": "f854e747c0e9ed2dcfbf5afcb1fda1f5d7fda6911797829bb532f7e1125f405e",
+      "public.fn_admin_action(uuid,text,text)": "73db0ec19f463677083539f1d37974c708a74e44c125262771ab165e3090fa5c",
+      "public.fn_admin_sessions(timestamp with time zone,uuid)": "fc1f53320263b185e12d7f46b341d794ddeb2703f0cf83c76d7ef5ad8130dab8"
     },
     "definer": {
       "public.current_app_role()": "invoker",
@@ -306,7 +314,9 @@
       "public.is_admin()": "definer",
       "public.review_listing_content()": "definer",
       "public.set_updated_at()": "invoker",
-      "public.shares_booking_with_owner(uuid)": "definer"
+      "public.shares_booking_with_owner(uuid)": "definer",
+      "public.fn_admin_action(uuid,text,text)": "definer",
+      "public.fn_admin_sessions(timestamp with time zone,uuid)": "definer"
     },
     "execute": {
       "public.current_app_role()": "5f8d6d62a03a69711b45bda521092568a34660a04dddcaafb5163a5239ed7a30",
@@ -337,7 +347,9 @@
       "public.is_admin()": "5f8d6d62a03a69711b45bda521092568a34660a04dddcaafb5163a5239ed7a30",
       "public.review_listing_content()": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
       "public.set_updated_at()": "12d35173cb07695568e8e8299240d14194c4abf038d85bef7b59b85000fdf1ae",
-      "public.shares_booking_with_owner(uuid)": "5f8d6d62a03a69711b45bda521092568a34660a04dddcaafb5163a5239ed7a30"
+      "public.shares_booking_with_owner(uuid)": "5f8d6d62a03a69711b45bda521092568a34660a04dddcaafb5163a5239ed7a30",
+      "public.fn_admin_action(uuid,text,text)": "5f8d6d62a03a69711b45bda521092568a34660a04dddcaafb5163a5239ed7a30",
+      "public.fn_admin_sessions(timestamp with time zone,uuid)": "5f8d6d62a03a69711b45bda521092568a34660a04dddcaafb5163a5239ed7a30"
     },
     "trigger": {
       "app_users.app_users_guard": "b4d13b91a78e5349bc2156fb463a172bd66bc6ec5af6386621b7952a4d5cd10e",

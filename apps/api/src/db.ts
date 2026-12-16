@@ -84,12 +84,9 @@ export async function withRequestDatabase<T>(
   }
   return databaseScope.run(pools, async () => {
     try {
-      const readiness = await Promise.allSettled([
-        pools.admin.query('select 1'),
-        pools.app.query('select 1'),
-      ]);
-      const failure = readiness.find((result) => result.status === 'rejected');
-      if (failure?.status === 'rejected') throw failure.reason;
+      // pg opens a connection on first use. The startup gate verifies both
+      // identities before serving, and health exercises the actual runtime role.
+      // Do not open an administrative connection for every anonymous read.
       return await operation();
     } finally {
       await Promise.all([pools.admin.end(), pools.app.end()]);
@@ -168,6 +165,7 @@ export async function withUser<T>(
   fn: (client: PoolClient) => Promise<T>,
 ): Promise<T> {
   const client = await appPool.connect();
+  let discard = false;
   try {
     await client.query('begin');
     await client.query('set local role findnearpg_api');
@@ -176,10 +174,12 @@ export async function withUser<T>(
     await client.query('commit');
     return result;
   } catch (error) {
-    await client.query('rollback').catch(() => undefined);
+    // A failed rollback must never return a connection with unknown session
+    // state to the next caller. Preserve the original operation error.
+    await client.query('rollback').catch(() => { discard = true; });
     throw error;
   } finally {
-    client.release();
+    client.release(discard);
   }
 }
 

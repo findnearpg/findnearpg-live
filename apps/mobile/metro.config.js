@@ -12,6 +12,15 @@ config.resolver.nodeModulesPaths = [
 ];
 config.resolver.disableHierarchicalLookup = false;
 
+// Defer module factories until first use on the production website. Keep
+// native and development startup order exactly as selected by Expo.
+const transformOptions = config.transformer.getTransformOptions;
+config.transformer.getTransformOptions = async (entries, options, dependencies) => {
+  const result = await transformOptions(entries, options, dependencies);
+  if (options.platform !== 'web' || options.dev) return result;
+  return { ...result, transform: { ...result.transform, inlineRequires: true } };
+};
+
 // The UI uses English validation messages. Metro otherwise bundles Zod's
 // entire locale table on every platform, even when no other locales are used.
 const resolve = config.resolver.resolveRequest;

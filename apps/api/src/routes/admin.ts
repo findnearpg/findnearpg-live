@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import type { QueryResultRow } from 'pg';
+import { z } from 'zod';
 import { moderationDecisionSchema } from '@findnearpg/shared';
 import { requireAdmin } from '../auth.js';
 import { withUser } from '../db.js';
@@ -39,7 +40,57 @@ function nextCursor<T extends CursorRow>(rows: T[]): string | null {
   return Buffer.from(JSON.stringify({ time: row.cursor_time, id: row.cursor_id })).toString('base64url');
 }
 
+const adminAction = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('hide'), reason: z.enum(['privacy concern', 'spam or abuse']) }),
+  z.strictObject({ action: z.literal('restore'), reason: z.literal('moderation reviewed') }),
+  z.strictObject({ action: z.literal('revoke'), reason: z.enum(['account request', 'security concern']) }),
+]);
+
 export async function adminRoutes(app: FastifyInstance) {
+  app.get('/admin/activity', async (request, reply) => {
+    const admin = await requireAdmin(request);
+    reply.header('cache-control', 'private, no-store');
+    const query = parse(z.strictObject({
+      kind: z.enum(['reviews', 'sessions']), cursor: z.string().max(512).optional(),
+    }), request.query);
+    const cursor = decodeCursor(query.cursor);
+    if (cursor && !cursor.time) throw badRequest('Invalid page cursor');
+    const values = [cursor?.time ?? null, cursor?.id ?? null, PAGE_SIZE + 1];
+    return withUser({ userId: admin.id, role: admin.role }, async (client) => {
+      if (query.kind === 'reviews') {
+        const { rows } = await client.query<CursorRow & {
+          title: string; body: string; rating: number; status: 'published' | 'hidden';
+        }>(`select rv.id as cursor_id, rv.rating, rv.body, rv.status, p.title,
+            to_char(rv.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor_time
+           from reviews rv join properties p on p.id = rv.property_id
+           where ($1::timestamptz is null or (rv.created_at, rv.id) < ($1::timestamptz, $2::uuid))
+           order by rv.created_at desc, rv.id desc limit $3`, values);
+        return { items: rows.slice(0, PAGE_SIZE).map(row => ({
+          kind: 'review', id: row.cursor_id, createdAt: row.cursor_time, title: row.title,
+          status: row.status, rating: row.rating, body: row.body,
+        })), nextCursor: nextCursor(rows) };
+      }
+      const { rows } = await client.query<CursorRow & { full_name: string; role: 'tenant' | 'owner' }>(
+        `select s.id as cursor_id, s.full_name, s.role,
+            to_char(s.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor_time
+           from fn_admin_sessions($1, $2) s
+           order by s.created_at desc, s.id desc limit $3`, values);
+      return { items: rows.slice(0, PAGE_SIZE).map(row => ({
+        kind: 'session', id: row.cursor_id, createdAt: row.cursor_time, fullName: row.full_name, role: row.role,
+      })), nextCursor: nextCursor(rows) };
+    });
+  });
+
+  app.post('/admin/activity/:id', async (request, reply) => {
+    const admin = await requireAdmin(request);
+    reply.header('cache-control', 'private, no-store');
+    const { id } = parse(z.object({ id: z.uuid() }), request.params);
+    const { action, reason } = parse(adminAction, request.body);
+    await withUser({ userId: admin.id, role: admin.role }, client =>
+      client.query('select fn_admin_action($1, $2, $3)', [id, action, reason]));
+    return { ok: true };
+  });
+
   app.get('/admin/queue', async (request) => {
     const admin = await requireAdmin(request);
     const query = request.query as { ownerCursor?: unknown; propertyCursor?: unknown };
@@ -206,6 +257,7 @@ export async function adminRoutes(app: FastifyInstance) {
       pending_owners: string;
       listings: string;
       pending_listings: string;
+      inventory: { drafts: number; returned: number; missingRooms: number; searchable: number; available: number };
       bookings: string;
       support_open: string;
       }>(
@@ -213,7 +265,17 @@ export async function adminRoutes(app: FastifyInstance) {
         (select count(*)::text from app_users where role = 'tenant') as tenants,
         (select count(*)::text from app_users where role = 'owner') as owners,
         (select count(*)::text from owner_profiles where verification_status = 'pending') as pending_owners,
-        (select count(*)::text from properties where status = 'approved') as listings,
+        (select count(*)::text from properties where status = 'approved' and archived_at is null) as listings,
+        (select json_build_object(
+           'drafts', count(*) filter (where p.status = 'draft'),
+           'returned', count(*) filter (where p.status = 'rejected'),
+           'missingRooms', count(*) filter (where p.status = 'approved' and r.property_id is null),
+           'searchable', count(*) filter (where p.status = 'approved' and r.property_id is not null),
+           'available', count(*) filter (where p.status = 'approved' and r.open)
+         ) from properties p left join (
+           select property_id, bool_or(available_beds > 0) as open from room_types group by property_id
+         ) r on r.property_id = p.id
+         where p.archived_at is null and not p.is_demo) as inventory,
         (select count(*)::text from properties where status = 'pending') as pending_listings,
         (select count(*)::text from booking_requests) as bookings,
         (select count(*)::text from support_requests where status = 'open') as support_open`,
@@ -224,11 +286,12 @@ export async function adminRoutes(app: FastifyInstance) {
       tenants: Number(row.tenants),
       owners: Number(row.owners),
       pendingOwners: Number(row.pending_owners),
+      inventory: row.inventory,
       liveListings: Number(row.listings),
       pendingListings: Number(row.pending_listings),
       bookings: Number(row.bookings),
       openSupport: Number(row.support_open),
-    } satisfies Record<string, number>;
+    } satisfies Record<string, number | typeof row.inventory>;
   });
 
   app.get('/admin/support', async (request) => {

@@ -3,6 +3,7 @@ import { env } from 'cloudflare:workers';
 import { isIP } from 'node:net';
 import process from 'node:process';
 import { resolveSmtpUrl } from './smtp-url.js';
+import { databaseGate } from './database-gate.js';
 
 const HTTP_PORT = 8787;
 
@@ -38,23 +39,31 @@ type Runtime = {
   config: { isProduction: boolean };
 };
 
-let securityGate: Promise<void> | undefined;
+const securityGate = databaseGate();
 
-function databaseUnavailable(): Response {
+function databaseUnavailable(method: string): Response {
+  const read = method === 'GET' || method === 'HEAD';
+  const headers = new Headers({ 'cache-control': 'no-store' });
+  if (read) headers.set('retry-after', '60');
   return Response.json(
-    { error: 'FindNearPG is temporarily unavailable. Please try again shortly.', code: 'service_unavailable' },
-    { status: 503, headers: { 'cache-control': 'no-store', 'retry-after': '60' } },
+    { error: read ? 'FindNearPG is temporarily unavailable. Please try again shortly.'
+      : 'We could not confirm this change. Refresh to check its status before trying again.', code: 'service_unavailable' },
+    { status: 503, headers },
   );
 }
 
-function reportUnavailable(stage: string, error?: unknown): void {
+function reportUnavailable(stage: string, start: number, error?: unknown): void {
   const code = error instanceof Error && 'code' in error && typeof error.code === 'string'
     && /^[A-Z0-9_]{3,32}$/.test(error.code) ? error.code : undefined;
   const checks = error instanceof Error && error.name === 'DatabaseGateError'
     && 'findings' in error && Array.isArray(error.findings)
     ? [...new Set(error.findings.map(f => f.category).filter(c => typeof c === 'string' && /^[a-z_]+$/.test(c)))]
     : undefined;
-  console.error(JSON.stringify({ event: 'api_unavailable', stage, code, checks }));
+  const reason = error instanceof Error && error.name === 'DatabaseGateError' ? 'policy_mismatch'
+    : error instanceof Error && /timeout|timed out/i.test(error.message) ? 'timeout'
+    : error instanceof Error && /connection|socket/i.test(error.message) ? 'connection'
+    : error instanceof Error && error.name === 'AbortError' ? 'cancelled' : 'other';
+  console.error(JSON.stringify({ event: 'api_unavailable', stage, code, checks, reason, elapsedMs: Date.now() - start }));
 }
 
 function missingBindings(workerEnv: WorkerEnv): string[] {
@@ -120,27 +129,24 @@ async function createRuntime(workerEnv: WorkerEnv): Promise<Runtime> {
 const runtime = missingBindings(env).length ? undefined : await createRuntime(env);
 
 async function ensureDatabaseGate(runtime: Runtime): Promise<void> {
-  securityGate ??= (async () => {
+  await securityGate(async () => {
     await runtime.verifyDatabaseBoundaries();
     if (runtime.config.isProduction) {
       const demo = await runtime.adminQuery<{ present: number }>(`select 1 as present from properties where is_demo
         union all select 1 from app_users where lower(email) like '%@findnearpg.test' limit 1`);
       if (demo.length) throw new Error('Production data gate rejected demo records');
     }
-  })().catch((error: unknown) => {
-    securityGate = undefined;
-    throw error;
   });
-  await securityGate;
 }
 
 async function serve(request: Request, workerEnv: WorkerEnv): Promise<Response> {
   const missing = missingBindings(workerEnv);
   if (!runtime || missing.length) {
     console.error(JSON.stringify({ event: 'api_unavailable', stage: 'bindings', missing }));
-    return databaseUnavailable();
+    return databaseUnavailable(request.method);
   }
   let stage = 'connection';
+  const start = Date.now();
   try {
     return await runtime.withRequestDatabase(workerEnv, async () => {
       stage = 'database_checks';
@@ -154,8 +160,8 @@ async function serve(request: Request, workerEnv: WorkerEnv): Promise<Response> 
       return handleAsNodeRequest(HTTP_PORT, trustedRequest);
     });
   } catch (error) {
-    reportUnavailable(stage, error);
-    return databaseUnavailable();
+    reportUnavailable(stage, start, error);
+    return databaseUnavailable(request.method);
   }
 }
 
@@ -167,14 +173,19 @@ export default {
   async scheduled(_controller: ScheduledController, workerEnv: WorkerEnv, context: ExecutionContext): Promise<void> {
     if (!runtime || missingBindings(workerEnv).length) return;
     context.waitUntil((async () => {
+      let stage = 'maintenance_connection';
+      const start = Date.now();
       try {
         await runtime.withRequestDatabase(workerEnv, async () => {
+          stage = 'maintenance_gate';
           await ensureDatabaseGate(runtime);
+          stage = 'maintenance_limits';
           await runtime.cleanupRateLimitBuckets();
+          stage = 'maintenance_deletions';
           await runtime.retryPendingAccountDeletions(runtime.photos);
         });
       } catch (error) {
-        reportUnavailable('maintenance', error);
+        reportUnavailable(stage, start, error);
       }
     })());
   },

@@ -31,30 +31,31 @@ function availability(app: App) {
   return first ? first.platform + ' download coming soon' : null;
 }
 
-function StoreLinks({ app }: { app: App }) {
+function StoreLinks({ app, showUpcoming = false }: { app: App; showUpcoming?: boolean }) {
+  const options = storeOptions(app).filter(store => showUpcoming || store.published);
+  if (!options.length) return null;
   return (
     <div className="store-buttons">
-      {storeOptions(app).map(({ platform, store, icon, url, published }) => {
+      {options.map(({ platform, store, icon, url }) => {
         const content = (
           <>
             <img src={icon} alt="" width={28} height={28} />
             <span>
               <span className="store-platform">{platform}</span>
               {store}
-              {!published && <span className="store-availability">Coming soon</span>}
+              {!url && <span className="store-availability">Coming soon</span>}
             </span>
           </>
         );
         const label = platform + ' ' + store + ' — ' + apps[app].name;
 
-        return published && url ? (
+        return url ? (
           <a key={platform} className="store-option" href={url} target="_blank" rel="noopener noreferrer"
             aria-label={label + ' (opens in a new tab)'}>
             {content}
           </a>
         ) : (
-          <span key={platform} className="store-option is-unavailable" aria-disabled="true"
-            aria-label={label + ' coming soon'}>
+          <span key={platform} className="store-option is-unavailable" aria-disabled="true">
             {content}
           </span>
         );
@@ -87,7 +88,7 @@ export function MobileApps() {
               <h3>{apps[app].name}</h3>
               <p>{renter ? 'Compare rooms, save favourites and request a visit.'
                 : 'Manage listings, available beds and visit requests.'}</p>
-              <StoreLinks app={app} />
+              <StoreLinks app={app} showUpcoming />
               {status.renter !== status.owner && (
                 <span className="app-note">{status[app] ?? 'Available on Android and iOS'}</span>
               )}

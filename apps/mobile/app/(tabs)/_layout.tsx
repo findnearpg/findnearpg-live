@@ -11,7 +11,7 @@ const tabs = [
   ['index', 'Home', House],
   ['search', 'Search', Search],
   ['saved', 'Saved', Heart],
-  ['bookings', 'Bookings', CalendarDays],
+  ['bookings', 'Visit requests', CalendarDays],
   ['account', 'Account', CircleUserRound],
 ] as const;
 

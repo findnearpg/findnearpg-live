@@ -16,6 +16,7 @@ export default defineConfig(({ mode }) => {
 				SITE_ROLE: bindings.text(role),
 				WEB_DOMAIN: bindings.text(workersDevDomain),
 				INDEXING_ENABLED: bindings.text("false"),
+				HSTS_MAX_AGE: bindings.text(""),
 			},
 			assets: { notFoundHandling: "none", runWorkerFirst: true },
 			workersDev: true,

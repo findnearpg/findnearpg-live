@@ -2,7 +2,7 @@ import { SiteHeader } from './renter/SiteHeader';
 import { SiteFooter } from './renter/SiteFooter';
 import { usePathname, useRouter } from 'expo-router';
 import type { ComponentRef, ReactNode, Ref } from 'react';
-import { useEffect, useRef, useState } from 'react';
+import { lazy, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -37,9 +37,10 @@ import { signInPath, useAuth } from './auth';
 import { nativeRole, portal, portalHome, workspace } from './portal';
 import { BrandMark } from './BrandMark';
 export { BrandMark } from './BrandMark';
-import { OwnerPage } from './owner/OwnerFrame';
 import Eye from 'lucide-react-native/icons/eye';
 import EyeOff from 'lucide-react-native/icons/eye-off';
+
+const OwnerPage = lazy(() => import('./owner/OwnerFrame').then(module => ({ default: module.OwnerPage })));
 
 type TextVariant = keyof typeof type | 'eyebrow' | 'label';
 
@@ -53,6 +54,7 @@ type AppTextProps = {
   style?: StyleProp<TextStyle>;
   numberOfLines?: number;
   accessibilityRole?: 'header' | 'text' | 'summary';
+  headingLevel?: 1 | 2 | 3;
   accessibilityLiveRegion?: 'none' | 'polite' | 'assertive';
   testID?: string;
 };
@@ -67,6 +69,7 @@ export function AppText({
   style,
   numberOfLines,
   accessibilityRole,
+  headingLevel,
   accessibilityLiveRegion,
   testID,
 }: AppTextProps) {
@@ -92,6 +95,7 @@ export function AppText({
     <Text
       testID={testID}
       accessibilityRole={accessibilityRole}
+      aria-level={accessibilityRole === 'header' ? headingLevel ?? (variant === 'display' ? 1 : 2) : undefined}
       accessibilityLiveRegion={accessibilityLiveRegion}
       numberOfLines={numberOfLines}
       style={[
@@ -668,7 +672,7 @@ function RenterToolbar({ title, home }: { title?: string; home: boolean }) {
   return (
     <View style={styles.renterBar}>
       <View style={{ flex: 1 }}>
-        {home ? <BrandMark compact /> : <AppText variant="title" accessibilityRole="header">{title}</AppText>}
+        {home ? <BrandMark compact /> : <AppText variant="title" accessibilityRole="header" headingLevel={1}>{title}</AppText>}
       </View>
       <Pressable
         accessibilityRole="button"
@@ -687,15 +691,23 @@ export function Divider() {
   return <View style={{ height: 1, backgroundColor: colors.border, marginVertical: nativeRole === 'tenant' ? space.xs : space.lg }} />;
 }
 
-export function Skeleton({
-  height = 16,
-  width = '100%',
-  radius = radii.sm,
-}: {
+type SkeletonProps = {
   height?: number;
   width?: number | `${number}%`;
   radius?: number;
-}) {
+};
+
+export function Skeleton(props: SkeletonProps) {
+  if (Platform.OS !== 'web') return <NativeSkeleton {...props} />;
+  return <View aria-hidden style={{ width: props.width ?? '100%', height: props.height ?? 16,
+    borderRadius: props.radius ?? radii.sm, backgroundColor: colors.surfaceAlt }} />;
+}
+
+function NativeSkeleton({
+  height = 16,
+  width = '100%',
+  radius = radii.sm,
+}: SkeletonProps) {
   const reduced = useReducedMotion();
   const pulse = useRef(new Animated.Value(0.55)).current;
 

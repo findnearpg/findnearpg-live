@@ -15,7 +15,7 @@ import {
   mapListing,
   mapReview,
   type ListingRow,
-  type OwnerProfileRow,
+  type PublicOwnerRow,
   type ReviewRow,
   type RoomRow,
 } from '../sql.js';
@@ -37,7 +37,7 @@ export async function listingRoutes(app: FastifyInstance) {
     const where = `
       where p.status = 'approved' and p.archived_at is null
         and ($1::text is null or lower(p.city) = lower($1))
-        and ($2::text is null or p.area ilike '%' || $2 || '%')
+        and ($2::text is null or strpos(lower(p.area), lower($2)) > 0)
         and ($3::text is null or p.gender_policy = $3)
         and ($7::text is null or p.food_policy = $7)
         and p.amenities @> $8::text[]
@@ -83,16 +83,21 @@ export async function listingRoutes(app: FastifyInstance) {
         values.push(params.cell);
         spatial = ' and p.h3_cell = $9';
       }
-      const list = await client.query<ListingRow>(
-        `select ${LISTING_FIELDS} ${SEARCH_FROM} ${where}${spatial}
+      const list = await client.query<ListingRow & { matches: number }>(
+        `select ${LISTING_FIELDS}, count(*) over()::int as matches ${SEARCH_FROM} ${where}${spatial}
          order by ${orderBy}, p.id
          limit $${values.length + 1} offset $${values.length + 2}`,
         [...values, params.pageSize, (params.page - 1) * params.pageSize],
       );
-      const total = await client.query<{ count: string }>(
-        `select count(*)::text as count from properties p ${where}${spatial} and exists (select 1 from room_types r where ${MATCHING_ROOM})`,
-        values,
-      );
+      // The window count shares the exact filters and snapshot of the page.
+      // An out-of-range page has no row from which to read the total.
+      let total = list.rows[0]?.matches ?? 0;
+      if (!list.rowCount && params.page > 1) {
+        const count = await client.query<{ matches: number }>(
+          `select count(*)::int as matches from properties p ${where}${spatial}
+           and exists (select 1 from room_types r where ${MATCHING_ROOM})`, values);
+        total = count.rows[0]?.matches ?? 0;
+      }
       const groups = params.page === 1 && params.city && params.map
         ? (await client.query<{ id: string; area: string; count: number; rent: number; beds: number }>(
           `select p.h3_cell as id, mode() within group (order by p.area) as area,
@@ -108,17 +113,30 @@ export async function listingRoutes(app: FastifyInstance) {
         ...group, rent: group.count >= 3 ? group.rent : null, beds: group.count >= 3 ? group.beds : null,
         boundary: cellToBoundary(group.id).map(([lat, lng]) => ({ lat, lng })),
       }));
-      return { zones, truncated: groups.length > 100, items: list.rows, total: Number(total.rows[0]?.count ?? 0) };
+      return { zones, truncated: groups.length > 100, items: list.rows, total };
     });
 
     return {
       zones: rows.zones, truncated: rows.truncated,
-      items: rows.items.map(mapListing),
+      items: rows.items.map(row => ({ ...mapListing(row), moderationNote: null })),
       page: params.page,
       pageSize: params.pageSize,
       total: rows.total,
       hasMore: params.page * params.pageSize < rows.total,
     } satisfies Paginated<ReturnType<typeof mapListing>> & { zones: import('@findnearpg/shared').Zone[]; truncated: boolean };
+  });
+
+  app.get('/public/listing-ids', async request => {
+    const { page } = parse(z.object({ page: z.coerce.number().int().min(1).max(50000).default(1) }), request.query);
+    const rows = await withUser({ userId: null, role: 'anon' }, client =>
+      client.query<{ id: string; total: number; default_city: boolean }>(
+        `select p.id, count(*) over()::int as total, bool_or(lower(p.city) = 'bengaluru') over() as default_city
+         from properties p
+         where p.status = 'approved' and p.archived_at is null and not p.is_demo
+           and exists (select 1 from room_types r where r.property_id = p.id)
+         order by p.id limit 1000 offset $1`, [(page - 1) * 1000]));
+    return { ids: rows.rows.map(row => row.id), pages: Math.ceil((rows.rows[0]?.total ?? 0) / 1000),
+      hasDefaultResults: rows.rows[0]?.default_city === true };
   });
 
   app.get('/locations', async (request) => {
@@ -162,26 +180,32 @@ export async function listingRoutes(app: FastifyInstance) {
     const ctx = await viewer(request);
 
     const result = await withUser(ctx, async (client) => {
-      const listing = await client.query<ListingRow>(
-        `select ${LISTING_FIELDS} ${LISTING_FROM} where p.id = $1`,
+      // One statement keeps availability, approved reviews and the public
+      // owner profile in one RLS-protected snapshot. Omit owner rejection notes.
+      const listing = await client.query<ListingRow & {
+        rooms: RoomRow[]; reviews: ReviewRow[]; owner: PublicOwnerRow | null;
+      }>(
+        `select ${LISTING_FIELDS},
+           coalesce((select json_agg(room order by room.sharing) from (
+             select id, name, sharing, monthly_rent, deposit, total_beds, available_beds
+             from room_types where property_id = p.id
+           ) room), '[]'::json) as rooms,
+           coalesce((select json_agg(review order by review.created_at desc) from (
+             select id, rating, body, author_name, created_at from reviews
+             where property_id = p.id and status = 'published' order by created_at desc limit 20
+           ) review), '[]'::json) as reviews,
+           (select row_to_json(profile) from (
+             select business_name, contact_phone, whatsapp, area, city, verification_status, verified_at, bio
+             from owner_profiles where user_id = p.owner_id
+           ) profile) as owner
+         ${LISTING_FROM} where p.id = $1`,
         [id],
       );
       if (listing.rows.length === 0) return null;
       const property = listing.rows[0]!;
-      const rooms = await client.query<RoomRow>(
-        'select id, name, sharing, monthly_rent, deposit, total_beds, available_beds from room_types where property_id = $1 order by sharing asc',
-        [id],
-      );
-      const reviews = await client.query<ReviewRow>(
-        `select id, rating, body, author_name, created_at from reviews
-         where property_id = $1 and status = 'published' order by created_at desc limit 20`,
-        [id],
-      );
-      const owner = await client.query<OwnerProfileRow>(
-        'select * from owner_profiles where user_id = $1',
-        [property.owner_id],
-      );
-      return mapDetail(property, rooms.rows, reviews.rows, owner.rows[0] ?? null);
+      const detail = mapDetail(property, property.rooms, property.reviews, property.owner);
+      if (ctx.role !== 'admin' && ctx.userId !== property.owner_id) detail.moderationNote = null;
+      return detail;
     });
 
     if (!result) throw notFound('This listing is not available');

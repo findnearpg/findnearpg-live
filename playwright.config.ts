@@ -8,6 +8,7 @@ export default defineConfig({
   expect: { timeout: 9000 },
   use: {
     baseURL: 'http://localhost:' + port,
+    browserName: process.env.PW_BROWSER === 'firefox' ? 'firefox' : process.env.PW_BROWSER === 'webkit' ? 'webkit' : 'chromium',
     channel: process.env.PW_CHANNEL || undefined,
     viewport: { width: 390, height: 844 },
     reducedMotion: 'reduce',

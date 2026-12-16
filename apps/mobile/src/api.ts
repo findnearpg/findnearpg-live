@@ -32,6 +32,18 @@ export function assetUrl(path: string): string {
   return `${API_BASE}${path}`;
 }
 
+export type PhotoRenditionWidth = 160 | 320 | 640 | 960 | 1280;
+
+export function photoRenditionUrl(path: string, width: PhotoRenditionWidth): string {
+  if (!path.startsWith('/files/')) return path;
+  const separator = path.indexOf('?');
+  const pathname = separator < 0 ? path : path.slice(0, separator);
+  const params = new URLSearchParams(separator < 0 ? '' : path.slice(separator + 1));
+  params.set('w', String(width));
+  params.set('f', Platform.OS === 'web' ? 'webp' : 'jpeg');
+  return `${pathname}?${params.toString()}`;
+}
+
 export function photoSource(path: string, token?: string | null) {
   const uri = assetUrl(path);
   return token && Platform.OS !== 'web' && path.startsWith('/files/')
@@ -219,6 +231,7 @@ export type PlanList = {
 };
 
 export type AdminStats = {
+  inventory?: { drafts: number; returned: number; missingRooms: number; searchable: number; available: number };
   tenants: number;
   owners: number;
   pendingOwners: number;
@@ -297,6 +310,14 @@ export const endpoints = {
   ) => api<{ booking: Booking }>('/bookings', { method: 'POST', token, body: input }),
   cancelBooking: (token: string, id: string) =>
     api<{ ok: boolean }>(`/bookings/${encodeURIComponent(id)}/cancel`, { method: 'POST', token }),
+  rescheduleBooking: async (token: string, id: string, visitAt: string) => {
+    const result = await api<{ ok: boolean; bookingId: string }>(`/bookings/${encodeURIComponent(id)}/reschedule`,
+      { method: 'POST', token, body: { visitAt, termsAccepted: true } });
+    if (result?.ok !== true || typeof result.bookingId !== 'string' || !result.bookingId) {
+      throw new Error('Check your visit requests before trying again.');
+    }
+    return result;
+  },
   createReview: (token: string, input: { bookingId: string; rating: number; body: string }) =>
     api<{ ok: boolean; reviewId: string }>('/reviews', { method: 'POST', token, body: input }),
   notifications: (token: string, signal?: AbortSignal) =>

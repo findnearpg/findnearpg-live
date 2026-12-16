@@ -7,6 +7,7 @@ import { endpoints, errorMessage, type AdminQueue, type AdminStats, type AdminTi
 import { useAuth, signInPath } from '../../src/auth';
 import { inr, longDate } from '../../src/format';
 import { PropertyThumb } from '../../src/PropertyThumb';
+import { AdminActivity } from '../../src/AdminActivity';
 import { useQuery, useLayoutWidth } from '../../src/hooks';
 import { colors, space } from '../../src/theme';
 import {
@@ -31,6 +32,7 @@ export default function AdminScreen() {
   const { user, token, ready } = useAuth();
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [activity, setActivity] = useState<'reviews' | 'sessions' | null>(null);
   const [rejectFor, setRejectFor] = useState<string | null>(null);
   const [archiveFor, setArchiveFor] = useState<string | null>(null);
   const [reason, setReason] = useState('');
@@ -237,6 +239,24 @@ export default function AdminScreen() {
       {notice ? <Notice tone="info">{notice}</Notice> : null}
 
       {!section && <StatsRow stats={data?.stats ?? null} />}
+      {token && (!section || section === 'history') && <View style={{ gap: space.sm }}>
+        <Button label={activity === 'reviews' ? 'Close renter reviews' : 'Manage renter reviews'} variant="secondary"
+          onPress={() => setActivity(activity === 'reviews' ? null : 'reviews')} />
+        <Button label={activity === 'sessions' ? 'Close active sessions' : 'Manage active sessions'} variant="secondary"
+          onPress={() => setActivity(activity === 'sessions' ? null : 'sessions')} />
+        {activity && <AdminActivity key={activity} token={token} kind={activity}
+          onChange={message => { setNotice(message); reload(); }} />}
+      </View>}
+      {!section && data?.stats?.inventory && (
+        <Card>
+          <AppText variant="subtitle">Search visibility</AppText>
+          <AppText>{data.stats.inventory.searchable} non-demo listings in search · {data.stats.inventory.available} with beds available</AppText>
+          <AppText muted>{data.stats.inventory.drafts} drafts · {data.stats.inventory.returned} returned for changes · {data.stats.inventory.missingRooms} approved without rooms</AppText>
+          {data.stats.inventory.searchable === 0 && (
+            <AppText>Check owner verification and the moderation queue. An approved listing needs a room type before it can appear in search.</AppText>
+          )}
+        </Card>
+      )}
 
       {(!section || section === 'owners' || section === 'reviews') &&
       <View style={{ flexDirection: desktop ? 'row' : 'column', gap: space.lg }}>
@@ -565,7 +585,7 @@ function StatsRow({ stats }: { stats: AdminStats | null }) {
     ['Owners pending', stats.pendingOwners],
     ['Live listings', stats.liveListings],
     ['Listings pending', stats.pendingListings],
-    ['Bookings', stats.bookings],
+    ['Visit requests', stats.bookings],
     ['Open support', stats.openSupport],
   ];
   return (

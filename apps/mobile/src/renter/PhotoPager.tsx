@@ -2,7 +2,7 @@ import type { ListingDetail } from '@findnearpg/shared';
 import { Image } from 'expo-image';
 import { useRef, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, View } from 'react-native';
-import { photoSource } from '../api';
+import { photoRenditionUrl, photoSource } from '../api';
 import { useReducedMotion } from '../hooks';
 import ChevronLeft from 'lucide-react-native/icons/chevron-left';
 import { ChevronRight, ImageOff } from '../icons';
@@ -49,7 +49,8 @@ export function PhotoPager({ listing, token }: { listing: ListingDetail; token: 
                   <AppText muted>Photo unavailable · Tap to retry</AppText>
                 </Pressable>
               ) : (
-                <Image source={photoSource(item.url, token)} contentFit="cover" style={StyleSheet.absoluteFill}
+                <Image source={photoSource(photoRenditionUrl(item.url, 1280), token)} contentFit="cover" style={StyleSheet.absoluteFill}
+                  priority={photoIndex === 0 ? 'high' : 'low'}
                   cachePolicy={listing.status === 'approved' ? 'disk' : 'none'}
                   accessibilityLabel={item.alt || `${listing.title}, photo ${photoIndex + 1}`}
                   onError={() => setFailed(current => [...current, item.id])} />

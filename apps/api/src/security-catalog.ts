@@ -14,9 +14,10 @@ export function digest(value: unknown): string {
 export async function readOnly<T>(client: Reader, work: () => Promise<T>): Promise<T> {
   await client.query('begin isolation level repeatable read read only');
   try {
-    await client.query("set local statement_timeout = '8s'");
-    await client.query("set local lock_timeout = '2s'");
-    await client.query('set local search_path = pg_catalog');
+    // Keep all three settings transaction-local in one round trip per login.
+    await client.query(`select pg_catalog.set_config('statement_timeout', '8s', true),
+      pg_catalog.set_config('lock_timeout', '2s', true),
+      pg_catalog.set_config('search_path', 'pg_catalog', true)`);
     return await work();
   } finally {
     await client.query('rollback');

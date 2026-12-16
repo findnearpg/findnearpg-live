@@ -5,8 +5,9 @@ import { ContinueBrowsing } from '../../src/renter/Browsing';
 import { useRouter } from 'expo-router';
 import { nativeRole, openOwnerSite, portal } from '../../src/portal';
 import { MobileHome, RoomShortcuts } from '../../src/renter/Discovery';
+import { SearchAnswers } from '../../src/renter/SearchAnswers';
 import { MobileApps } from '../../src/StoreLinks';
-import { Image } from 'expo-image';
+import { Skyline } from '../../src/Skyline';
 import { useState } from 'react';
 import { Pressable, View, StyleSheet } from 'react-native';
 import { BUDGET_PRESETS, GENDER_LABELS, GENDER_POLICIES, type GenderPolicy } from '@findnearpg/shared';
@@ -33,6 +34,7 @@ function HomeContent() {
   const router = useRouter();
   const { width, desktop } = useLayoutWidth();
   const horizontal = width >= 880;
+  const inlineSearch = width >= 1120;
   const size = horizontal ? (desktop ? 54 : 46) : Math.max(23, Math.min(39, Math.floor((width - 68) / 11.3)));
   const heading = { fontSize: size, lineHeight: Math.ceil(size * 1.12), letterSpacing: -size * 0.045, color: colors.heading };
   const { filters, setFilters } = useSearch();
@@ -85,13 +87,14 @@ function HomeContent() {
         onPress={() => setOpen(open === key ? null : key)}
         style={[
           styles.choice,
-          (horizontal || !isBudget) && styles.rule,
-          { flex: 1, backgroundColor: open === key ? colors.accentSoft : colors.surface },
+          inlineSearch && styles.inlineChoice,
+          (inlineSearch || !isBudget) && styles.rule,
+          { flex: 1, minWidth: 0, backgroundColor: open === key ? colors.accentSoft : colors.surface },
         ]}
       >
         {width >= 380 && <Icon size={19} color={colors.accent} />}
-        <View style={{ flex: 1, gap: 2 }}>
-          {horizontal && (
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          {inlineSearch && (
             <AppText variant="caption" muted>
               {isBudget ? 'Monthly rent' : 'PG type'}
             </AppText>
@@ -126,7 +129,7 @@ function HomeContent() {
             <View
               style={{ width: horizontal && showSkyline ? '43%' : '100%', gap: horizontal ? 16 : 4, paddingBottom: horizontal ? 26 : 0, alignItems: horizontal ? 'flex-start' : 'center' }}
             >
-              <View accessibilityRole="header" style={{ flexDirection: horizontal ? 'column' : 'row', alignItems: horizontal ? 'flex-start' : 'center', justifyContent: 'center', flexWrap: 'wrap', columnGap: 7, maxWidth: '100%' }}>
+              <View accessibilityRole="header" aria-level={1} style={{ flexDirection: horizontal ? 'column' : 'row', alignItems: horizontal ? 'flex-start' : 'center', justifyContent: 'center', flexWrap: 'wrap', columnGap: 7, maxWidth: '100%' }}>
                 <AppText variant="display" style={heading}>
                   Find your PG in
                 </AppText>
@@ -140,34 +143,23 @@ function HomeContent() {
                 Compare rents, shortlist rooms and arrange a visit with the owner.
               </AppText>
             </View>
-            {showSkyline && <Image
-              accessibilityLabel="Bengaluru skyline"
-              priority="high"
-              contentFit="contain"
-              source={require('../../assets/bengaluru.webp')}
-              style={[
-                { aspectRatio: 1320 / 411, alignSelf: 'flex-end' },
-                horizontal
-                  ? { position: 'absolute', bottom: -1, right: 0, width: '57%' }
-                  : { width: '100%', maxWidth: 520, marginTop: 14, alignSelf: 'center' },
-              ]}
-            />}
+            {showSkyline && <Skyline horizontal={horizontal} />}
           </View>
           <View
             style={[
               styles.searchBox,
-              !horizontal && { padding: 10 },
+              !inlineSearch && { padding: width < 380 ? 8 : 12 },
               {
-                flexDirection: horizontal ? 'row' : 'column',
-                alignItems: horizontal ? 'center' : 'stretch',
-                gap: horizontal ? 6 : 8,
+                flexDirection: inlineSearch ? 'row' : 'column',
+                alignItems: inlineSearch ? 'center' : 'stretch',
+                gap: inlineSearch ? 6 : 8,
               },
             ]}
           >
-            <View style={horizontal ? { flex: 2.5 } : undefined}>
-              <LocationPicker cities={data?.cities.items ?? []} onSelect={() => setOpen(null)} />
+            <View style={inlineSearch ? { flex: 2.5, minWidth: 0 } : undefined}>
+              <LocationPicker inline={inlineSearch} cities={data?.cities.items ?? []} onSelect={() => setOpen(null)} />
             </View>
-            <View style={{ flexDirection: 'row', ...(horizontal ? { flex: 2.35 } : {}) }}>
+            <View style={{ flexDirection: 'row', ...(inlineSearch ? { flex: 2.35, minWidth: 0 } : { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 8 }) }}>
               {choice('budget')}
               {choice('gender')}
             </View>
@@ -320,12 +312,13 @@ function HomeContent() {
           ).map(([Icon, title, body]) => (
             <View
               key={title}
-              style={{ flexDirection: 'row', gap: 12, ...(horizontal ? { flex: 1 } : {}) }}
+              style={{ flexDirection: 'row', alignItems: 'flex-start', minWidth: 0, gap: 12,
+                ...(horizontal ? { flex: 1 } : { width: '100%' }) }}
             >
               <View style={styles.featureIcon}><Icon size={21} color={colors.secondary} /></View>
-              <View style={{ flex: 1, gap: 4 }}>
-                <AppText bold>{title}</AppText>
-                <AppText variant="small" muted>
+              <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+                <AppText bold style={{ flexShrink: 1 }}>{title}</AppText>
+                <AppText variant="small" muted style={{ flexShrink: 1 }}>
                   {body}
                 </AppText>
               </View>
@@ -347,6 +340,7 @@ function HomeContent() {
           </View>
           <Button label="List your PG" onPress={openOwnerSite} />
         </View>}
+        <SearchAnswers />
       </View>
     </Screen>
   );
@@ -362,11 +356,12 @@ const styles = StyleSheet.create({
     padding: 15,
     boxShadow: '0 4px 18px rgba(32,35,33,0.06)',
   },
-  featureIcon: { padding: 12, borderRadius: radii.pill, backgroundColor: colors.successSoft },
+  featureIcon: { padding: 12, flexShrink: 0, borderRadius: radii.pill, backgroundColor: colors.successSoft },
   noListings: { borderWidth: 1, borderColor: colors.border, backgroundColor: colors.bg, padding: 22, borderRadius: radii.lg, gap: 16, marginTop: 10 },
   emptyIcon: { padding: 14, backgroundColor: colors.accentSoft, borderRadius: radii.pill },
-  choice: { flexDirection: 'row', minHeight: 46, alignItems: 'center', gap: 8, paddingHorizontal: 6 },
-  rule: { borderLeftColor: colors.border, borderLeftWidth: 1, paddingHorizontal: 12 },
+  choice: { flexDirection: 'row', minHeight: 56, alignItems: 'center', gap: 8, paddingHorizontal: 8, paddingVertical: 8, borderRadius: 10 },
+  inlineChoice: { minHeight: 46, paddingHorizontal: 12, paddingVertical: 0, borderRadius: 0 },
+  rule: { borderLeftColor: colors.border, borderLeftWidth: 1 },
   options: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingTop: 10 },
   row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' },
   link: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6 },

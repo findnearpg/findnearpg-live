@@ -1,5 +1,4 @@
-import { useFonts } from 'expo-font';
-import { brandFonts } from '../src/brand-fonts';
+import { useBrandFonts } from '../src/use-brand-fonts';
 import { useReducedMotion } from '../src/hooks';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -11,7 +10,7 @@ import { colors } from '../src/theme';
 import { PortalGuard } from '../src/PortalGuard';
 
 export default function RootLayout() {
-  const [loaded, error] = useFonts(brandFonts);
+  const [loaded, error] = useBrandFonts();
   const reduced = useReducedMotion();
   if (!loaded && !error) return null;
   return (

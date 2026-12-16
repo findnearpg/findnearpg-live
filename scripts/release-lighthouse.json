@@ -1,0 +1,42 @@
+[
+  {
+    "name": "listing-detail",
+    "url": "http://localhost:3318/listing/aaaaaaa1-0000-4000-8000-000000000001"
+  },
+  {
+    "name": "public-search",
+    "url": "http://localhost:3318/search"
+  },
+  {
+    "name": "populated-search",
+    "url": "http://localhost:3318/search?city=Bengaluru&area=Koramangala"
+  },
+  {
+    "name": "locality-indiranagar",
+    "url": "http://localhost:3318/search?city=Bengaluru&area=Indiranagar"
+  },
+  {
+    "name": "home",
+    "url": "http://localhost:3318/"
+  },
+  {
+    "name": "empty-search",
+    "url": "http://localhost:3318/search?city=Bengaluru&area=NoMatchingLocality"
+  },
+  {
+    "name": "support",
+    "url": "http://localhost:3318/support"
+  },
+  {
+    "name": "legal-terms",
+    "url": "http://localhost:3318/legal/terms"
+  },
+  {
+    "name": "legal-privacy",
+    "url": "http://localhost:3318/legal/privacy"
+  },
+  {
+    "name": "account-deletion",
+    "url": "http://localhost:3318/account-deletion"
+  }
+]

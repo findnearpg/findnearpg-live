@@ -8,9 +8,32 @@ export interface PhotoNormalizer {
   normalize(value: Uint8Array, contentType: string): Promise<Uint8Array>;
 }
 
+export const PHOTO_RENDITION_WIDTHS = [160, 320, 640, 960, 1280] as const;
+export type PhotoRenditionWidth = (typeof PHOTO_RENDITION_WIDTHS)[number];
+export type PhotoRenditionFormat = 'webp' | 'jpeg';
+export type PhotoCachePolicy = 'private, no-store' | 'public, max-age=300, must-revalidate';
+
+export interface PhotoRenditioner {
+  render(
+    value: Uint8Array,
+    width: PhotoRenditionWidth,
+    format: PhotoRenditionFormat,
+    cacheControl: PhotoCachePolicy,
+  ): Promise<Uint8Array>;
+}
+
 export interface ApiServices {
   photos: PhotoStorage;
   photoNormalizer: PhotoNormalizer;
+  photoRenditioner: PhotoRenditioner;
+}
+
+export function isPhotoRenditionWidth(value: unknown): value is PhotoRenditionWidth {
+  return PHOTO_RENDITION_WIDTHS.some((width) => width === value);
+}
+
+export function isPhotoRenditionFormat(value: unknown): value is PhotoRenditionFormat {
+  return value === 'webp' || value === 'jpeg';
 }
 
 export function assertSafePhotoKey(key: string): void {

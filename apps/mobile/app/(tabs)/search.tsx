@@ -63,8 +63,8 @@ function SearchContent() {
   if (cities.data && !cities.error && isComingSoon(filters.city, cityOptions)) {
     return <ComingSoon cities={cityOptions} />;
   }
-  const areaOnly = !!filters.area && activeFilters === (filters.city ? 2 : 1) + Number(filters.sort !== 'relevance');
-  const emptyArea = areaOnly && !loading && !error && items.length === 0;
+  const inventoryOnly = !filters.cell && activeFilters === Number(!!filters.city) + Number(!!filters.area) + Number(filters.sort !== 'relevance');
+  const emptyArea = inventoryOnly && !loading && !error && items.length === 0;
   const clearAll = reset;
   const summary = describeSearch(filters);
   const resultTitle = loading ? 'Searching…' : error && !items.length
@@ -146,11 +146,11 @@ function SearchContent() {
             <MapPin color={colors.accent} size={28} />
           </View>
           <View style={{ gap: space.xs, maxWidth: 460 }} accessibilityLiveRegion="polite">
-            <AppText variant="title" center accessibilityRole="header">No PGs listed in {filters.area} yet</AppText>
-            <AppText muted center>Save this search to check back later, or explore other areas{filters.city ? ' in ' + filters.city : ''}.</AppText>
+            <AppText variant="title" center accessibilityRole="header" headingLevel={1}>{filters.area || filters.city ? 'No PGs listed in ' + (filters.area || filters.city) + ' yet' : 'No listings yet'}</AppText>
+            <AppText muted center>Save this search on this device to check back later, or explore {filters.area ? 'other areas' + (filters.city ? ' in ' + filters.city : '') : 'other cities'}.</AppText>
           </View>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: space.sm }}>
-            <Button label={filters.city ? 'Browse ' + filters.city : 'Browse all areas'} size="small" onPress={() => setFilters({ area: '' })} />
+            <Button label={filters.area && filters.city ? 'Browse ' + filters.city : 'Browse all cities'} size="small" onPress={() => setFilters({ area: '', city: filters.area ? filters.city : '' })} />
             <SaveSearch compact />
           </View>
         </Card>
@@ -167,7 +167,7 @@ function SearchContent() {
       ) : (
         <View style={{ flexDirection: 'row', gap: space.sm, alignItems: 'center', flexWrap: 'wrap' }}>
           <View style={{ flex: wide ? 1 : undefined, width: wide ? undefined : '100%', gap: 4 }}>
-            <AppText variant="title" accessibilityRole="header" accessibilityLiveRegion="polite">
+            <AppText variant="title" accessibilityRole="header" headingLevel={1} accessibilityLiveRegion="polite">
               {resultTitle}
             </AppText>
             <AppText muted variant="small">{summary}</AppText>
@@ -186,7 +186,7 @@ function SearchContent() {
       {!loading && error && !pageFailed ? (
         <ErrorState title={items.length ? 'Showing previous results' : 'Search did not load'} message={error} onRetry={reload} />
       ) : null}
-      {!loading && !error && items.length === 0 && !activeFilters && (
+      {!loading && !error && items.length === 0 && !activeFilters && !emptyArea && (
         <EmptyState title="No listings yet" body="New rooms will appear here as owners publish them. Save this search to revisit it later." />
       )}
       {!loading && !error && items.length === 0 && !emptyArea && activeFilters > 0 ? (

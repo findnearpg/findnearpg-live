@@ -11,7 +11,7 @@ const destinations = [
   ['Home', '/', House],
   ['Search', '/search', Search],
   ['Saved', '/saved', Heart],
-  ['Bookings', '/bookings', CalendarDays],
+  ['Visit requests', '/bookings', CalendarDays, 'Bookings'],
 ] as const;
 
 export function SiteHeader() {
@@ -21,6 +21,7 @@ export function SiteHeader() {
   const [expanded, setExpanded] = useState(false);
   const menu = useRef<HTMLButtonElement>(null);
   const navigation = useRef<HTMLElement>(null);
+  const blurFrame = useRef<number | null>(null);
   const navId = useId();
   const account = user ? '/account' : '/auth/sign-in';
   const accountLabel = user ? 'Account' + (unread ? ' (' + unread + ')' : '') : 'Sign in';
@@ -28,10 +29,18 @@ export function SiteHeader() {
   useEffect(() => {
     if (expanded) navigation.current?.querySelector('a')?.focus();
   }, [expanded]);
+  useEffect(() => () => {
+    if (blurFrame.current !== null) cancelAnimationFrame(blurFrame.current);
+  }, []);
 
   return (
     <header className="renter-header" onBlur={event => {
-      if (!event.currentTarget.contains(event.relatedTarget)) setExpanded(false);
+      const header = event.currentTarget;
+      if (blurFrame.current !== null) cancelAnimationFrame(blurFrame.current);
+      blurFrame.current = requestAnimationFrame(() => {
+        blurFrame.current = null;
+        if (!header.contains(document.activeElement)) setExpanded(false);
+      });
     }} onKeyDown={event => {
       if (event.key === 'Escape' && expanded) {
         setExpanded(false);
@@ -41,9 +50,11 @@ export function SiteHeader() {
       <div className="renter-header-inner">
         <Link href="/" aria-label="FindNearPG home" onPress={() => setExpanded(false)}><BrandMark compact /></Link>
         <nav ref={navigation} id={navId} aria-label="Main navigation" data-open={expanded}>
-          {destinations.map(([label, path, Icon]) => (
+          {destinations.map(([label, path, Icon, homeLabel]) => (
             <Link key={path} href={path} aria-current={pathname === path ? 'page' : undefined}
-              onPress={() => setExpanded(false)}><Icon size={18} />{label}</Link>
+              onPress={() => setExpanded(false)}>
+              <Icon size={18} />{pathname === '/' && homeLabel ? homeLabel : label}
+            </Link>
           ))}
           <Link href="/support" className="renter-nav-mobile" aria-current={pathname === '/support' ? 'page' : undefined}
             onPress={() => setExpanded(false)}><Info size={18} />Help and support</Link>

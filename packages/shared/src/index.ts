@@ -1,5 +1,9 @@
 import { z } from 'zod';
 
+// Shared contracts run under strict browser CSP and Workers dynamic-code restrictions.
+// Use Zod's interpreter rather than probing or compiling with new Function.
+z.config({ jitless: true });
+
 export const BUDGET_PRESETS = [5000, 10000, 15000, 20000] as const;
 export const GENDER_POLICIES = ['boys', 'girls', 'coed'] as const;
 export const FOOD_POLICIES = ['veg', 'nonveg', 'both', 'none'] as const;

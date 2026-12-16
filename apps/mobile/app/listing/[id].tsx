@@ -1,13 +1,14 @@
 import { DEFAULT_FILTERS, useSearch } from '../../src/search-state';
 import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { listingMetadata } from '@findnearpg/shared/src/portal-pages.mjs';
 import { audience, nativeRole, portal } from '../../src/portal';
 import { PhotoPager } from '../../src/renter/PhotoPager';
 import * as Linking from 'expo-linking';
 import { useEffect, useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { Check, Heart, Phone } from '../../src/icons';
-import { endpoints, photoSource, errorMessage } from '../../src/api';
+import { endpoints, photoSource, photoRenditionUrl, errorMessage } from '../../src/api';
 import { phoneHref } from '../../src/contact';
 import { useAuth, signInPath } from '../../src/auth';
 import { stashBookingDraft, takeBookingDraft } from '../../src/pending-action';
@@ -33,7 +34,7 @@ import {
   Chip,
   ErrorState,
   Field,
-  LoadingList,
+  Skeleton,
   Notice,
   Screen,
   SectionHeading,
@@ -67,6 +68,29 @@ export default function ListingScreen() {
     [id, refreshing, token],
   );
   const listing = data?.listing;
+  useEffect(() => {
+    if (portal !== 'tenant' || !listing || listing.status !== 'approved' ||
+        location.pathname !== '/listing/' + listing.id) return;
+    const { title, description } = listingMetadata(listing);
+    document.title = title;
+    const url = location.origin + location.pathname;
+    const publish = listing.isDemo === false && !location.search && document.documentElement.dataset.indexing === 'public';
+    for (const [selector, value] of [
+      ['name="description"', description], ['property="og:description"', description],
+      ['property="og:title"', title], ['property="og:url"', url],
+      ['name="robots"', publish ? 'index,follow' : 'noindex,nofollow'],
+    ] as const) {
+      document.querySelector('meta[' + selector + ']')?.setAttribute('content', value);
+    }
+    const canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (!publish) canonical?.remove();
+    else {
+      const link = canonical ?? document.createElement('link');
+      link.rel = 'canonical';
+      link.href = url;
+      if (!canonical) document.head.append(link);
+    }
+  }, [listing]);
   const { library: { remember }, setFilters } = useSearch();
   const sharing = Number(params.sharing);
   const budget = Number(params.maxRent);
@@ -212,8 +236,26 @@ export default function ListingScreen() {
 
   if (loading) {
     return (
-      <Screen title="PG details" back>
-        <LoadingList rows={2} />
+      <Screen wide title="PG details" back>
+        <View accessibilityRole="progressbar" accessibilityLabel="Loading PG details"
+          style={{ flexDirection: desktop ? 'row' : 'column', gap: desktop ? 32 : 20 }}>
+          <View style={{ flex: desktop ? 1.25 : undefined, gap: space.sm }}>
+            <View style={{ width: '100%', aspectRatio: nativeRole === 'tenant' ? 1.55 : wide ? 16 / 9 : 4 / 3,
+              backgroundColor: colors.surfaceAlt, borderRadius: radii.md }} />
+            <Skeleton width="40%" height={48} />
+            <Skeleton width="65%" height={14} />
+          </View>
+          <View style={{ flex: desktop ? 1 : undefined, gap: 18 }}>
+            <Skeleton width="64%" height={26} />
+            <Skeleton height={wide ? 86 : 68} />
+            <Skeleton width="48%" height={20} />
+            <Skeleton width="58%" height={36} />
+            <Skeleton height={96} />
+            <Skeleton height={160} />
+            <Skeleton height={180} />
+            <Skeleton height={160} />
+          </View>
+        </View>
       </Screen>
     );
   }
@@ -251,10 +293,11 @@ export default function ListingScreen() {
           <View style={{ gap: space.sm }}>
             {current && renterApp ? <PhotoPager key={listing.id} listing={listing} token={token} /> : current ? (
               <Image
-                source={photoSource(current.url, token)}
+                source={photoSource(photoRenditionUrl(current.url, 960), token)}
                 cachePolicy={listing.status === 'approved' ? 'disk' : 'none'}
                 accessibilityLabel={current.alt || `Photo of ${listing.title}`}
                 contentFit="cover"
+                priority="high"
                 style={{
                   width: '100%',
                   aspectRatio: wide ? 16 / 9 : 4 / 3,
@@ -296,7 +339,7 @@ export default function ListingScreen() {
                     }}
                   >
                     <Image
-                      source={photoSource(photo.url, token)}
+                      source={photoSource(photoRenditionUrl(photo.url, 160), token)}
                       cachePolicy={listing.status === 'approved' ? 'disk' : 'none'}
                       accessibilityLabel=""
                       contentFit="cover"
@@ -494,7 +537,7 @@ export default function ListingScreen() {
               }
             >
               Your request is with the owner. Reference {booking.id.slice(0, 8).toUpperCase()} · status{' '}
-              {bookingLabel(booking.status as never)}. You will see updates in My Bookings.
+              {bookingLabel(booking.status as never)}. You will see updates in Visit requests.
             </Notice>
           ) : listing.status !== 'approved' || (user && user.role !== 'tenant') ? (
             <Notice>Visit requests are available to renters on published listings.</Notice>

@@ -144,7 +144,7 @@ export default function OwnerDashboardScreen() {
       );
       setNotice(
         action === 'accept'
-          ? `Visit confirmed for ${booking.tenantName ?? 'the renter'}. They can see it in My Bookings.`
+          ? `Visit confirmed for ${booking.tenantName ?? 'the renter'}. They can see it in Visit requests.`
           : `Request declined. ${notes[booking.id]?.trim() ? 'Your note was sent.' : ''}`,
       );
       setNotes((prev) => ({ ...prev, [booking.id]: '' }));

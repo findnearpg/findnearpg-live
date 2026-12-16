@@ -16,12 +16,23 @@ import { ownerRoutes } from './routes/owner.js';
 import { publicRoutes } from './routes/public.js';
 import { tenantRoutes } from './routes/tenant.js';
 import { pushRoutes } from './push.js';
-import type { ApiServices } from './photo-services.js';
+import {
+  isPhotoRenditionFormat,
+  isPhotoRenditionWidth,
+  type ApiServices,
+  type PhotoRenditionFormat,
+  type PhotoRenditionWidth,
+} from './photo-services.js';
 
 const CONTENT_TYPES: Record<string, string> = {
   jpg: 'image/jpeg',
   jpeg: 'image/jpeg',
   png: 'image/png',
+  webp: 'image/webp',
+};
+
+const RENDITION_CONTENT_TYPES: Record<PhotoRenditionFormat, string> = {
+  jpeg: 'image/jpeg',
   webp: 'image/webp',
 };
 
@@ -81,6 +92,17 @@ export function buildApp(services: ApiServices): FastifyInstance {
       return reply.status(400).send({ error: 'Check the request and try again', code: 'validation' });
     }
     const code = (error as { code?: string }).code;
+    if (code && /^(?:08[0-9A-Z]{3}|53300|57P0[123]|57014|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE)$/.test(code)) {
+      // Never log driver messages or query parameters. A lost response to a
+      // write can mean the transaction committed, so do not encourage replay.
+      const read = request.method === 'GET' || request.method === 'HEAD';
+      request.log.error({ event: 'api_unavailable', stage: 'database_request', code, route: request.routeOptions.url },
+        'Database unavailable');
+      if (read) reply.header('retry-after', '30');
+      return reply.status(503).send({ code: 'service_unavailable',
+        error: read ? 'Temporarily unavailable. Try again shortly.'
+          : 'We could not confirm this change. Refresh to check its status before trying again.' });
+    }
     const pgMap: Record<string, [number, string]> = {
       FN400: [400, 'validation'],
       FN403: [403, 'forbidden'],
@@ -138,6 +160,21 @@ export function buildApp(services: ApiServices): FastifyInstance {
     if (!/^[0-9a-f-]{36}\/[0-9a-f-]{36}\.(jpg|jpeg|png|webp)$/.test(safe)) {
       return reply.status(404).send({ error: 'Photo not found', code: 'not_found' });
     }
+    const query = request.query as Record<string, unknown>;
+    const requestedWidth = query.w;
+    const requestedFormat = query.f;
+    const hasRendition = requestedWidth !== undefined || requestedFormat !== undefined;
+    let width: PhotoRenditionWidth | undefined;
+    let format: PhotoRenditionFormat | undefined;
+    if (hasRendition) {
+      const parsedWidth = typeof requestedWidth === 'string' ? Number(requestedWidth) : NaN;
+      if (!isPhotoRenditionWidth(parsedWidth) || String(parsedWidth) !== requestedWidth ||
+          !isPhotoRenditionFormat(requestedFormat)) {
+        return reply.status(400).send({ error: 'Photo size or format is invalid', code: 'validation' });
+      }
+      width = parsedWidth;
+      format = requestedFormat;
+    }
     const user = await resolveSession(bearerToken(request), request.portal);
     const visible = await withUser({ userId: user?.id ?? null, role: user?.role ?? 'anon' }, (client) =>
       client.query('select 1 from property_photos where property_id = $1 and storage_path = $2', [
@@ -151,11 +188,22 @@ export function buildApp(services: ApiServices): FastifyInstance {
       const file = await services.photos.get(safe);
       if (!file) return reply.status(404).send({ error: 'Photo not found', code: 'not_found' });
       const ext = safe.split('.').pop() ?? 'jpg';
+      const cacheControl = user ? 'private, no-store' : 'public, max-age=300, must-revalidate';
+      const response = width && format
+        ? await services.photoRenditioner.render(file, width, format, cacheControl)
+        : file;
       return reply
-        .header('content-type', CONTENT_TYPES[ext] ?? 'application/octet-stream')
-        .header('cache-control', user ? 'private, no-store' : 'public, max-age=300, must-revalidate')
-        .send(file);
+        .header('content-type', format ? RENDITION_CONTENT_TYPES[format] : CONTENT_TYPES[ext] ?? 'application/octet-stream')
+        .header('cache-control', cacheControl)
+        .send(response);
     } catch {
+      if (width && format) {
+        return reply
+          .status(503)
+          .header('cache-control', 'no-store')
+          .header('retry-after', '30')
+          .send({ error: 'Photo processing is temporarily unavailable', code: 'service_unavailable' });
+      }
       return reply.status(404).send({ error: 'Photo not found', code: 'not_found' });
     }
   });

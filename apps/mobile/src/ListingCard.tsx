@@ -5,7 +5,7 @@ import { useCallback, useState } from 'react';
 import type { ListingSummary } from '@findnearpg/shared';
 import { Platform, Pressable, ScrollView, View, StyleSheet, useWindowDimensions } from 'react-native';
 import { nativeRole } from './portal';
-import { assetUrl, endpoints, errorMessage } from './api';
+import { assetUrl, endpoints, errorMessage, photoRenditionUrl } from './api';
 import { useAuth, signInPath } from './auth';
 import { useQuery } from './hooks';
 import { foodLabel, genderLabel, inr, rent } from './format';
@@ -71,10 +71,10 @@ export function ListingGrid({
   const tileWidth = carousel
     ? Math.min(370, available - (items.length > 1 ? 29 : 0))
     : Math.floor((available - gap * (columns - 1)) / columns);
-  const cards = items.map(item => {
+  const cards = items.map((item, index) => {
     const selected = changes[item.id] ?? (shortlist || !!saved.data?.includes(item.id));
     const props = {
-      listing: item, selected, disabled: !!busy || saved.loading,
+      listing: item, selected, disabled: !!busy || saved.loading, priority: index === 0,
       onOpen: () => {
         const room = new URLSearchParams();
         if (match?.sharing) room.set('sharing', String(match.sharing));
@@ -110,11 +110,12 @@ type ListingProps = {
   listing: ListingSummary;
   selected: boolean;
   disabled: boolean;
+  priority: boolean;
   onOpen: () => void;
   onSave: () => void;
 };
 
-function MobileListing({ listing, selected, disabled, onOpen, onSave, featured }: ListingProps & { featured: boolean }) {
+function MobileListing({ listing, selected, disabled, onOpen, onSave, featured, priority }: ListingProps & { featured: boolean }) {
   const [failed, setFailed] = useState(false);
   const cover = listing.photos[0];
   const beds = listing.availableBeds;
@@ -127,7 +128,8 @@ function MobileListing({ listing, selected, disabled, onOpen, onSave, featured }
         accessibilityLabel={`${listing.title}, ${listing.area}, ${listing.city}, ${gender}, ${meals}, from ${rent(listing.minRent)}, ${vacancy}${listing.isDemo ? ', demo' : ''}`}
         style={({ pressed }) => [{ opacity: pressed ? 0.8 : 1 }, !featured && styles.compact]}>
         <View style={[styles.photo, featured ? styles.panorama : styles.thumb]}>
-          {cover && !failed ? <Image source={{ uri: assetUrl(cover.url) }} contentFit="cover"
+          {cover && !failed ? <Image source={{ uri: assetUrl(photoRenditionUrl(cover.url, featured ? 960 : 320)) }} contentFit="cover"
+            priority={priority ? 'high' : 'normal'}
             accessibilityLabel={cover.alt || listing.title} style={StyleSheet.absoluteFill} onError={() => setFailed(true)} />
             : <ImageOff size={24} color={colors.muted} accessibilityLabel="Photo unavailable" />}
           {featured && <View style={styles.tag}><AppText variant="caption" bold>{gender}</AppText></View>}
@@ -165,7 +167,7 @@ function MobileListing({ listing, selected, disabled, onOpen, onSave, featured }
   );
 }
 
-function ListingCard({ listing, selected, disabled, onOpen, onSave, horizontal }: ListingProps & { horizontal: boolean }) {
+function ListingCard({ listing, selected, disabled, onOpen, onSave, horizontal, priority }: ListingProps & { horizontal: boolean }) {
   const [focused, setFocused] = useState(false);
   const [failed, setFailed] = useState(false);
   const cover = listing.photos[0];
@@ -191,9 +193,10 @@ function ListingCard({ listing, selected, disabled, onOpen, onSave, horizontal }
         <View style={[styles.cover, horizontal && { width: '36%', borderTopRightRadius: 0, borderBottomLeftRadius: radii.lg - 1 }]}>
           {cover && !failed ? (
             <Image
-              source={{ uri: assetUrl(cover.url) }}
+              source={{ uri: assetUrl(photoRenditionUrl(cover.url, horizontal ? 960 : 640)) }}
               accessibilityLabel={cover.alt || listing.title}
               contentFit="cover"
+              priority={priority ? 'high' : 'normal'}
               onError={() => setFailed(true)}
               style={StyleSheet.absoluteFill}
             />

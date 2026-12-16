@@ -1,7 +1,9 @@
 import { publicPages } from './web-portals.mjs';
+import { publicAnswers } from './public-answers.mjs';
 
 const escapeHtml = value => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;')
   .replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+const previewOrigin = origin => origin && new URL(origin).hostname.endsWith('.workers.dev');
 
 const workspacePages = {
   owner: ['Owner portal', 'Manage FindNearPG listings, room availability, verification and renter visit requests.'],
@@ -32,7 +34,15 @@ const workspaceViews = new Map([
   ['/admin:history', ['Decision history', 'Review FindNearPG moderation decisions.']],
 ]);
 
-export function pageMetadata(role, path, view) {
+export function pageMetadata(role, path, view, search = '') {
+  if (role === 'tenant' && path === '/search') {
+    const query = new URLSearchParams(search);
+    const city = query.has('city') ? query.get('city').trim().slice(0, 60) : 'Bengaluru';
+    const area = (query.get('area') || '').trim().slice(0, 80);
+    const place = [area, city].filter(Boolean).join(', ') || 'all cities';
+    return { title: 'Search PGs in ' + place + ' | FindNearPG',
+      description: 'Compare PG rooms in ' + place + ' by monthly rent, sharing, amenities and availability. Request a visit with the owner.' };
+  }
   const publicPage = publicPages.get(path);
   const workspace = workspacePages[role];
   const section = path === '/' + role && typeof view === 'string' ? workspaceViews.get(path + ':' + view) : null;
@@ -45,10 +55,25 @@ export function pageMetadata(role, path, view) {
   return { title: page[0] + ' | ' + portalName, description: page[1] };
 }
 
-export function portalHead(role, path, origin, production, view) {
-  const indexable = production && role === 'tenant' && publicPages.has(path);
+export function listingMetadata(listing) {
+  const place = listing.area + ', ' + listing.city;
+  return {
+    title: (listing.isDemo ? 'Demo · ' : '') + listing.title + ' in ' + place + ' | FindNearPG',
+    description: 'PG in ' + place + ' from ₹' + listing.minRent.toLocaleString('en-IN') +
+      ' per month. ' + (listing.availableBeds ? listing.availableBeds + ' beds listed as available.' : 'Currently full.') +
+      ' Compare room options and check availability with the owner.',
+  };
+}
+
+export function portalHead(role, path, origin, production, view, search = '', listing) {
+  const detail = role === 'tenant' && listing?.status === 'approved' && path === '/listing/' + listing.id ? listing : null;
+  const indexable = production && !previewOrigin(origin) && role === 'tenant' &&
+    (detail ? detail.isDemo === false && !search : publicPages.has(path) && !(path === '/search' && search));
   const canonical = indexable && origin ? origin + path : null;
-  const page = pageMetadata(role, path, view);
+  const cover = canonical && detail && detail.photos?.[0];
+  const sharePhoto = cover && cover.url?.startsWith('/files/' + detail.id + '/') &&
+    /^\/files\/[a-f0-9-]{36}\/[a-f0-9-]{36}\.(jpg|jpeg|webp|png)$/.test(cover.url);
+  const page = detail ? listingMetadata(detail) : pageMetadata(role, path, view, search);
   const title = escapeHtml(page.title);
   const description = escapeHtml(page.description);
   return [
@@ -58,9 +83,21 @@ export function portalHead(role, path, origin, production, view) {
     '<meta property="og:title" content="' + title + '">',
     '<meta property="og:description" content="' + description + '">',
     origin && '<meta property="og:url" content="' + (canonical || origin + '/') + '">',
-    origin && '<meta property="og:image" content="' + origin + '/assets/findnearpg.png">',
-    origin && '<meta property="og:image:alt" content="FindNearPG logo">',
+    origin && '<meta property="og:image" content="' + origin +
+      (sharePhoto ? '/api' + cover.url + '?w=960&amp;f=jpeg' : '/assets/findnearpg.png') + '">',
+    origin && '<meta property="og:image:alt" content="' +
+      (sharePhoto ? escapeHtml(cover.alt || detail.title) : 'FindNearPG logo') + '">',
     canonical && '<link rel="canonical" href="' + canonical + '">',
+    canonical && detail && '<script type="application/ld+json">' + JSON.stringify({
+      '@context': 'https://schema.org', '@type': 'BreadcrumbList',
+      itemListElement: [['Home', '/'], ['Search PGs', '/search'], [detail.title, path]].map(([name, url], i) =>
+        ({ '@type': 'ListItem', position: i + 1, name, item: origin + url })),
+    }).replaceAll('<', '\\u003c') + '</script>',
+    indexable && path === '/' && '<script type="application/ld+json">' + JSON.stringify({
+      '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: publicAnswers.map(({ question, answer }) => ({
+        '@type': 'Question', name: question, acceptedAnswer: { '@type': 'Answer', text: answer },
+      })),
+    }).replaceAll('<', '\\u003c') + '</script>',
   ].filter(Boolean).join('\n    ');
 }
 
@@ -102,7 +139,7 @@ export function notFoundPage(role) {
 
 // The origin comes only from webPortals(), never from forwarding headers.
 export function discovery(path, site, production) {
-  const listed = site.role === 'tenant' && production;
+  const listed = site.role === 'tenant' && production && !previewOrigin(site.origin);
   if (path === '/robots.txt') {
     const rules = listed ? 'Disallow: /api/\nSitemap: ' + site.origin + '/sitemap.xml' : 'Disallow: /';
     return { status: 200, type: 'text/plain', body: 'User-agent: *\n' + rules + '\n' };

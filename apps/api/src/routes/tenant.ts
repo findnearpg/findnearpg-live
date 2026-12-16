@@ -2,7 +2,8 @@ import type { FastifyInstance } from 'fastify';
 import { bookingCreateSchema, reviewCreateSchema, type Paginated } from '@findnearpg/shared';
 import { requireUser } from '../auth.js';
 import { withUser } from '../db.js';
-import { badRequest, forbidden, notFound } from '../errors.js';
+import { badRequest, conflict, forbidden, notFound } from '../errors.js';
+import { z } from 'zod';
 import { iso, parse } from '../http.js';
 import {
   BOOKING_FIELDS,
@@ -109,6 +110,37 @@ export async function tenantRoutes(app: FastifyInstance) {
       client.query<BookingRow>('select * from fn_my_bookings()'),
     );
     return { items: rows.rows.map(mapBooking) } satisfies { items: ReturnType<typeof mapBooking>[] };
+  });
+
+  app.post('/bookings/:id/reschedule', async (request) => {
+    const user = await requireUser(request);
+    if (user.role !== 'tenant') throw forbidden('Renter accounts only');
+    const { id } = parse(z.object({ id: z.uuid() }), request.params);
+    const { visitAt, termsAccepted } = parse(z.strictObject({
+      visitAt: z.iso.date(), termsAccepted: z.literal(true),
+    }), request.body);
+    if (visitAt < new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10)) {
+      throw badRequest('Choose a visit date today or later.');
+    }
+    // Cancellation locks the original request and verifies its tenant. A failed
+    // replacement rolls back both the bed release and the owner notification.
+    return withUser({ userId: user.id, role: user.role }, async client => {
+      const original = await client.query<{
+        property_id: string; room_type_id: string; message: string | null; same_day: boolean; rent_at_submission: number;
+      }>(`select property_id, room_type_id, message, visit_at = $2::date as same_day, rent_at_submission
+          from fn_cancel_booking($1)`, [id, visitAt]);
+      const previous = original.rows[0]!;
+      if (previous.same_day) throw badRequest('Choose a different visit date.');
+      const replacement = await client.query<{ id: string; rent_at_submission: number }>(
+        'select id, rent_at_submission from fn_create_booking($1, $2, $3, $4, $5)',
+        [previous.property_id, previous.room_type_id, termsAccepted, previous.message, visitAt],
+      );
+      const next = replacement.rows[0]!;
+      if (next.rent_at_submission !== previous.rent_at_submission) {
+        throw conflict('The rent has changed. Your original visit is unchanged. Review the listing first.');
+      }
+      return { ok: true, bookingId: next.id };
+    });
   });
 
   app.post('/bookings/:id/cancel', async (request) => {

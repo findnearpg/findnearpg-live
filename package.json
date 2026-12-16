@@ -21,11 +21,13 @@
     "db:seed:reset": "npm --workspace @findnearpg/api run db:seed:reset",
     "db:setup": "npm run db:migrate && npm run db:seed",
     "web:build": "npm --workspace @findnearpg/mobile run web:build",
-    "test": "node --test scripts/portal-pages.test.mjs scripts/app-downloads.test.mjs && npm --workspace @findnearpg/api run test",
+    "test": "node --test scripts/portal-pages.test.mjs scripts/app-downloads.test.mjs scripts/metrics.test.mjs && npm --workspace @findnearpg/api run test",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present && eslint scripts e2e packages/shared/src/web-portals.mjs",
     "mobile": "npm --workspace @findnearpg/mobile run start",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "audit:lighthouse": "node scripts/lighthouse-audit.mjs",
+    "metrics:summary": "node scripts/metrics.mjs"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.10.2",
@@ -34,9 +36,11 @@
     "eslint": "^10.17.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^16.3.0",
-		"vite": "npm:@voidzero-dev/vite-plus-core@8.4.2000",
+    "lighthouse": "13.8.0",
     "typescript": "~5.9.2",
-    "typescript-eslint": "^8.24.0"
+    "typescript-eslint": "^8.24.0",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.2000",
+    "chrome-launcher": "1.2.3"
   },
   "overrides": {
     "css-select": {

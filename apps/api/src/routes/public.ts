@@ -35,7 +35,7 @@ export async function publicRoutes(app: FastifyInstance) {
       })),
       paymentsEnabled: false,
       notice:
-        'Booking requests and owner contact are included in this release. Online payments and automatic plan activation are not enabled.',
+        'Visit requests and owner contact are included in this release. Online payments and automatic plan activation are not enabled.',
     };
   });
 

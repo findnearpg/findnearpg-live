@@ -1,63 +1,13 @@
 import { useLibrary } from './renter/library';
 import { usePathname } from 'expo-router';
-import type { FoodPolicy, GenderPolicy, ListingSummary, SortOption } from '@findnearpg/shared';
+import type { ListingSummary } from '@findnearpg/shared';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { endpoints, errorMessage } from './api';
 
-export type SearchFilters = {
-  cell?: string;
-  radius?: number;
-  city: string;
-  area: string;
-  gender: GenderPolicy | 'any';
-  sharing: number | null;
-  available: boolean;
-  food: FoodPolicy | null;
-  amenities: string[];
-  maxRent: number | null;
-  sort: SortOption;
-};
-
-export const DEFAULT_FILTERS: SearchFilters = {
-  cell: undefined, radius: undefined,
-  city: 'Bengaluru',
-  area: '',
-  gender: 'any',
-  sharing: null,
-  available: false,
-  food: null,
-  amenities: [],
-  maxRent: null,
-  sort: 'relevance',
-};
-
-export const SORT_LABELS: Record<SortOption, string> = {
-  relevance: 'Recommended',
-  price_asc: 'Price: low to high',
-  price_desc: 'Price: high to low',
-  rating: 'Best rated',
-};
-
-const PAGE_SIZE = 10;
-
-export function queryFor(current: SearchFilters, nextPage: number) {
-  const params = new URLSearchParams();
-  if (current.cell) params.set('cell', current.cell);
-  if (current.cell && current.radius) params.set('radius', String(current.radius));
-  if (current.city) params.set('city', current.city);
-  if (current.area.trim()) params.set('area', current.area.trim());
-  if (current.gender !== 'any') params.set('gender', current.gender);
-  if (current.sharing) params.set('sharing', String(current.sharing));
-  if (current.food) params.set('food', current.food);
-  if (current.amenities.length) params.set('amenities', current.amenities.join(','));
-  if (current.available) params.set('available', '1');
-  if (current.maxRent) params.set('maxRent', String(current.maxRent));
-  if (current.sort !== 'relevance') params.set('sort', current.sort);
-  params.set('page', String(nextPage));
-  params.set('pageSize', String(PAGE_SIZE));
-  return params.toString();
-}
+import { DEFAULT_FILTERS, queryFor, type SearchFilters } from './search-filters';
+import { initialSearchFilters, takeInitialSearch, useSearchLocation } from './search-location';
+export { DEFAULT_FILTERS, SORT_LABELS, queryFor, type SearchFilters } from './search-filters';
 
 type SearchContextValue = {
   library: ReturnType<typeof useLibrary>;
@@ -82,7 +32,8 @@ const SearchContext = createContext<SearchContextValue | null>(null);
 export function SearchProvider({ children }: { children: ReactNode }) {
   const library = useLibrary();
   const visible = usePathname() === '/search';
-  const [filters, setFiltersState] = useState<SearchFilters>(DEFAULT_FILTERS);
+  const [filters, setFiltersState] = useState<SearchFilters>(initialSearchFilters);
+  const syncLocation = useSearchLocation(filters, setFiltersState);
   const [items, setItems] = useState<ListingSummary[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -98,6 +49,16 @@ export function SearchProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!visible) return;
+    const query = queryFor(filters, 1);
+    const initial = takeInitialSearch(query);
+    if (initial) {
+      resultFilters.current = filters;
+      setItems(initial.items);
+      setTotal(initial.total);
+      setHasMore(initial.hasMore);
+      setLoading(false);
+      return;
+    }
     setLoadingMore(false);
     setPageFailed(false);
     if (resultFilters.current !== filters) {
@@ -112,7 +73,7 @@ export function SearchProvider({ children }: { children: ReactNode }) {
     setLoading(true);
     setError(null);
     endpoints
-      .search(queryFor(filters, 1), controller.signal)
+      .search(query, controller.signal)
       .then((result) => {
         if (requestId.current !== id) return;
         resultFilters.current = filters;
@@ -168,16 +129,23 @@ export function SearchProvider({ children }: { children: ReactNode }) {
   }, [filters, hasMore, loading, loadingMore, page, visible]);
 
   const setFilters = useCallback((patch: Partial<SearchFilters>) => {
-    setFiltersState(current => {
+    const current = filters;
+    const next = (() => {
       const moved = (patch.city !== undefined && patch.city !== current.city) ||
         (patch.area !== undefined && patch.area !== current.area);
       const next = { ...current, ...patch };
-      if (moved && next.cell === current.cell) return { ...next, cell: undefined, radius: undefined };
+      if (moved && next.cell === current.cell) { next.cell = undefined; next.radius = undefined; }
       return next;
-    });
-  }, []);
+    })();
+    setFiltersState(next);
+    syncLocation(next);
+  }, [filters, syncLocation]);
 
-  const reset = useCallback(() => setFiltersState({ ...DEFAULT_FILTERS, city: '' }), []);
+  const reset = useCallback(() => {
+    const next = { ...DEFAULT_FILTERS, city: '' };
+    setFiltersState(next);
+    syncLocation(next);
+  }, [syncLocation]);
 
   const activeFilters = useMemo(() => {
     let count = 0;

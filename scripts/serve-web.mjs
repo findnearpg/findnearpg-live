@@ -15,6 +15,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { portalPage, publicPages, webPortals } from '../packages/shared/src/web-portals.mjs';
 import { discovery, notFoundPage, portalHead } from './portal-pages.mjs';
+import { publicShell } from '../packages/shared/src/public-shell.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -25,7 +26,11 @@ for (const name of hosted ? [] : ['.env.local', '.env']) {
   const file = path.join(root, name);
   if (existsSync(file)) process.loadEnvFile(file);
 }
-const distDir = path.join(mobileDir, 'dist');
+const qaExport = process.env.LOCAL_WEB_EXPORT_DIR;
+if (qaExport && (process.env.APP_ENV !== 'local' || !path.isAbsolute(qaExport))) {
+  throw new Error('LOCAL_WEB_EXPORT_DIR requires an absolute export path and APP_ENV=local');
+}
+const distDir = qaExport || path.join(mobileDir, 'dist');
 if (!['local', 'staging', 'production'].includes(process.env.APP_ENV)) {
   throw new Error('Set APP_ENV for this web server.');
 }
@@ -61,10 +66,11 @@ const PORT = Number(process.env.PORT ?? 3000);
 const API_PORT = Number(process.env.API_PORT ?? 4000);
 const sites = webPortals(process.env.APP_ENV === 'local', PORT, process.env.WEB_DOMAIN);
 const only = process.env.WEB_PORTAL;
-const production = process.env.APP_ENV === 'production';
+const production = process.env.APP_ENV === 'production' && !process.env.WEB_DOMAIN?.endsWith('.workers.dev');
 if (only && !['tenant', 'owner', 'admin'].includes(only)) throw new Error('Invalid WEB_PORTAL');
 
 const MIME = {
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.mjs': 'text/javascript; charset=utf-8',
@@ -261,7 +267,7 @@ async function handleStatic(req, res, site) {
   const route = decoded.replace(/\/+$/, '') || '/';
   const resource = discovery(route, site, production);
   if (resource) return sendText(req, res, resource.status, resource.type, resource.body);
-  if (!production || role !== 'tenant' || !publicPages.has(route)) {
+  if (!production || role !== 'tenant' || !publicPages.has(route) || (route === '/search' && !!url.search)) {
     res.setHeader('X-Robots-Tag', 'noindex, nofollow');
   }
   if (!portalPage(role, route)) {
@@ -277,9 +283,9 @@ async function handleStatic(req, res, site) {
     res.writeHead(503, { 'content-type': 'text/plain' }).end('Web build missing');
     return;
   }
-  const html = (await readFile(index, 'utf8'))
+  const html = publicShell(await readFile(index, 'utf8'), role, route, origin)
     .replace('<html ', '<html data-indexing="' + (production && role === 'tenant' ? 'public' : 'off') + '" ')
-    .replace(/<!--portal-meta-->[\s\S]*?<!--\/portal-meta-->/, () => portalHead(role, route, origin, production, url.searchParams.get('view')));
+    .replace(/<!--portal-meta-->[\s\S]*?<!--\/portal-meta-->/, () => portalHead(role, route, origin, production, url.searchParams.get('view'), url.search));
   return sendText(req, res, 200, 'text/html', html);
 }
 

@@ -6,7 +6,7 @@
   "scripts": {
     "start": "expo start",
     "android": "expo start --android",
-    "web:build": "expo export --platform web --max-workers 2 --output-dir dist && node ../../scripts/web-meta.mjs",
+    "web:build": "node ../../scripts/export-web.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "eslint ."
   },
@@ -36,7 +36,8 @@
     "react-native-safe-area-context": "~5.11.1",
     "react-native-screens": "~4.31.0",
     "react-native-svg": "15.16.0",
-    "react-native-web": "~0.21.4"
+    "react-native-web": "~0.21.4",
+    "expo-asset": "~58.0.21"
   },
   "devDependencies": {
     "@types/react": "~19.3.0",

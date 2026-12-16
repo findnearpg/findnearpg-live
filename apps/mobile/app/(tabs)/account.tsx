@@ -219,7 +219,7 @@ function AccountContent() {
         </Card>
 
         {!workspace && !mobile && <Notice tone="info" title="Plans and payments">
-          Booking requests and verified owner contact are included in this release. Online payments and
+          Visit requests and verified owner contact are included in this release. Online payments and
           automatic plan activation are not enabled yet.
         </Notice>}
       </Screen>
@@ -323,7 +323,7 @@ function AccountContent() {
         <Divider />
         {audience === 'tenant' && <><Row
           icon={CalendarDays}
-          label="My bookings"
+          label="Visit requests"
           value="Visit requests, owner notes and reviews"
           onPress={() => router.push('/(tabs)/bookings')}
         />

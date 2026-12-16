@@ -1,4 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
+import { hasPublishedInventory, previewExcluded } from './release-checks.mjs';
 
 const mode = process.argv[2];
 if (!['api', 'sites'].includes(mode)) throw new Error('Specify api or sites');
@@ -16,7 +17,7 @@ async function check(host, path, valid) {
         console.log(url.href, result);
         return;
       }
-      await response.body?.cancel();
+      if (!response.bodyUsed) await response.body?.cancel();
     } catch {
       result = 'connection or response error';
     }
@@ -35,10 +36,14 @@ if (mode === 'api') {
   await check('findnearpg-api', '/api/health', healthy);
   await check('findnearpg-api', '/', healthy);
   await check('findnearpg-api', '/api/search?pageSize=1', async response =>
-    Array.isArray((await response.json()).items));
+    hasPublishedInventory(await response.json()));
 } else {
   for (const host of ['www', 'owner', 'admin']) {
-    await check(host, '/', async response => (await response.text()).includes('FindNearPG'));
+    await check(host, '/', async response => previewExcluded(response.headers) &&
+      (await response.text()).includes('FindNearPG'));
+    await check(host, '/robots.txt', async response => /^Disallow:\s*\/\s*$/m.test(await response.text()));
     await check(host, '/api/health', healthy);
   }
+  await check('www', '/search', async response => previewExcluded(response.headers) &&
+    (await response.text()).includes('id="initial-search"'));
 }

@@ -3,7 +3,13 @@ name: Deploy FindNearPG to Cloudflare
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
+    inputs:
+      deploy:
+        description: 'Publish the verified revision (requires release approval)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -14,9 +20,8 @@ concurrency:
 
 jobs:
   verify:
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 60
     env:
       # Local-only IDs for type generation and isolated Worker tests.
       FINDNEARPG_ADMIN_HYPERDRIVE_ID: '11111111111111111111111111111111'
@@ -42,6 +47,7 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci --no-fund
+      - run: npm audit --audit-level=high
       - run: npm run lint
       - run: npm run typecheck
       - name: Run API and website tests on disposable PostgreSQL
@@ -52,6 +58,58 @@ jobs:
           psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'create role findnearpg_runtime nologin inherit; create role ci_runtime login in role findnearpg_runtime;'
           npm test
       - run: npm run web:build
+        env:
+          EXPO_PUBLIC_SUPPORT_EMAIL: ${{ vars.EXPO_PUBLIC_SUPPORT_EMAIL }}
+          EXPO_PUBLIC_SUPPORT_PHONE: ${{ vars.EXPO_PUBLIC_SUPPORT_PHONE }}
+      - run: node scripts/check-web-budget.mjs
+      - name: Browser regression on disposable PostgreSQL
+        env:
+          APP_ENV: local
+          DATABASE_URL: postgresql://postgres@127.0.0.1:5432/findnearpg_browser
+          APP_DATABASE_URL: postgresql://ci_runtime@127.0.0.1:5432/findnearpg_browser
+          DATABASE_SCHEMA: findnearpg
+          AUTH_SECRET: isolated-ci-auth-secret-not-for-hosted-use
+          UPLOAD_DIR: /tmp/findnearpg-ci-uploads
+          PORT: '3312'
+          API_PORT: '4312'
+          CORS_ORIGINS: http://localhost:3312,http://owner.localhost:3312,http://admin.localhost:3312
+          E2E_DISPOSABLE: '1'
+          RELEASE_CHECKS: ${{ github.event_name == 'workflow_dispatch' && inputs.deploy }}
+        run: |
+          npx playwright install --with-deps chromium firefox webkit
+          createdb -h 127.0.0.1 -U postgres findnearpg_browser
+          psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'revoke temporary on database findnearpg_browser from public;'
+          npm run db:migrate
+          npm run db:seed
+          node scripts/rehearse-restore.mjs
+          npm run dev > /tmp/findnearpg-preview.log 2>&1 &
+          preview_pid=$!
+          trap 'kill "$preview_pid" || true' EXIT
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent http://localhost:3312/api/health; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://localhost:3312/api/health
+          node scripts/serve-release-qa.mjs apps/mobile/dist 3318 http://127.0.0.1:4312 > /tmp/findnearpg-catalogue.log 2>&1 &
+          catalogue_pid=$!
+          trap 'kill "$preview_pid" "$catalogue_pid" || true' EXIT
+          curl --retry 8 --retry-connrefused --retry-delay 1 --fail --silent http://127.0.0.1:3318/api/health
+          node scripts/check-public-catalogue.mjs 3318
+          node scripts/check-public-render.mjs 3318
+          export CHROME_PATH="$(command -v google-chrome)"
+          measurement="$RUNNER_TEMP/findnearpg-lighthouse"
+          if [ "$RELEASE_CHECKS" = true ]; then
+            node scripts/lighthouse-audit.mjs scripts/release-lighthouse.json "$measurement" 5
+            node scripts/lighthouse-report.mjs scripts/release-lighthouse.json "$measurement"
+            node scripts/check-lighthouse.mjs "$measurement/summary.json" --release
+          else
+            node scripts/lighthouse-audit.mjs scripts/ci-lighthouse.json "$measurement" 3
+            node scripts/check-lighthouse.mjs "$measurement/summary.json"
+          fi
+          for browser in chromium firefox webkit; do
+            if [ "$browser" != chromium ]; then npm run db:seed:reset; fi
+            PW_BROWSER="$browser" npm run test:e2e
+          done
       - name: Check both Workers
         env:
           CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_ADMIN_DB: postgresql://admin:unused@db.invalid:5432/postgres
@@ -60,13 +118,15 @@ jobs:
           npm run test --workspace @findnearpg/cloudflare-api -- --run
           npm run test --workspace @findnearpg/cloudflare-site -- --run
       - run: npm run build --workspace @findnearpg/cloudflare-api
+      - run: npm run build --workspace @findnearpg/cloudflare-site
       - name: Explain a pending database setup
         if: vars.FINDNEARPG_ADMIN_HYPERDRIVE_ID == '' || vars.FINDNEARPG_RUNTIME_HYPERDRIVE_ID == ''
         run: echo 'Deployment skipped. Configure both production Hyperdrive IDs in repository variables.' >> "$GITHUB_STEP_SUMMARY"
 
   deploy:
+    environment: production
     needs: verify
-    if: github.ref == 'refs/heads/main' && vars.FINDNEARPG_ADMIN_HYPERDRIVE_ID != '' && vars.FINDNEARPG_RUNTIME_HYPERDRIVE_ID != ''
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy && github.ref == 'refs/heads/main' && vars.FINDNEARPG_ADMIN_HYPERDRIVE_ID != '' && vars.FINDNEARPG_RUNTIME_HYPERDRIVE_ID != ''
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -87,7 +147,8 @@ jobs:
         env:
           EXPO_PUBLIC_SUPPORT_EMAIL: ${{ vars.EXPO_PUBLIC_SUPPORT_EMAIL }}
           EXPO_PUBLIC_SUPPORT_PHONE: ${{ vars.EXPO_PUBLIC_SUPPORT_PHONE }}
-      - name: Deploy the API and verify database connectivity
+      - run: node scripts/check-web-budget.mjs
+      - name: Deploy the API and verify database connectivity and published inventory
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

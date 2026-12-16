@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { endpoints, errorMessage } from '../../src/api';
 import { useAuth, signInPath } from '../../src/auth';
-import { bookingLabel, inr, longDate } from '../../src/format';
+import { bookingLabel, inr, longDate, visitOptions } from '../../src/format';
 import { isUnauthorized, useQuery } from '../../src/hooks';
 import { colors, radii, space } from '../../src/theme';
 import { TabGate } from '../../src/tab-gate';
@@ -16,6 +16,7 @@ import {
   Badge,
   Button,
   ConfirmButton,
+  Chip,
   Card,
   EmptyState,
   ErrorState,
@@ -40,6 +41,7 @@ function BookingsContent() {
   const router = useRouter();
   const { user, token, ready } = useAuth();
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [change, setChange] = useState<{ id: string; day: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [reviewFor, setReviewFor] = useState<string | null>(null);
   const [rating, setRating] = useState(5);
@@ -78,6 +80,22 @@ function BookingsContent() {
     }
   };
 
+  const reschedule = async (id: string) => {
+    if (!token || busyId || change?.id !== id || !change.day) return;
+    setBusyId(id);
+    setNotice(null);
+    try {
+      await endpoints.rescheduleBooking(token, id, change.day);
+      setNotice(`Requested ${longDate(change.day)}. The owner still needs to confirm the new visit.`);
+    } catch (caught) {
+      setNotice(errorMessage(caught) + ' Check your visit requests before trying again.');
+    } finally {
+      setBusyId(null);
+      setChange(null);
+      reload();
+    }
+  };
+
   const submitReview = async (booking: Booking) => {
     if (!token) return;
     setReviewError(null);
@@ -106,16 +124,16 @@ function BookingsContent() {
 
   if (!ready) {
     return (
-      <Screen title="My bookings">
+      <Screen title="Visit requests">
         <LoadingList layout="rows" label="Loading visit requests" rows={2} />
       </Screen>
     );
   }
 
   if (!user) {
-    if (mobile) return <Screen title="Bookings" testID="bookings-screen"><GuestPrompt page="/bookings" /></Screen>;
+    if (mobile) return <Screen title="Visit requests" testID="bookings-screen"><GuestPrompt page="/bookings" /></Screen>;
     return (
-      <Screen title="My bookings" testID="bookings-screen">
+      <Screen title="Visit requests" testID="bookings-screen">
         <View style={{ gap: 6, paddingTop: space.xs }}>
           <AppText variant="display" accessibilityRole="header" style={{ fontSize: 32, lineHeight: 39 }}>
             Every visit, in one place.
@@ -123,7 +141,7 @@ function BookingsContent() {
           <AppText muted>Sign in to send a visit request and follow the owner’s decision.</AppText>
         </View>
         <Button
-          label="Sign in to see bookings"
+          label="Sign in to see visit requests"
           onPress={() => router.push(signInPath('/bookings') as never)}
         />
         <Button
@@ -140,7 +158,7 @@ function BookingsContent() {
   }
 
   return (
-    <Screen title={mobile ? 'Bookings' : 'My bookings'} testID="bookings-screen"
+    <Screen title={mobile ? 'Visit requests' : 'Visit requests'} testID="bookings-screen"
       onRefresh={reload} refreshing={loading && !!data}>
       {mobile ? (
         <Segmented label="Filter bookings" value={section} onChange={setSection} options={[
@@ -148,7 +166,7 @@ function BookingsContent() {
         ]} />
       ) : <View style={{ gap: 4, paddingTop: space.xs }}>
         <AppText variant="display" accessibilityRole="header" style={{ fontSize: 32, lineHeight: 39 }}>
-          My bookings.
+          Visit requests.
         </AppText>
         <AppText muted>
           Visit requests and their status. Rents show what was agreed when you sent each request.
@@ -157,7 +175,7 @@ function BookingsContent() {
       {notice ? <Notice tone="info">{notice}</Notice> : null}
       {loading ? <LoadingList layout="rows" label="Loading visit requests" rows={2} /> : null}
       {!loading && error ? (
-        <ErrorState title="Bookings did not load" message={error} onRetry={reload} />
+        <ErrorState title="Visit requests did not load" message={error} onRetry={reload} />
       ) : null}
       {!loading && !error && items.length === 0 ? (
         <EmptyState
@@ -247,16 +265,37 @@ function BookingsContent() {
                       Listing currently unavailable
                     </AppText>
                   )}
-                  {canCancel ? (
+                  {canCancel && booking.isLive !== false && (
+                    <Button label={change?.id === booking.id ? 'Keep current date' : 'Change visit date'}
+                      size="small" variant="secondary" disabled={!!busyId}
+                      onPress={() => setChange(change?.id === booking.id ? null : { id: booking.id, day: '' })} />
+                  )}
+                  {canCancel && change?.id !== booking.id ? (
                     <ConfirmButton
                       confirmLabel="Confirm cancellation"
                       label={busyId === booking.id ? 'Cancelling…' : 'Cancel request'}
+                      disabled={!!busyId}
                       variant="danger"
                       size="small"
                       loading={busyId === booking.id}
                       onPress={() => cancel(booking)}
                     />
                   ) : null}
+                  {canCancel && change?.id === booking.id && booking.isLive !== false && (
+                    <View style={{ width: '100%', gap: space.sm }}>
+                      <AppText bold>Choose a new visit day</AppText>
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                        {visitOptions().filter(option => option.value !== booking.visitAt).map(option => (
+                          <Chip key={option.value} label={option.label} selected={change.day === option.value}
+                            onPress={() => { if (!busyId) setChange({ id: booking.id, day: option.value }); }} />
+                        ))}
+                      </View>
+                      <AppText>This replaces the current request and releases any reserved bed. Your message goes to the owner again. The owner must confirm the new date.</AppText>
+                      <Button label="Review visit terms" variant="secondary" size="small" onPress={() => router.push('/legal/terms')} />
+                      <Button label="Accept terms and request new date" disabled={!change.day || !!busyId}
+                        loading={busyId === booking.id} onPress={() => reschedule(booking.id)} />
+                    </View>
+                  )}
                   {canReview ? (
                     <Button
                       label="Write a review"

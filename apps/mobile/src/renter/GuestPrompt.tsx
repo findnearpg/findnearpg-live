@@ -26,7 +26,7 @@ export function GuestPrompt({ page }: { page: '/saved' | '/bookings' }) {
               : 'Sign in to request a visit and see the owner’s reply. Your visit is confirmed once the owner accepts.'}
           </AppText>
         </View>
-        <Button label={saved ? 'Sign in to see saved PGs' : 'Sign in to see bookings'}
+        <Button label={saved ? 'Sign in to see saved PGs' : 'Sign in to see visit requests'}
           onPress={() => router.push(signInPath(page))} />
         <Button label="Create an account" variant="secondary"
           onPress={() => router.push({ pathname: '/auth/sign-up', params: { next: page } })} />

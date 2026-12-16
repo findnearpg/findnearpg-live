@@ -16,7 +16,7 @@ export function SiteFooter() {
           <h2>Find a room</h2>
           <Link href="/search">Browse PGs</Link>
           <Link href="/saved">Saved rooms</Link>
-          <Link href="/bookings">My visits</Link>
+          <Link href="/bookings">Visit requests</Link>
         </nav>
         <nav aria-label="Support and account">
           <h2>Help &amp; account</h2>

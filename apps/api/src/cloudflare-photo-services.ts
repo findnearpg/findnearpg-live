@@ -1,4 +1,15 @@
-import { assertSafePhotoKey, type ApiServices, type PhotoNormalizer, type PhotoStorage } from './photo-services.js';
+import {
+  assertSafePhotoKey,
+  isPhotoRenditionFormat,
+  isPhotoRenditionWidth,
+  type ApiServices,
+  type PhotoCachePolicy,
+  type PhotoNormalizer,
+  type PhotoRenditionFormat,
+  type PhotoRenditioner,
+  type PhotoRenditionWidth,
+  type PhotoStorage,
+} from './photo-services.js';
 
 export interface R2PhotoBucket {
   get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>;
@@ -11,12 +22,12 @@ export interface R2PhotoBucket {
 }
 
 interface ImagesOutput {
-  response(): Response;
+  response(options?: { headers?: Record<string, string> }): Response;
 }
 
 interface ImagesTransformer {
   transform(options: { width: number; height: number; fit: 'scale-down' }): ImagesTransformer;
-  output(options: { format: 'image/jpeg'; quality: number; anim: false }): Promise<ImagesOutput>;
+  output(options: { format: 'image/jpeg' | 'image/webp'; quality: number; anim: false }): Promise<ImagesOutput>;
 }
 
 export interface ImagesBinding {
@@ -55,11 +66,11 @@ function withoutJpegMetadata(bytes: Uint8Array): Uint8Array {
 
   const parts: Uint8Array[] = [bytes.subarray(0, 2)];
   let offset = 2;
-  let inScan = false;
+  let scanStart: number | undefined;
   let foundEnd = false;
 
   while (offset < bytes.length) {
-    if (inScan) {
+    if (scanStart !== undefined) {
       while (offset < bytes.length && bytes[offset] !== 0xff) offset++;
       if (offset >= bytes.length) break;
       const markerStart = offset;
@@ -70,8 +81,11 @@ function withoutJpegMetadata(bytes: Uint8Array): Uint8Array {
         offset++;
         continue;
       }
+      // Keep the entire entropy-coded scan, including escaped bytes and restart
+      // markers. Progressive JPEGs can have several scans between metadata blocks.
+      parts.push(bytes.subarray(scanStart, markerStart));
       offset = markerStart;
-      inScan = false;
+      scanStart = undefined;
     }
 
     const markerStart = offset;
@@ -103,7 +117,7 @@ function withoutJpegMetadata(bytes: Uint8Array): Uint8Array {
     const metadata = (marker >= 0xe0 && marker <= 0xef) || marker === 0xfe;
     if (!metadata) parts.push(bytes.subarray(markerStart, segmentEnd));
     offset = segmentEnd;
-    inScan = marker === 0xda;
+    if (marker === 0xda) scanStart = offset;
   }
 
   if (!foundEnd) throw new Error('Image service returned a JPEG without an end marker');
@@ -147,9 +161,44 @@ class CloudflarePhotoNormalizer implements PhotoNormalizer {
   }
 }
 
+class CloudflarePhotoRenditioner implements PhotoRenditioner {
+  constructor(private readonly images: ImagesBinding) {}
+
+  async render(
+    value: Uint8Array,
+    width: PhotoRenditionWidth,
+    format: PhotoRenditionFormat,
+    cacheControl: PhotoCachePolicy,
+  ): Promise<Uint8Array> {
+    if (!isPhotoRenditionWidth(width) || !isPhotoRenditionFormat(format) ||
+        value.byteLength === 0 || value.byteLength > 20 * 1024 * 1024) {
+      throw new Error('Unsupported photo rendition request');
+    }
+    const input = () => new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(value);
+        controller.close();
+      },
+    });
+    const imageFormat = format === 'webp' ? 'image/webp' : 'image/jpeg';
+    const output = await this.images
+      .input(input())
+      .transform({ width, height: width, fit: 'scale-down' })
+      .output({ format: imageFormat, quality: format === 'webp' ? 78 : 80, anim: false });
+    const response = output.response({ headers: { 'Cache-Control': cacheControl } });
+    if (!response.ok || response.headers.get('content-type')?.split(';', 1)[0] !== imageFormat) {
+      throw new Error('Image service returned an invalid rendition');
+    }
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.byteLength === 0) throw new Error('Image service returned an empty rendition');
+    return bytes;
+  }
+}
+
 export function createCloudflarePhotoServices(bucket: R2PhotoBucket, images: ImagesBinding): ApiServices {
   return {
     photos: new R2PhotoStorage(bucket),
     photoNormalizer: new CloudflarePhotoNormalizer(images),
+    photoRenditioner: new CloudflarePhotoRenditioner(images),
   };
 }

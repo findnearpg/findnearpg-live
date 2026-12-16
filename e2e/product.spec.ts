@@ -33,7 +33,7 @@ test.afterEach(async ({ page }) => {
 
 test('Mobile app links match both stores, the portal and the publication state', async ({ page }, testInfo) => {
   const links = page.locator('a[href^="https://play.google.com/"], a[href^="https://apps.apple.com/"]');
-  const check = async (scope: Locator, app: keyof typeof apps) => {
+  const check = async (scope: Locator, app: keyof typeof apps, homepage = false) => {
     const id = app === 'owner' ? 'in.findnearpg.owner' : 'in.findnearpg.app';
     const { googlePlayPublished, appStoreId } = apps[app];
     const iosPublished = /^[1-9]\d*$/.test(appStoreId);
@@ -46,8 +46,9 @@ test('Mobile app links match both stores, the portal and the publication state',
         : null],
     ] as const;
     const options = scope.locator('.store-buttons .store-option');
-    await expect(options).toHaveCount(2);
-    for (const [index, [platform, store, filename, url]] of expected.entries()) {
+    const visible = expected.filter(([, , , , url]) => homepage || url);
+    await expect(options).toHaveCount(visible.length);
+    for (const [index, [platform, store, filename, url]] of visible.entries()) {
       const option = options.nth(index);
       await expect(option).toBeVisible();
       await expect(option).toContainText(platform);
@@ -73,8 +74,8 @@ test('Mobile app links match both stores, the portal and the publication state',
   await button(page, 'Mobile apps for Android and iOS').focus();
   await page.keyboard.press('Enter');
   await expect(page.locator('#mobile-apps')).toBeFocused();
-  await check(page.locator('#mobile-apps article.app-renter'), 'renter');
-  await check(page.locator('#mobile-apps article.app-owner'), 'owner');
+  await check(page.locator('#mobile-apps article.app-renter'), 'renter', true);
+  await check(page.locator('#mobile-apps article.app-owner'), 'owner', true);
   for (const host of [hosts.tenant, hosts.priya, hosts.admin]) {
     const missingApk = await page.request.get(host + '/downloads/not-published-e2e-fixture.apk');
     expect(missingApk.status()).toBe(404);
@@ -82,6 +83,7 @@ test('Mobile app links match both stores, the portal and the publication state',
   const publishedCount = (['renter', 'owner'] as const).reduce((count, app) => count +
     Number(apps[app].googlePlayPublished) + Number(/^[1-9]\d*$/.test(apps[app].appStoreId)), 0);
   await expect(links).toHaveCount(publishedCount);
+  if (!publishedCount) await expect(page.locator('#mobile-apps .apps-status')).toHaveText('Downloads coming soon');
   await page.setViewportSize({ width: 320, height: 844 });
   const narrowOptions = await page.locator('#mobile-apps .store-option').evaluateAll(elements =>
     elements.map(element => {
@@ -123,9 +125,9 @@ test('crawler metadata and HTTP responses respect the current portal', async ({ 
   page.on('requestfailed', req => issues.push(req.method() + ' ' + new URL(req.url()).pathname));
   await page.goto('/search?area=Indiranagar');
   await expect(page.getByTestId('search-screen')).toBeVisible();
-  await expect(page.locator('link[rel=canonical]')).toHaveAttribute('href', hosts.tenant + '/search');
+  await expect(page.locator('link[rel=canonical]')).toHaveCount(0);
   await expect(page.locator('meta[property="og:url"]')).toHaveAttribute('content', hosts.tenant + '/search');
-  await expect(page).toHaveTitle(/Search Bengaluru PGs/);
+  await expect(page).toHaveTitle(/Search PGs in Indiranagar, Bengaluru/);
   await expect(page.getByRole('progressbar')).toHaveCount(0);
   expect(issues).toEqual([]);
   for (const host of Object.values(hosts)) {
@@ -146,6 +148,54 @@ test('crawler metadata and HTTP responses respect the current portal', async ({ 
     expect(await missing.text()).toContain('<h1>Page not found</h1>');
     expect((await request.post(host + '/')).status()).toBe(405);
   }
+});
+
+test('shared search survives reload, back and forward and reopens from Home', async ({ page }) => {
+  await page.goto('/search?city=Bengaluru&area=Whitefield&maxRent=15000&sharing=2&food=veg');
+  await expect(page).toHaveTitle(/Whitefield, Bengaluru/);
+  await expect(page.getByTestId('search-screen')).toContainText('Whitefield');
+  await expect(page.getByRole('progressbar')).toHaveCount(0);
+  await page.reload();
+  await expect(page).toHaveTitle(/Whitefield, Bengaluru/);
+  await expect(page.getByTestId('search-screen')).toContainText('2-sharing');
+  await button(page, 'Save search on this device').click();
+  await expect(page.getByText('Saved on this device. Reopen from Home.', { exact: true })).toBeVisible();
+  await page.goto('/');
+  await button(page, 'Run search').click();
+  await expect(page).toHaveURL(/area=Whitefield/);
+  await expect(page).toHaveTitle(/Whitefield, Bengaluru/);
+  await button(page, 'Filters').click();
+  await button(page, 'Clear filters').first().click();
+  await expect(page).toHaveURL(/city=(?:&|$)/);
+  await expect(page).toHaveTitle(/all cities/);
+  await page.goBack();
+  await expect(page).toHaveTitle(/Whitefield, Bengaluru/);
+  await expect(page).toHaveURL(/maxRent=15000/);
+  await page.goForward();
+  await expect(page).toHaveTitle(/all cities/);
+  await expect(page.locator('link[rel="canonical"]')).toHaveCount(0);
+});
+
+test('homepage serves useful public HTML and loads one responsive skyline without CSP errors', async ({ page, browser }) => {
+  const failures: string[] = [];
+  const skyline: string[] = [];
+  page.on('console', message => { if (message.type() === 'error') failures.push(message.text()); });
+  page.on('request', request => { if (/bengaluru-\d+\./.test(request.url())) skyline.push(request.url()); });
+  await page.goto('/');
+  await expect(page.locator('img.skyline')).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
+  await expect(page.getByRole('progressbar')).toHaveCount(0);
+  expect(skyline).toHaveLength(1);
+  expect(failures).toEqual([]);
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  try {
+    const fallback = await context.newPage();
+    await fallback.goto(hosts.tenant);
+    await expect(fallback.getByRole('heading', { level: 1 })).toContainText('Find your PG in');
+    await expect(fallback.locator('form[action="/search"]')).toBeVisible();
+    await expect(fallback.locator('img.skyline')).toBeVisible();
+    await expect(fallback.getByRole('link', { name: 'Browse PGs', exact: true })).toHaveAttribute('href', '/search');
+  } finally { await context.close(); }
 });
 
 test('search describes loading, recovers from disconnection and retries against the API', async ({ page }) => {
@@ -354,6 +404,12 @@ test('empty inventory offers a wider search without a map', async ({ page }) => 
   await page.goto('/');
   await expect(page.getByText('No listings in Bengaluru yet')).toBeVisible();
   await expect(page.getByText('Featured PGs')).toHaveCount(0);
+  await page.setViewportSize({ width: 1536, height: 1214 });
+  await expect(page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Bookings', exact: true }))
+    .toHaveAttribute('href', '/bookings');
+  await expect(page.locator('#mobile-apps')).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText('Own a PG?', { exact: true })).toBeInViewport();
+  await page.setViewportSize({ width: 390, height: 844 });
   await button(page, 'Search all cities').click();
   await expect(page.getByText('No listings yet', { exact: true })).toBeVisible();
   await expect(button(page, 'Near me')).toBeVisible();
@@ -575,6 +631,12 @@ test('owner upload, moderation preview, approval, shortlist, visit, completion a
   await renter.getByRole('checkbox').click();
   await button(renter, 'Send visit request').click();
   await expect(renter.getByText('Visit request sent')).toBeVisible();
+  await renter.goto('/bookings');
+  const requestCard = renter.getByText(title, { exact: true }).first().locator('../../..');
+  await requestCard.getByRole('button', { name: 'Change visit date' }).click();
+  await requestCard.getByRole('button', { name: /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)/ }).first().click();
+  await button(renter, 'Accept terms and request new date').click();
+  await expect(renter.getByText(/owner still needs to confirm the new visit/)).toBeVisible();
   await page.goto(hosts.priya + '/owner');
   const visit = page.locator('.op-visit').filter({ hasText: title }).first();
   await visit.getByLabel('Note to renter (optional)').fill('Meet me at reception.');
@@ -594,6 +656,28 @@ test('owner upload, moderation preview, approval, shortlist, visit, completion a
   await renter.goto('/notifications');
   await button(renter, 'Mark all as read').click();
   await expect(renter.getByText(/all read/)).toBeVisible();
+  const moderator = await browser.newPage({ baseURL, viewport: { width: 1280, height: 900 } });
+  await login(moderator, 'admin');
+  await button(moderator, 'Manage renter reviews').click();
+  const review = moderator.getByText('The room has good light and a writing desk.', { exact: false }).first();
+  await expect(review).toContainText('published');
+  const reviewCard = review.locator('..');
+  await expect(reviewCard).toContainText(title);
+  await reviewCard.getByRole('button', { name: 'Hide review', exact: true }).click();
+  await button(moderator, 'Confirm privacy concern').click();
+  await expect(moderator.getByText('Review hidden from public listings.')).toBeVisible();
+  await expect(review).toContainText('hidden');
+  await reviewCard.getByRole('button', { name: 'Restore review', exact: true }).click();
+  await button(moderator, 'Confirm moderation reviewed').click();
+  await expect(moderator.getByText('Review published again.')).toBeVisible();
+  await expect(review).toContainText('published');
+  await button(moderator, 'Manage active sessions').click();
+  await moderator.getByRole('button', { name: 'End session', exact: true }).first().click();
+  await button(moderator, 'Confirm account request').click();
+  await expect(moderator.getByText('Session ended.')).toBeVisible();
+  const revoked = await renter.request.get('/api/auth/me', { headers: { 'x-findnearpg-client': 'web' } });
+  expect(revoked.status()).toBe(401);
+  await moderator.close();
   await renter.close();
 });
 
@@ -707,6 +791,7 @@ test('account deletion can be requested from the standalone web page', async ({ 
   await expect(page).toHaveURL(/verify/);
   await field(page, '6-digit code').fill(await code(page, email));
   await button(page, 'Confirm email').click();
+  await expect(page).toHaveURL(/\/account$/);
   await page.goto('/account-deletion');
   await field(page, 'Current password').fill('RoomExample741!');
   await field(page, 'Type DELETE MY ACCOUNT to confirm').fill('DELETE MY ACCOUNT');
@@ -828,8 +913,11 @@ test('Renter can compare two saved PGs and return to the listing', async ({ page
   await login(page, 'tenant');
   await page.goto('/listing/' + seedId);
   await expect(page.getByTestId('listing-screen')).toBeVisible();
-  if (await button(page, 'Save this PG').isVisible()) await button(page, 'Save this PG').click();
-  await expect(button(page, 'Saved to shortlist')).toBeVisible();
+  const save = button(page, 'Save this PG');
+  const saved = button(page, 'Saved to shortlist');
+  await expect(save.or(saved).first()).toBeVisible();
+  if (await save.isVisible()) await save.click();
+  await expect(saved).toBeVisible();
   await page.goto('/saved');
   await button(page, 'Compare saved PGs').click();
   await button(page, 'Sunrise PG for Women, Koramangala 5th Block').click();

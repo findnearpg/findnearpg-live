@@ -178,11 +178,14 @@ export function mapOwnerProfile(row: OwnerProfileRow) {
   };
 }
 
+export type PublicOwnerRow = Pick<OwnerProfileRow, 'business_name' | 'contact_phone' | 'whatsapp' |
+  'area' | 'city' | 'verification_status' | 'verified_at' | 'bio'>;
+
 export function mapDetail(
   row: ListingRow,
   rooms: RoomRow[],
   reviews: ReviewRow[],
-  owner: OwnerProfileRow | null,
+  owner: PublicOwnerRow | null,
 ): ListingDetail {
   return {
     ...mapListing(row),

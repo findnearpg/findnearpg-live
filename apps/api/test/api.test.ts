@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promise
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { beforeAll, afterAll, describe, expect, it } from 'vitest';
+import sharp from 'sharp';
+import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
 import { createNodePhotoServices } from '../src/node-photo-services.js';
@@ -192,6 +193,9 @@ beforeAll(async () => {
   );
   await mkdir(config.uploadDir, { recursive: true });
   app = buildApp(createNodePhotoServices(config.uploadDir));
+  app.route({ method: ['GET', 'POST'], url: '/api/test-unavailable', handler: async () => {
+    throw Object.assign(new Error('private driver information'), { code: 'ECONNRESET' });
+  } });
   await app.ready();
   const signin = await call('/api/auth/signin', {
     method: 'POST',
@@ -234,6 +238,18 @@ describe('database setup', () => {
     expect(response.headers['x-request-id']).toMatch(/^[0-9a-f-]{36}$/i);
   });
 
+  it('keeps database outages distinct from empty data and avoids suggesting a blind write retry', async () => {
+    for (const method of ['GET', 'POST'] as const) {
+      const result = await app.inject({ method, url: '/api/test-unavailable' });
+      expect(result.statusCode).toBe(503);
+      expect(result.headers['cache-control']).toBe('no-store');
+      expect(result.headers['retry-after']).toBe(method === 'GET' ? '30' : undefined);
+      expect(result.json().code).toBe('service_unavailable');
+      expect(result.body).not.toMatch(/private driver|ECONNRESET|items/);
+      if (method === 'POST') expect(result.json().error).toContain('check its status');
+    }
+  });
+
   it('verifies a separate restricted API database login', async () => {
     await verifyDatabaseBoundaries();
     const { rows } = await appPool.query<{ member: boolean; is_superuser: boolean; bypass_rls: boolean }>(`
@@ -242,6 +258,23 @@ describe('database setup', () => {
       from pg_roles where rolname = current_user
     `);
     expect(rows[0]).toEqual({ member: true, is_superuser: false, bypass_rls: false });
+  });
+
+  it('discards a connection when rolling back fails and retains the original error', async () => {
+    const client = await appPool.connect();
+    const connect = vi.spyOn(appPool, 'connect').mockResolvedValueOnce(client);
+    const release = vi.spyOn(client, 'release');
+    const failed = new Error('operation interrupted');
+    try {
+      await expect(withUser({ userId: null, role: 'anonymous' }, async (transaction) => {
+        vi.spyOn(transaction, 'query').mockRejectedValueOnce(new Error('connection lost'));
+        throw failed;
+      })).rejects.toBe(failed);
+      expect(release).toHaveBeenCalledWith(true);
+    } finally {
+      connect.mockRestore();
+      release.mockRestore();
+    }
   });
 
   it('denies temporary DDL for the login and request role while permitting normal reads', async () => {
@@ -658,6 +691,8 @@ describe('ownership and moderation', () => {
     const body = stats.body as Record<string, number>;
     expect(body.owners).toBeGreaterThan(0);
     expect(body.liveListings).toBeGreaterThan(0);
+    expect(stats.body).toMatchObject({ inventory: { searchable: 1, available: 1, missingRooms: 0 } });
+    expect((await call('/api/admin/stats', { token: tokens.ownerA })).status).toBe(403);
 
     const denied = await call('/api/admin/stats', { token: tokens.tenant });
     expect(denied.status).toBe(403);
@@ -708,6 +743,15 @@ describe('guest search', () => {
 
     const area = await call('/api/search?area=kora');
     expect((area.body as { items: unknown[] }).items.length).toBeGreaterThan(0);
+    expect((await call('/api/search?area=%25')).body).toMatchObject({ total: 0 });
+    expect((await call('/api/search?area=_')).body).toMatchObject({ total: 0 });
+    const published = await call('/api/public/listing-ids');
+    expect(published.body).toEqual({ ids: [state.listingId], pages: 1, hasDefaultResults: true });
+    expect((await call('/api/public/listing-ids?page=0')).status).toBe(400);
+    const firstPage = await call('/api/search?city=Bengaluru&pageSize=1');
+    const pastEnd = await call('/api/search?city=Bengaluru&pageSize=1&page=100');
+    expect(firstPage.body).toMatchObject({ total: 1, hasMore: false });
+    expect(pastEnd.body).toMatchObject({ total: 1, items: [], hasMore: false });
 
     const sorted = await call('/api/search?city=Bengaluru&sort=price_asc');
     const rents = (sorted.body as { items: { minRent: number }[] }).items.map((item) => item.minRent);
@@ -764,7 +808,7 @@ describe('tenant journey', () => {
     });
     expect(full.status).toBe(409);
 
-    const created = await call('/api/bookings', {
+    const submit = () => call('/api/bookings', {
       method: 'POST',
       token: tokens.tenant,
       body: {
@@ -774,6 +818,9 @@ describe('tenant journey', () => {
         message: 'Can I visit on Saturday?',
       },
     });
+    const [created, simultaneous] = (await Promise.all([submit(), submit()])).sort((a, b) => a.status - b.status);
+    expect(simultaneous!.status).toBe(409);
+    if (!created) throw new Error('Missing visit receipt');
     expect(created.status).toBe(200);
     const booking = (
       created.body as { booking: { id: string; status: string; rentAtSubmission: number } }
@@ -892,6 +939,89 @@ describe('tenant journey', () => {
     expect(detail.listing.reviews[0]?.author).toBe('Tara');
   });
 
+  it('moderates only as admin and records each actual visibility change once', async () => {
+    const path = '/api/admin/activity?kind=reviews';
+    expect((await call(path, { token: tokens.ownerA })).status).toBe(403);
+    const activity = await call(path, { token: tokens.admin });
+    expect(activity.status).toBe(200);
+    expect(activity.headers['cache-control']).toContain('no-store');
+    const { items } = activity.body as { items: { id: string; status: string }[] };
+    expect(items[0]?.status).toBe('published');
+    const id = items[0]!.id;
+    const target = '/api/admin/activity/' + id;
+    const hide = { action: 'hide', reason: 'privacy concern' };
+    await expect(withUser({ userId: null, role: 'anon' }, client =>
+      client.query("select fn_admin_action($1,'hide','privacy concern')", [id]))).rejects.toMatchObject({ code: 'FN403' });
+    expect((await call(target, { method: 'POST', token: tokens.tenant, body: hide })).status).toBe(403);
+    expect((await call(target, { method: 'POST', token: tokens.admin, body: { ...hide, reason: 'free form' } })).status).toBe(400);
+    const changes = await Promise.all([0, 1].map(() => call(target, { method: 'POST', token: tokens.admin, body: hide })));
+    expect(changes.map(change => change.status).sort()).toEqual([200, 409]);
+    expect((await call(`/api/listings/${state.listingId}`)).body).toMatchObject({ listing: { reviews: [] } });
+    expect((await call(target, { method: 'POST', token: tokens.admin,
+      body: { action: 'restore', reason: 'moderation reviewed' } })).status).toBe(200);
+    expect((await call(`/api/listings/${state.listingId}`)).body).toMatchObject({ listing: { rating: 5, reviews: [{ id }] } });
+    const events = await adminQuery('select action from moderation_events where entity_type=$1 and entity_id=$2 order by action', ['review', id]);
+    expect(events).toEqual([{ action: 'hide' }, { action: 'restore' }]);
+  });
+
+  it('ends only the selected non-admin session without exposing session secrets', async () => {
+    const actor = { token: tokens.admin };
+    const route = '/api/admin/activity?kind=sessions';
+    await expect(withUser({ userId: null, role: 'anon' }, client =>
+      client.query('select * from fn_admin_sessions(null,null)'))).rejects.toMatchObject({ code: 'FN403' });
+    await expect(withUser({ userId: null, role: 'anon' }, client =>
+      client.query('select id from auth_sessions limit 1'))).rejects.toMatchObject({ code: '42501' });
+    const session = await call('/api/auth/signin', { method: 'POST', body: { email: EMAIL.tenant, password: PASSWORD } });
+    expect(session.status).toBe(200);
+    const token = (session.body as { token: string }).token;
+    const result = await call(route, actor);
+    expect(result.status).toBe(200);
+    const { items } = result.body as { items: { id: string; role: string }[] };
+    expect(items.every(row => ['tenant', 'owner'].includes(row.role))).toBe(true);
+    expect(JSON.stringify(items)).not.toMatch(/email|phone|token|agent|password|hash/i);
+    const { id } = items[0]!;
+    const target = '/api/admin/activity/' + id;
+    const body = { action: 'revoke', reason: 'account request' };
+    expect((await call(target, { method: 'POST', token: tokens.ownerA, body })).status).toBe(403);
+    expect((await call(target, { method: 'POST', ...actor, body })).status).toBe(200);
+    expect((await call('/api/auth/me', { token })).status).toBe(401);
+    expect((await call('/api/auth/me', { token: tokens.tenant })).status).toBe(200);
+    expect((await call(target, { method: 'POST', ...actor, body })).status).toBe(409);
+    const events = await adminQuery('select action from moderation_events where entity_type=$1 and entity_id=$2', ['session', id]);
+    expect(events).toEqual([{ action: 'revoke' }]);
+  });
+
+  it('reschedules atomically, protects the original date and requires fresh owner confirmation', async () => {
+    const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    const later = new Date(Date.now() + 172800000).toISOString().slice(0, 10);
+    const available = await call(`/api/owner/rooms/${state.roomA1}/availability`, {
+      method: 'POST', token: tokens.ownerA, body: { availableBeds: 1 },
+    });
+    expect(available.status).toBe(200);
+    const created = await call('/api/bookings', { method: 'POST', token: tokens.tenant,
+      body: { propertyId: state.listingId, roomTypeId: state.roomA1, termsAccepted: true, visitAt: tomorrow } });
+    const id = (created.body as { booking: { id: string } }).booking.id;
+    const route = `/api/bookings/${id}/reschedule`;
+    const change = (visitAt: string, token = tokens.tenant, termsAccepted = true) =>
+      call(route, { method: 'POST', token, body: { visitAt, termsAccepted } });
+    expect((await change(later, tokens.ownerB)).status).toBe(403);
+    expect((await change(later, tokens.tenant, false)).status).toBe(400);
+    expect((await change('2000-01-01')).status).toBe(400);
+    expect((await call(`/api/owner/bookings/${id}/decision`, {
+      method: 'POST', token: tokens.ownerA, body: { action: 'accept' },
+    })).status).toBe(200);
+    expect((await change(tomorrow)).status).toBe(400);
+    expect(await adminQuery('select status from booking_requests where id = $1', [id])).toEqual([{ status: 'accepted' }]);
+    const attempts = await Promise.all([change(later), change(later)]);
+    expect(attempts.map(a => a.status).sort()).toEqual([200, 409]);
+    const { bookingId } = attempts.find(a => a.status === 200)!.body as { bookingId: string };
+    expect(await adminQuery('select status, visit_at::text as day from booking_requests where id = $1', [bookingId]))
+      .toEqual([{ status: 'requested', day: later }]);
+    expect(await adminQuery('select available_beds from room_types where id = $1', [state.roomA1]))
+      .toEqual([{ available_beds: 1 }]);
+    expect((await call(`/api/bookings/${bookingId}/cancel`, { method: 'POST', token: tokens.tenant })).status).toBe(200);
+  });
+
   it('cancels a request and releases the reserved bed', async () => {
     await call(`/api/owner/rooms/${state.roomA1}/availability`, {
       method: 'POST',
@@ -936,6 +1066,11 @@ describe('uploads and account recovery', () => {
     expect((await call(path)).status).toBe(404);
     expect((await call(path, { token: tokens.ownerA })).status).toBe(200);
     expect((await call(path, { token: tokens.ownerB })).status).toBe(404);
+    expect((await call(`${path}?w=320&f=webp`)).status).toBe(404);
+    const pending = await call(`${path}?w=320&f=webp`, { token: tokens.ownerA });
+    expect(pending.status).toBe(200);
+    expect(pending.headers['cache-control']).toBe('private, no-store');
+    expect((await call(`${path}?w=320&f=webp`, { token: tokens.ownerB })).status).toBe(404);
     const approve = await call(`/api/admin/listings/${state.listingId}/decision`, {
       method: 'POST',
       token: tokens.admin,
@@ -943,6 +1078,27 @@ describe('uploads and account recovery', () => {
     });
     expect(approve.status).toBe(200);
     expect((await call(path)).status).toBe(200);
+
+    const rendition = await app.inject({ url: `${path}?w=320&f=webp` });
+    expect(rendition.statusCode).toBe(200);
+    expect(rendition.headers['content-type']).toBe('image/webp');
+    expect(rendition.headers['cache-control']).toBe('public, max-age=300, must-revalidate');
+    const renditionMetadata = await sharp(rendition.rawPayload).metadata();
+    expect(renditionMetadata.width).toBeLessThanOrEqual(320);
+    expect(renditionMetadata.height).toBeLessThanOrEqual(320);
+    expect(rendition.rawPayload.byteLength).toBeLessThan(jpeg.byteLength);
+
+    const privateRendition = await call(`${path}?w=640&f=jpeg`, { token: tokens.ownerA });
+    expect(privateRendition.status).toBe(200);
+    expect(privateRendition.headers['content-type']).toBe('image/jpeg');
+    expect(privateRendition.headers['cache-control']).toBe('private, no-store');
+    const publicOwnerRendition = await call(`${path}?w=320&f=webp`, { token: tokens.ownerB });
+    expect(publicOwnerRendition.status).toBe(200);
+    expect(publicOwnerRendition.headers['cache-control']).toBe('private, no-store');
+    expect((await call(`${path}?w=9999&f=webp`)).status).toBe(400);
+    expect((await call(`${path}?w=320&w=160&f=jpeg`)).status).toBe(400);
+    expect((await call(`${path}?w=3.2e2&f=webp`)).status).toBe(400);
+    expect((await call(`${path}?w=320`)).status).toBe(400);
 
     const bad = await call(`/api/owner/properties/${state.listingId}/photos`, {
       method: 'POST',

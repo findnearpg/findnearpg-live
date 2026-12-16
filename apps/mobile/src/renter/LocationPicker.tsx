@@ -16,7 +16,7 @@ const label = ({ city, area }: Place) => [area, city].filter(Boolean).join(', ')
 
 type Mode = 'city' | 'area';
 
-export function LocationPicker(props: Props & { cityOnly?: boolean }) {
+export function LocationPicker({ inline = false, ...props }: Props & { cityOnly?: boolean; inline?: boolean }) {
   const { filters } = useSearch();
   const [mode, setMode] = useState<Mode>();
   const cityRef = useRef<ComponentRef<typeof Pressable>>(null);
@@ -31,14 +31,15 @@ export function LocationPicker(props: Props & { cityOnly?: boolean }) {
   };
   const city = filters.city || 'All cities';
   const area = filters.cell ? 'Near me' : filters.area || 'All areas';
+  const sizing = inline ? { minHeight: 56, paddingVertical: 0 } : { minHeight: 64, paddingVertical: 8 };
   return <View style={{ width: '100%', flexDirection: 'row', alignItems: 'center' }}>
     <Pressable ref={cityRef} accessibilityRole="button" accessibilityLabel={web ? undefined : 'City ' + city}
       aria-expanded={mode === 'city'}
       accessibilityState={{ expanded: mode === 'city' }} onPress={() => open('city')}
-      style={({ pressed }) => ({ flex: 1, minHeight: 56, paddingHorizontal: 8, flexDirection: 'row',
+      style={({ pressed }) => ({ flex: 1, minWidth: 0, ...sizing, paddingHorizontal: 8, flexDirection: 'row',
         alignItems: 'center', gap: 7, borderRadius: 10, backgroundColor: pressed ? colors.accentSoft : colors.surface })}>
       <MapPin size={18} color={colors.accent} />
-      <View style={{ flex: 1, gap: 3 }}>
+      <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
         <AppText muted variant="caption">City</AppText>
         <AppText variant="small" bold numberOfLines={2}>{city}</AppText>
       </View>
@@ -49,7 +50,7 @@ export function LocationPicker(props: Props & { cityOnly?: boolean }) {
       <Pressable ref={areaRef} accessibilityRole="button" accessibilityLabel={web ? undefined : 'Locality ' + area}
         aria-expanded={mode === 'area'}
         accessibilityState={{ expanded: mode === 'area' }} onPress={() => open('area')}
-        style={({ pressed }) => ({ flex: 1.2, minHeight: 56, paddingHorizontal: 10, gap: 3,
+        style={({ pressed }) => ({ flex: inline ? 1.2 : 1, minWidth: 0, ...sizing, paddingHorizontal: inline ? 10 : 8, gap: 3,
           justifyContent: 'center', borderRadius: 10, backgroundColor: pressed ? colors.accentSoft : colors.surface })}>
         <AppText muted variant="caption">Locality</AppText>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>

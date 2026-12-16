@@ -1,7 +1,17 @@
 import { lstat, mkdir, readFile, realpath, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
-import { assertSafePhotoKey, type ApiServices, type PhotoNormalizer, type PhotoStorage } from './photo-services.js';
+import {
+  assertSafePhotoKey,
+  isPhotoRenditionFormat,
+  isPhotoRenditionWidth,
+  type ApiServices,
+  type PhotoNormalizer,
+  type PhotoRenditionFormat,
+  type PhotoRenditioner,
+  type PhotoRenditionWidth,
+  type PhotoStorage,
+} from './photo-services.js';
 
 const MAX_INPUT_PIXELS = 25_000_000;
 const INPUT_FORMATS: Record<string, string> = {
@@ -92,9 +102,27 @@ class SharpPhotoNormalizer implements PhotoNormalizer {
   }
 }
 
+class SharpPhotoRenditioner implements PhotoRenditioner {
+  async render(value: Uint8Array, width: PhotoRenditionWidth, format: PhotoRenditionFormat): Promise<Uint8Array> {
+    if (!isPhotoRenditionWidth(width) || !isPhotoRenditionFormat(format) ||
+        value.byteLength === 0 || value.byteLength > 20 * 1024 * 1024) {
+      throw new Error('Unsupported photo rendition request');
+    }
+    const image = sharp(Buffer.from(value), { limitInputPixels: MAX_INPUT_PIXELS, failOn: 'warning' })
+      .rotate()
+      .resize(width, width, { fit: 'inside', withoutEnlargement: true, fastShrinkOnLoad: true });
+    const result = format === 'webp'
+      ? await image.webp({ quality: 78, effort: 4 }).toBuffer()
+      : await image.jpeg({ quality: 80, mozjpeg: true }).toBuffer();
+    if (result.byteLength === 0) throw new Error('Photo rendition was empty');
+    return result;
+  }
+}
+
 export function createNodePhotoServices(uploadDir: string): ApiServices {
   return {
     photos: new LocalPhotoStorage(uploadDir),
     photoNormalizer: new SharpPhotoNormalizer(),
+    photoRenditioner: new SharpPhotoRenditioner(),
   };
 }

@@ -97,6 +97,10 @@ Use a disposable loopback cluster. Set `TEST_DATABASE_URL` and `TEST_APP_DATABAS
 
 ## Browser regression tests
 
+### Mobile home-screen web app
+
+On the HTTPS website, use the browser menu's **Install app / Add to Home screen** on Android, or **Share → Add to Home Screen** in Safari on iPhone. Launch the saved FindNearPG icon to open in the browser's supported full-screen app mode (standalone fallback). Ordinary browser tabs retain browser controls. Each portal has its own installation identity and opens on its own origin. The web app requires a connection; it does not cache private pages or API responses for offline use. Verify installation and safe areas on physical Android and iPhone devices before release.
+
 Use a separate local PostgreSQL instance with a disposable database and upload directory. The tests create real accounts, listings, support tickets, visits and reviews. Run `npm run db:setup` only on that loopback database. For a second run, use `npm run db:seed:reset` there to restore the fixture accounts. It intentionally removes their demo history.
 
 1. Set `APP_ENV=local`, `PORT=3312`, `API_PORT=4312` and `CORS_ORIGINS=http://localhost:3312,http://owner.localhost:3312,http://admin.localhost:3312` for the preview process. Explicitly supply the disposable database URLs and upload directory. Leave SMTP disabled for this test. Keep database credentials in the server environment only.
@@ -106,10 +110,10 @@ Use a separate local PostgreSQL instance with a disposable database and upload d
 
 ## Cloudflare deployments from GitHub
 
-Push to `main` or open **Actions → Deploy FindNearPG to Cloudflare → Run workflow** on `main`. Check both jobs on the run page.
+Pushes to `main` and pull requests run verification only. For an approved release, use **Actions → Deploy FindNearPG to Cloudflare → Run workflow** on `main`, select the deployment option and obtain the required production environment review. See [release gates](docs/RELEASE.md).
 
-1. **verify** checks the code, tests the API against a disposable local PostgreSQL service, runs Worker tests and builds the website and API. It never connects to the production database.
-2. **deploy** runs after verification when both Hyperdrive IDs are configured. It publishes the API first and checks the database-backed health and search responses. Only then does it publish the renter, owner and administrator sites and check each homepage and proxied health endpoint.
+1. **verify** checks advisories, lint, types, APIs, both Workers and the exported website. It checks initial asset sizes with `node scripts/check-web-budget.mjs`. After seeding and before browser writes, `node scripts/rehearse-restore.mjs` checks a paired dump and file restore, then Playwright runs in three browsers. The rehearsal requires the PostgreSQL client tools on PATH, a disposable loopback cluster, the exact `findnearpg_browser` database, a separate runtime login, fresh demo-only data and an isolated upload directory. Use the workflow environment settings. Each restore uses a new database that expires with the cluster.
+2. **deploy** requires manual dispatch, successful verification and both Hyperdrive IDs. It publishes the API first and checks health and non-demo approved inventory. If any check fails, stop and review the running versions. After site rollout it checks preview crawler exclusions, the search document, each portal and proxied health. Retain the independent inventory and acceptance review.
 
 A skipped **deploy** means the live sites have not changed. In **Settings → Secrets and variables → Actions**, configure repository secrets `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` and `MAIL_FROM`, and repository variables `FINDNEARPG_ADMIN_HYPERDRIVE_ID` and `FINDNEARPG_RUNTIME_HYPERDRIVE_ID`. Set `MAIL_FROM` to the same sender as the API Worker. Use two separate Hyperdrive configurations with caching disabled and distinct PostgreSQL logins. Both logins must default to the private `findnearpg, pg_temp` search path. Keep `AUTH_SECRET`, `EMAIL_USER` and `EMAIL_PASSWORD` in the API Worker's secrets.
 
