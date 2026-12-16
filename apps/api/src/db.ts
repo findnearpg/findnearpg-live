@@ -75,7 +75,12 @@ export async function withRequestDatabase<T>(
     app: new Pool({ connectionString: runtimeUrl.href, connectionTimeoutMillis: 10_000, max: 1 }),
   };
   for (const scoped of Object.values(pools)) {
-    scoped.on('error', (error) => console.error('[db] request client error', error.name));
+    scoped.on('error', (error) => {
+      // pg-cloudflare has a pending read when pool.end() closes the socket.
+      // Keep identical errors during a live request and all other failures visible.
+      if (scoped.ending && error instanceof TypeError && error.message === 'This socket has been closed.') return;
+      console.error('[db] request client error', error.name);
+    });
   }
   return databaseScope.run(pools, async () => {
     try {
