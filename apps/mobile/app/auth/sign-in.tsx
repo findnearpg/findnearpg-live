@@ -92,7 +92,6 @@ export default function SignInScreen() {
         ) : null}
         <Field
           label="Email"
-          placeholder="you@example.com"
           value={email}
           onChangeText={text => { setEmail(text); clearError(); }}
           onSubmitEditing={() => passwordInput.current?.focus()}
@@ -105,7 +104,6 @@ export default function SignInScreen() {
         />
         <Field
           label="Password"
-          placeholder="Your password"
           value={password}
           inputRef={passwordInput}
           onChangeText={text => { setPassword(text); clearError(); }}

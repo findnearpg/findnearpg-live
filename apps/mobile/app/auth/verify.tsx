@@ -94,7 +94,6 @@ export default function VerifyScreen() {
       <Card style={{ gap: space.md, padding: space.lg }}>
         <Field
           label="6-digit code"
-          placeholder="123456"
           value={code}
           onChangeText={(value) => setCode(value.replace(/\D/g, '').slice(0, 6))}
           keyboardType="number-pad"

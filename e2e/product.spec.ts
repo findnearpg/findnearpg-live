@@ -131,11 +131,19 @@ test('crawler metadata and HTTP responses respect the current portal', async ({ 
   for (const host of Object.values(hosts)) {
     const privatePage = await request.get(host + '/auth/sign-in?next=%2Faccount');
     expect(privatePage.headers()['x-robots-tag']).toContain('noindex');
-    expect(await privatePage.text()).not.toContain('rel="canonical"');
+    const signIn = await privatePage.text();
+    expect(signIn).not.toContain('rel="canonical"');
+    expect(signIn).toContain('<title>Sign in | FindNearPG');
+    expect(signIn).toContain('name="description" content="Sign in to your FindNearPG account."');
+    const favicon = await request.get(host + '/favicon.ico');
+    expect(favicon.ok()).toBe(true);
+    expect(favicon.headers()['content-type']).toMatch(/^image\//);
     const robots = await request.get(host + '/robots.txt');
     expect(await robots.text()).toContain('Disallow: /');
     expect((await request.get(host + '/sitemap.xml')).status()).toBe(404);
-    expect((await request.get(host + '/missing-page')).status()).toBe(404);
+    const missing = await request.get(host + '/missing-page');
+    expect(missing.status()).toBe(404);
+    expect(await missing.text()).toContain('<h1>Page not found</h1>');
     expect((await request.post(host + '/')).status()).toBe(405);
   }
 });
@@ -315,10 +323,13 @@ test('portal entry points, wrong-role login, guarded links and owner signup', as
 test('guest locality search, no results, filters, gallery and sign-in return', async ({ page }) => {
   await page.goto('/');
   await expect(button(page, 'Koramangala')).toBeVisible();
-  await field(page, 'Area or locality').fill('Unknown locality');
-  await field(page, 'Area or locality').press('Enter');
-  await expect(page.getByText('No PGs match those filters')).toBeVisible();
-  await button(page, 'Clear filters').click();
+  await expect(field(page, 'Area or locality')).toHaveCount(0);
+  await button(page, 'Locality All areas').click();
+  await field(page, 'Locality').fill('Unknown locality');
+  await field(page, 'Locality').press('Enter');
+  await button(page, 'Search PGs').click();
+  await expect(page.getByText('No PGs listed in Unknown locality yet')).toBeVisible();
+  await button(page, 'Remove area Unknown locality').click();
   await button(page, 'Filters').click();
   await page.getByRole('radio', { name: 'Girls', exact: true }).click();
   await button(page, 'Under ₹10,000').click();
@@ -335,7 +346,7 @@ test('guest locality search, no results, filters, gallery and sign-in return', a
   await expect(page).toHaveURL(new RegExp(seedId + '$'));
 });
 
-test('empty inventory offers a wider search and keeps map controls usable', async ({ page }) => {
+test('empty inventory offers a wider search without a map', async ({ page }) => {
   await page.route('**/api/search?*', route => route.fulfill({
     json: { items: [], zones: [], truncated: false, page: 1, pageSize: 10, total: 0, hasMore: false },
   }));
@@ -345,13 +356,10 @@ test('empty inventory offers a wider search and keeps map controls usable', asyn
   await expect(page.getByText('Featured PGs')).toHaveCount(0);
   await button(page, 'Search all cities').click();
   await expect(page.getByText('No listings yet', { exact: true })).toBeVisible();
-  await button(page, 'Map').press('Enter');
-  await expect(page.getByText('Choose a city to see its zones')).toBeVisible();
-  await expect(button(page, 'Close map and clear zone')).toBeFocused();
-  await button(page, 'Close map and clear zone').press('Enter');
-  await expect(button(page, 'Map')).toBeFocused();
+  await expect(button(page, 'Near me')).toBeVisible();
+  await expect(button(page, 'Map')).toHaveCount(0);
   await page.setViewportSize({ width: 1280, height: 800 });
-  await expect(button(page, 'Explore map')).toHaveAttribute('aria-expanded', 'false');
+  await expect(button(page, 'Explore map')).toHaveCount(0);
 });
 
 test('search components support keyboard selection and keep the chosen filters', async ({ page }) => {
@@ -593,6 +601,8 @@ test('support FAQ, real receipt and admin closure', async ({ page }) => {
   await page.goto('/support');
   await button(page, 'Is asking for a visit free?').click();
   await expect(page.getByText(/Yes. Searching/)).toBeVisible();
+  await button(page, 'Send message').click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Enter a valid email address' })).toBeVisible();
   await field(page, 'Email we reply to').fill(unique() + '@example.test');
   const message = 'Please check support request ' + unique();
   await field(page, 'What happened?').fill(message);
@@ -733,6 +743,8 @@ test('responsive screens at narrow, phone, tablet, landscape and desktop widths'
             .map((el) => el.getAttribute('aria-label') || el.textContent?.slice(0, 50)),
         );
         expect.soft(spills, path + ' at ' + width + 'px').toEqual([]);
+        expect.soft(await page.evaluate(() => document.documentElement.scrollWidth), path + ' document width')
+          .toBeLessThanOrEqual(width);
       }
     }
   };
@@ -750,6 +762,8 @@ test('responsive screens at narrow, phone, tablet, landscape and desktop widths'
     '/legal/privacy',
     '/legal/terms',
     '/support',
+    '/account-deletion',
+    '/missing-page',
   ]);
   await login(page, 'tenant');
   await visit(['/saved', '/account', '/bookings', '/notifications', '/listing/' + seedId]);
@@ -849,28 +863,30 @@ test('website location suggests a locality privately and waits for confirmation'
   await page.setViewportSize({ width: 1366, height: 850 });
   await page.goto('/');
   await expect(button(page, 'Koramangala')).toBeVisible();
-  const picker = page.getByRole('button', { name: /^Change location/ });
+  const picker = page.getByRole('button', { name: /^City / });
   await picker.press('Enter');
-  const dialog = page.getByRole('dialog', { name: 'Choose location' });
-  await expect(dialog.getByLabel('City or locality')).toBeFocused();
+  const dialog = page.getByRole('dialog', { name: 'Choose city' });
+  await expect(dialog.getByLabel('City', { exact: true })).toBeFocused();
   expect(requests.some(url => url.includes('india-places-'))).toBe(false);
   await button(page, 'Use current location').click();
   await expect(dialog.getByText(/Near Koramangala, Bengaluru/)).toBeVisible();
-  await expect(field(page, 'Area or locality')).toHaveValue('');
+  await expect(dialog.getByLabel('City', { exact: true })).toHaveValue('');
   await button(page, 'Use Koramangala, Bengaluru').click();
   await expect(dialog).toBeHidden();
-  await expect(field(page, 'Area or locality')).toHaveValue('Koramangala');
+  await expect(button(page, 'Locality Koramangala')).toBeVisible();
   await button(page, 'Search PGs').click();
   await expect(page.getByText('1 PG found')).toBeVisible();
-  await expect(picker).toHaveAccessibleName('Change location, Koramangala, Bengaluru');
+  await expect(button(page, 'Locality Koramangala')).toBeVisible();
+  await button(page, 'Locality Koramangala').click();
+  await expect(page.getByText('Recent locations')).toBeVisible();
+  await page.keyboard.press('Escape');
   await picker.click();
-  await expect(dialog.getByText('Recent locations')).toBeVisible();
   await context.setGeolocation({ latitude: 51.5, longitude: -0.1, accuracy: 30 });
   await button(page, 'Use current location').click();
   await expect(dialog.getByText(/No listed city found nearby/)).toBeVisible();
-  await expect(field(page, 'Area or locality')).toHaveValue('Koramangala');
+  await expect(dialog).toBeVisible();
   await button(page, 'All cities').click();
-  await expect(field(page, 'Area or locality')).toHaveValue('');
+  await expect(picker).toHaveAccessibleName('City All cities');
   await expect(page.getByText(/\d+ PGs found/)).toBeVisible();
   expect(requests.some(url => /12\.93204|77\.6227/.test(url))).toBe(false);
 });
@@ -879,20 +895,24 @@ test('website location picker recovers from denial and failed lookups', async ({
   await context.grantPermissions([], { origin: hosts.tenant });
   await page.goto('/search');
   await expect(page.getByText(/\d+ PGs found/)).toBeVisible();
-  const trigger = page.getByRole('button', { name: /^Change location/ });
+  const trigger = page.getByRole('button', { name: /^Locality / });
   await page.route('**/api/locations?*', route => route.abort('internetdisconnected'), { times: 1 });
   await trigger.click();
-  const dialog = page.getByRole('dialog', { name: 'Choose location' });
+  const dialog = page.getByRole('dialog', { name: 'Areas in Bengaluru' });
   await expect(dialog.getByText(/Could not load localities/)).toBeVisible();
   await dialog.getByText('Retry').click();
   await expect(dialog.getByText('HSR Layout')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await button(page, 'City Bengaluru').click();
   await button(page, 'Use current location').click();
-  await expect(dialog.getByText(/Location access is off/)).toBeVisible();
-  await field(page, 'City or locality').fill('NoSuchLocality');
+  await expect(page.getByText(/Location access is off/)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await trigger.click();
+  await field(page, 'Locality').fill('NoSuchLocality');
   await expect(dialog.getByText(/No matching localities/)).toBeVisible();
-  await field(page, 'City or locality').fill('HSR');
+  await field(page, 'Locality').fill('HSR');
   await dialog.getByText('HSR Layout').click();
-  await expect(field(page, 'Area or locality')).toHaveValue('HSR Layout');
+  await expect(trigger).toHaveAccessibleName('Locality HSR Layout');
   await expect(page.getByText('1 PG found')).toBeVisible();
   await trigger.press('Enter');
   await expect(dialog).toBeVisible();
@@ -924,22 +944,48 @@ test('renter footer fits narrow and wide screens and routes to help and policies
   }
 });
 
-test('unmapped search keeps bookmarks and offers locality recovery', async ({ page }) => {
+test('renter mobile menu works by keyboard and direct links go to the correct pages', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto('/support');
+  const menu = page.getByRole('button', { name: 'Menu', exact: true });
+  const nav = page.getByRole('navigation', { name: 'Main navigation' });
+  await expect(menu).toHaveAttribute('aria-expanded', 'false');
+  await menu.focus();
+  await page.keyboard.press('Enter');
+  await expect(menu).toHaveAttribute('aria-expanded', 'true');
+  await expect(nav.getByRole('link', { name: 'Home' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeFocused();
+  await expect(nav).toBeHidden();
+  await menu.click();
+  await nav.getByRole('link', { name: 'Search' }).click();
+  await expect(page.getByTestId('search-screen')).toBeVisible();
+  await expect(menu).toHaveAttribute('aria-expanded', 'false');
+  await page.getByRole('link', { name: 'FindNearPG home', exact: true }).click();
+  await expect(page.getByTestId('home-screen')).toBeVisible();
+  await page.goto('/missing-page');
+  await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
+  await page.getByRole('link', { name: 'Return to homepage' }).click();
+  await expect(page.getByTestId('home-screen')).toBeVisible();
+});
+
+test('area autocomplete supports bookmarks and locality recovery', async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 860 });
   await page.goto('/search');
-  const area = field(page, 'Area or locality');
-  await area.fill('HSR Layout');
-  await area.press('Enter');
+  await expect(page.getByRole('button', { name: /^Locality / })).toHaveCount(1);
+  await expect(field(page, 'Area or locality')).toHaveCount(0);
+  await button(page, 'Locality All areas').click();
+  const area = field(page, 'Locality');
+  await area.fill('HSR');
+  await button(page, 'Search HSR Layout, Bengaluru').press('Enter');
+  await expect(button(page, 'Locality HSR Layout')).toBeVisible();
   await expect(page.getByText('1 PG found', { exact: true })).toBeVisible();
   await button(page, 'Save search on this device').click();
-  await button(page, 'Explore map').click();
   await expect(button(page, 'Remove saved search')).toBeVisible();
-  await expect(page.getByRole('link', { name: /View area in Google Maps/ })).toHaveAttribute('href', /HSR%20Layout/);
-  await button(page, 'Show all areas in Bengaluru').click();
-  await expect(area).toHaveValue('');
-  await page.getByRole('button', { name: /^Change location/ }).click();
-  await field(page, 'City or locality').fill('T Dasarahalli');
-  const browse = button(page, 'Browse all of Bengaluru');
+  await page.getByRole('button', { name: /^Locality / }).click();
+  await field(page, 'Locality').fill('T Dasarahalli');
+  await expect(button(page, 'Agraha Dasarahalli')).toBeVisible();
+  const browse = button(page, 'All areas in Bengaluru');
   await expect(browse).toBeVisible();
   for (const width of [1366, 768, 360]) {
     await page.setViewportSize({ width, height: 740 });
@@ -950,4 +996,61 @@ test('unmapped search keeps bookmarks and offers locality recovery', async ({ pa
   }
   await browse.click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('nearby sends an approximate grid cell, supports radius changes and clears on area selection', async ({ page, context }) => {
+  await context.grantPermissions(['geolocation'], { origin: hosts.tenant });
+  await context.setGeolocation({ latitude: 12.91001, longitude: 77.64002, accuracy: 20 });
+  const requests: string[] = [];
+  page.on('request', request => requests.push(request.url() + (request.postData() ?? '')));
+  await page.goto('/search');
+  await button(page, 'Near me').click();
+  await expect(button(page, '3 km')).toBeVisible();
+  await expect.poll(() => requests.some(url => /cell=88[0-9a-f]{13}&radius=3/.test(url))).toBe(true);
+  await button(page, '5 km').click();
+  await expect.poll(() => requests.some(url => url.includes('radius=5'))).toBe(true);
+  await button(page, 'Locality Near me').click();
+  await field(page, 'Locality').fill('HSR');
+  await button(page, 'Search HSR Layout, Bengaluru').click();
+  await expect(button(page, 'Clear distance')).toHaveCount(0);
+  expect(requests.some(url => /12\.91001|77\.64002/.test(url))).toBe(false);
+});
+
+test('owner can capture a pin and review it before saving', async ({ page, context }) => {
+  await context.grantPermissions(['geolocation'], { origin: hosts.priya });
+  await context.setGeolocation({ latitude: 12.91001, longitude: 77.64002, accuracy: 20 });
+  await login(page, 'priya');
+  await page.goto(hosts.priya + '/owner/create');
+  await button(page, 'Use GPS at this property').click();
+  await expect(page.getByText(/Pin captured within/)).toBeVisible();
+  await expect(button(page, 'Check pin on OpenStreetMap')).toBeVisible();
+});
+
+test('city availability separates unserved cities from empty localities', async ({ page, context }) => {
+  const citySearch = await page.request.get('/api/search', { params: { city: 'Bengaluru', pageSize: 1 } });
+  expect(citySearch.ok()).toBe(true);
+  const { total } = await citySearch.json();
+  expect(total).toBeGreaterThan(0);
+  await context.grantPermissions(['geolocation'], { origin: hosts.tenant });
+  await context.setGeolocation({ latitude: 13.0878, longitude: 80.2785, accuracy: 20 });
+  await page.goto('/');
+  await button(page, 'City Bengaluru').click();
+  await field(page, 'City').fill('Hyderabad');
+  await field(page, 'City').press('Enter');
+  await expect(page.getByText('Coming soon to Hyderabad')).toBeVisible();
+  await expect(page.getByText('Featured PGs')).toHaveCount(0);
+  await button(page, 'City Hyderabad').click();
+  await button(page, 'Use current location').click();
+  await button(page, 'Use Chennai').click();
+  await expect(page.getByText('Coming soon to Chennai')).toBeVisible();
+  await button(page, 'Explore Bengaluru').click();
+  await button(page, 'Locality All areas').click();
+  await field(page, 'Locality').fill('T Dasarahalli');
+  await field(page, 'Locality').press('Enter');
+  await expect(button(page, 'Remove area T Dasarahalli')).toBeVisible();
+  await expect(page.getByText('No PGs listed in T Dasarahalli yet')).toBeVisible();
+  await button(page, 'Remove area T Dasarahalli').click();
+  await expect(page.getByText(`${total} PG${total === 1 ? '' : 's'} found`, { exact: true })).toBeVisible();
+  await button(page, 'Near me').click();
+  await expect(page.getByText('Coming soon to Chennai')).toBeVisible();
 });

@@ -1,4 +1,4 @@
-import { normalizeCity, type City, type LocationResult } from './places';
+import { popularCities, normalizeCity, type City, type LocationResult } from './places';
 
 type Point = [string, number, number];
 function point(value: unknown): value is Point {
@@ -20,7 +20,7 @@ function nearest(points: Point[], coords: GeolocationCoordinates, limitKm: numbe
   return closest;
 }
 
-function position(signal: AbortSignal) {
+export function position(signal: AbortSignal) {
   return new Promise<GeolocationCoordinates | null>((resolve, reject) => {
     const geo = navigator.geolocation;
     const id = geo.watchPosition(
@@ -51,6 +51,20 @@ export async function currentPlace(signal: AbortSignal, cities: City[]): Promise
   const coords = await position(signal);
   if (!coords) return { message: 'Location access is off. Allow it in site settings or search manually.' };
   if (coords.accuracy > 25000) return { message: 'Location is too imprecise. Choose a city below.' };
+  return placeAt(coords, signal, cities);
+}
+
+export async function placeAt(coords: GeolocationCoordinates, signal: AbortSignal, cities: City[]): Promise<LocationResult> {
+  const index = await placeIndex(signal);
+  const available = new Set([...popularCities.map(normalizeCity), ...cities.map(entry => normalizeCity(entry.city))]);
+  const city = nearest(index.cities.filter(([name]) => available.has(normalizeCity(name))), coords, 25) ?? nearest(index.cities, coords, 15);
+  if (!city) return { message: 'No listed city found nearby. Search by city or locality instead.' };
+  const district = normalizeCity(city) === 'bengaluru' && coords.accuracy <= 1500
+    ? nearest(index.areas, coords, 1.5) : undefined;
+  return { city, district };
+}
+
+async function placeIndex(signal: AbortSignal) {
   const response = await fetch('/assets/india-places-v1.json', { signal, credentials: 'omit' });
   if (!response.ok) throw new Error('Place index unavailable');
   const index: unknown = await response.json();
@@ -58,10 +72,19 @@ export async function currentPlace(signal: AbortSignal, cities: City[]): Promise
       !Array.isArray(index.cities) || !Array.isArray(index.areas) ||
       !index.cities.every(point) || !index.areas.every(point)) throw new Error('Invalid place index');
 
-  const available = new Set(cities.map(entry => normalizeCity(entry.city)));
-  const city = nearest(index.cities.filter(([name]) => available.has(normalizeCity(name))), coords, 25);
-  if (!city) return { message: 'No listed city found nearby. Search by city or locality instead.' };
-  const district = normalizeCity(city) === 'bengaluru' && coords.accuracy <= 1500
-    ? nearest(index.areas, coords, 1.5) : undefined;
-  return { city, district };
+  return { cities: index.cities, areas: index.areas };
+}
+
+export async function areaNames(query: string, signal: AbortSignal): Promise<string[]> {
+  const { areas } = await placeIndex(signal);
+  const term = normalizeCity(query).replace(/^[a-z] +/, '');
+  if (term.length < 2) return [];
+  const names = areas.map(([name]) => name).filter(name => normalizeCity(name).includes(term));
+  return [...new Set(names)].slice(0, 5);
+}
+
+export async function cityNames(query: string, signal: AbortSignal): Promise<string[]> {
+  const { cities } = await placeIndex(signal);
+  return [...new Set(cities.map(([name]) => name).filter(name =>
+    name.length <= 60 && normalizeCity(name).startsWith(normalizeCity(query))))].slice(0, 8);
 }

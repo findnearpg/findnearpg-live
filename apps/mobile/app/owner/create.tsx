@@ -261,7 +261,6 @@ export default function CreateListingScreen() {
         {workspace && <h2 id="details" tabIndex={-1}>1. Property details</h2>}
         <Field
           label="Listing title"
-          placeholder="Sunny double sharing near Koramangala"
           value={title}
           onChangeText={setTitle}
           error={errors.title}
@@ -279,7 +278,6 @@ export default function CreateListingScreen() {
         />
         <Field
           label="Address"
-          placeholder="14, 5th Cross, Koramangala 5th Block"
           value={address}
           onChangeText={setAddress}
           error={errors.address}
@@ -293,7 +291,6 @@ export default function CreateListingScreen() {
           <View style={{ flexGrow: 1, minWidth: 180 }}>
             <Field
               label="Locality"
-              placeholder="Koramangala"
               value={area}
               onChangeText={setArea}
               error={errors.area}

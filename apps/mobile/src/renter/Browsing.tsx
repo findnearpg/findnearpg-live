@@ -13,8 +13,8 @@ export function roomLabel(sharing: number) {
 
 export function describeSearch(filters: SearchFilters) {
   return [
-    filters.city || 'All cities', filters.area,
-    filters.cell && (filters.radius ? filters.radius + ' km from zone centre' : 'Selected map zone'),
+    filters.city || (!filters.cell && 'All cities'), filters.area,
+    filters.cell && 'Within about ' + filters.radius + ' km',
     filters.gender !== 'any' && GENDER_LABELS[filters.gender],
     filters.food && FOOD_LABELS[filters.food], ...filters.amenities,
     filters.sharing && roomLabel(filters.sharing), filters.available && 'Beds available',
@@ -27,7 +27,7 @@ export function SaveSearch({ compact = false }: { compact?: boolean }) {
   const { library, filters } = useSearch();
   const query = queryFor(filters, 1);
   const saved = library.saved.find(item =>
-    queryFor({ ...item.filters, map: filters.map }, 1) === query);
+    queryFor(item.filters, 1) === query);
   const label = saved ? 'Remove saved search' : 'Save search on this device';
   return (
     <View style={{ gap: 6, maxWidth: '100%' }}>

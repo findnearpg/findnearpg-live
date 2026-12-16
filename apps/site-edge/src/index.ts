@@ -1,5 +1,5 @@
 import type { UserRole } from "@findnearpg/shared";
-import { discovery, renterHead } from "../../../packages/shared/src/portal-pages.mjs";
+import { discovery, notFoundPage, portalHead } from "../../../packages/shared/src/portal-pages.mjs";
 import { portalPage, publicPages, webPortals } from "../../../packages/shared/src/web-portals.mjs";
 
 interface SiteEnv {
@@ -37,14 +37,6 @@ function textResponse(
 		status,
 		headers: { "content-type": contentType, "cache-control": "no-store" },
 	}), noIndex);
-}
-
-function unknownPage(): Response {
-	return textResponse(
-		'<!doctype html><html lang="en"><title>Page not found | FindNearPG</title><main><h1>Page not found</h1><a href="/">Return to FindNearPG</a></main></html>',
-		404,
-		"text/html; charset=utf-8",
-	);
 }
 
 function invalidPath(): Response {
@@ -120,25 +112,25 @@ export async function handleSiteRequest(request: Request, env: SiteEnv): Promise
 				headers: { location: "/", "cache-control": "no-store" },
 			}), true);
 		}
-		return unknownPage();
+		return textResponse(request.method === "HEAD" ? "" : notFoundPage(site.role), 404, "text/html; charset=utf-8");
 	}
 
 	const pagePath = site.role === "tenant" ? "/" : `/${site.role}`;
 	const pageUrl = new URL(pagePath, url);
 	const page = await env.ASSETS.fetch(new Request(pageUrl, request));
 	if (!page.ok) return textResponse("Web build missing", 503);
-	if (request.method === "HEAD" || site.role !== "tenant") {
+	if (request.method === "HEAD") {
 		const headers = new Headers(page.headers);
 		headers.set("cache-control", "no-cache");
-		return securityResponse(new Response(request.method === "HEAD" ? null : page.body, {
+		return securityResponse(new Response(null, {
 			status: page.status,
 			headers,
-		}), !indexable || site.role !== "tenant");
+		}), !indexable || !publicPages.has(route));
 	}
 
 	const html = (await page.text())
-		.replace("<html ", '<html data-indexing="off" ')
-		.replace(/<!--renter-meta-->[\s\S]*?<!--\/renter-meta-->/, renterHead(route, site.origin, indexable));
+		.replace("<html ", `<html data-indexing="${indexable ? "public" : "off"}" `)
+		.replace(/<!--portal-meta-->[\s\S]*?<!--\/portal-meta-->/, () => portalHead(site.role, route, site.origin, indexable, url.searchParams.get("view")));
 	const headers = new Headers(page.headers);
 	headers.delete("content-length");
 	headers.delete("etag");

@@ -16,7 +16,7 @@ function decode(query: unknown): Bookmark[] {
   if (!parsed.success) return [];
   const p = parsed.data;
   return [{ query, filters: {
-    map: p.map === '1', cell: p.cell, radius: p.radius,
+    cell: p.cell, radius: p.cell ? p.radius ?? 3 : undefined,
     city: p.city ?? '', area: p.area ?? '', gender: p.gender ?? 'any',
     food: p.food ?? null, amenities: p.amenities ?? [], available: p.available === '1',
     sharing: p.sharing ?? null, maxRent: p.maxRent ?? null, sort: p.sort,

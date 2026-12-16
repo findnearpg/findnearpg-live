@@ -81,7 +81,7 @@ function ProfileEditor() {
   if (!editing)
     return (
       <>
-      {saved && portal === 'owner' && <Notice tone="success">Profile updated.</Notice>}
+      {saved && <Notice tone="success">Profile updated.</Notice>}
       <Button
         label="Edit profile"
         size="small"
@@ -234,7 +234,7 @@ function AccountContent() {
           <div className="op-row"><span className="op-avatar">{initials(user.fullName)}</span>
             <div><h2>{user.fullName}</h2><small>Property owner</small></div></div>
           <dl className="op-details">
-            <div><dt>Sign-in email</dt><dd>{user.email}</dd></div>
+            <div><dt>Sign-in email</dt><dd><a href={'mailto:' + user.email}>{user.email}</a></dd></div>
             <div><dt>Personal phone</dt><dd>{user.phone || 'Not added'}</dd></div>
           </dl>
           <p>To change the phone number renters see, edit your business details in Verification.</p>

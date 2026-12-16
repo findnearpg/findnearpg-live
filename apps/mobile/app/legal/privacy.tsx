@@ -4,7 +4,7 @@ import { AppText, Card, Screen } from '../../src/ui';
 const SECTIONS = [
   {
     title: 'Optional location search',
-    body: 'Use current location asks for permission when you tap it. On the renter website, your browser matches your location to nearby place names using a local index. In the app, your phone’s location service converts coordinates into a place name. FindNearPG receives search terms such as city and locality, not your coordinates. Selecting a map zone sends its approximate grid identifier and chosen radius to search. Saved searches can include these on this device. Owners can supply a property pin for distance matching and admin review. Public results show the approximate zone. Recent location choices are kept in memory. You can search manually and manage permission in your browser or phone settings.',
+    body: 'Use current location asks for permission when you tap it. On the renter website, your browser matches your location to nearby place names using a local index. In the app, your phone’s location service converts coordinates into a place name. FindNearPG receives search terms such as city and locality, not your coordinates. Near me converts your position on your device and sends an approximate grid identifier and radius for distance matching. Saved searches can include these on this device. Opening OpenStreetMap shares the property pin with that service. Owners can supply a property pin for distance matching and admin review. Public results show the approximate zone. Recent location choices are kept in memory. You can search manually and manage permission in your browser or phone settings.',
   },
   {
     title: 'Optional device notifications',

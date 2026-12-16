@@ -1,7 +1,9 @@
-import { ZoneMap, ZoneToggle } from '../../src/renter/ZoneMap';
+import { ComingSoon, AreaTag } from '../../src/renter/CityAvailability';
+import { isComingSoon } from '../../src/renter/places';
+import { Nearby } from '../../src/renter/Nearby';
 import { LocationPicker } from '../../src/renter/LocationPicker';
 import { describeSearch, SaveSearch } from '../../src/renter/Browsing';
-import { SlidersHorizontal, Search } from '../../src/icons';
+import { MapPin, SlidersHorizontal } from '../../src/icons';
 import { BUDGET_PRESETS, SORT_OPTIONS } from '@findnearpg/shared';
 import { useState } from 'react';
 import { View } from 'react-native';
@@ -21,7 +23,6 @@ import {
   Chip,
   EmptyState,
   ErrorState,
-  Field,
   LoadingList,
   Screen,
   Segmented,
@@ -56,79 +57,25 @@ function SearchContent() {
     loadMore,
   } = useSearch();
   const [largePhotos, setLargePhotos] = useState(false);
-  const [areaInput, setAreaInput] = useState(filters.area);
-
-  const [previousArea, setPreviousArea] = useState(filters.area);
-  if (previousArea !== filters.area) {
-    setPreviousArea(filters.area);
-    setAreaInput(filters.area);
-  }
-
   const cities = useQuery((signal) => endpoints.cities(signal), []);
   const cityOptions = cities.data?.items ?? [];
 
-  const submitArea = () => {
-    setExpanded(false);
-    const next = areaInput.trim();
-    if (next === filters.area) reload();
-    else setFilters({ area: next });
-  };
-
-  const clearAll = () => {
-    setAreaInput('');
-    reset();
-  };
-
+  if (cities.data && !cities.error && isComingSoon(filters.city, cityOptions)) {
+    return <ComingSoon cities={cityOptions} />;
+  }
+  const areaOnly = !!filters.area && activeFilters === (filters.city ? 2 : 1) + Number(filters.sort !== 'relevance');
+  const emptyArea = areaOnly && !loading && !error && items.length === 0;
+  const clearAll = reset;
   const summary = describeSearch(filters);
   const resultTitle = loading ? 'Searching…' : error && !items.length
     ? 'Search unavailable' : `${total} PG${total === 1 ? '' : 's'} found`;
-  const location = (
-    <LocationPicker cities={cityOptions} onSelect={place => {
-      setAreaInput(place.area);
-      setExpanded(false);
-    }} />
-  );
-
   return (
     <Screen wide title={mobile ? 'Search' : undefined} testID="search-screen" onRefresh={reload} refreshing={loading && items.length > 0}>
       {mobile ? (
-        <>
-          {location}
-          <MobileSearchBar key={JSON.stringify([filters.city, filters.area])} cities={cityOptions} filters={filters} onApply={setFilters} />
-        </>
-      ) : <Card
-        style={{
-          flexDirection: wide ? 'row' : 'column',
-          alignItems: wide ? 'flex-end' : 'stretch',
-          gap: wide ? space.md : space.xs,
-          padding: wide ? space.lg : space.sm,
-        }}
-      >
-        <View style={wide ? { maxWidth: '27%' } : undefined}>
-          {wide && <AppText bold variant="small" style={{ marginBottom: 4 }}>Location</AppText>}
-          {location}
-        </View>
-        <View style={{ flex: wide ? 1 : undefined }}>
-          <Field
-            maxLength={80}
-            label="Area or locality"
-            placeholder="Search by area or locality"
-            value={areaInput}
-            onChangeText={setAreaInput}
-            onSubmitEditing={submitArea}
-            returnKeyType="search"
-            autoCapitalize="words"
-            accessibilityHint="Search by area inside the selected city"
-          />
-        </View>
-        <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-          <View style={!wide && { flexGrow: 1 }}>
-            <Button
-              label="Search PGs"
-              size={compactActions ? 'small' : 'regular'}
-              icon={<Search size={18} color={colors.white} />}
-              onPress={submitArea}
-            />
+        <MobileSearchBar cities={cityOptions} filters={filters} onApply={setFilters} />
+      ) : <Card style={{ flexDirection: width < 520 ? 'column' : 'row', alignItems: width < 520 ? 'stretch' : 'center', gap: space.xs, padding: space.sm }}>
+          <View style={width < 520 ? undefined : { flex: 1 }}>
+            <LocationPicker cities={cityOptions} onSelect={() => setExpanded(false)} />
           </View>
           <Button
             label={expanded ? 'Hide filters' : 'Filters'}
@@ -138,33 +85,13 @@ function SearchContent() {
             icon={compactActions && expanded ? undefined : <SlidersHorizontal size={17} />}
             onPress={() => setExpanded(!expanded)}
           />
-        </View>
       </Card>}
-      {mobile && <ZoneMap />}
+      <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: space.xs }}>
+        {!!filters.area && <AreaTag />}
+        <Nearby cities={cityOptions} />
+      </View>
       {!mobile && expanded && (
         <Card style={{ gap: space.md }}>
-          <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-            <Chip
-              label="All cities"
-              selected={filters.city === ''}
-              onPress={() => { setAreaInput(''); setFilters({ city: '', area: '' }); }}
-              accessibilityHint="Clears the city filter"
-            />
-            {cityOptions.map((city) => (
-              <Chip
-                key={city.city}
-                label={`${city.city} · ${city.listings}`}
-                selected={filters.city === city.city}
-                onPress={() => {
-                  if (city.city !== filters.city) {
-                    setAreaInput('');
-                    setFilters({ city: city.city, area: '' });
-                  }
-                }}
-              />
-            ))}
-          </View>
-
           <View style={{ gap: 6 }}>
             <AppText variant="label">Who is it for</AppText>
             <Segmented
@@ -213,7 +140,21 @@ function SearchContent() {
         </Card>
       )}
 
-      {mobile ? (
+      {emptyArea ? (
+        <Card style={{ alignItems: 'center', padding: space.xl, gap: space.md }}>
+          <View style={{ backgroundColor: colors.sand, padding: space.md, borderRadius: 40 }}>
+            <MapPin color={colors.accent} size={28} />
+          </View>
+          <View style={{ gap: space.xs, maxWidth: 460 }} accessibilityLiveRegion="polite">
+            <AppText variant="title" center accessibilityRole="header">No PGs listed in {filters.area} yet</AppText>
+            <AppText muted center>Save this search to check back later, or explore other areas{filters.city ? ' in ' + filters.city : ''}.</AppText>
+          </View>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: space.sm }}>
+            <Button label={filters.city ? 'Browse ' + filters.city : 'Browse all areas'} size="small" onPress={() => setFilters({ area: '' })} />
+            <SaveSearch compact />
+          </View>
+        </Card>
+      ) : mobile ? (
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           <View style={{ flex: 1, gap: 2 }} accessibilityLiveRegion="polite">
             <AppText variant="subtitle" accessibilityRole="header">
@@ -232,13 +173,11 @@ function SearchContent() {
             <AppText muted variant="small">{summary}</AppText>
           </View>
           <SaveSearch compact />
-          <ZoneToggle compact={!wide} />
         </View>
       )}
-      {!mobile && (filters.map || filters.cell) && <ZoneMap />}
 
-      {mobile && <SaveSearch />}
-      {mobile && (
+      {mobile && !emptyArea && <SaveSearch />}
+      {mobile && !emptyArea && (
         <Segmented label="Results layout" value={largePhotos ? 'photos' : 'list'}
           options={[{ label: 'Compact list', value: 'list' }, { label: 'Large photos', value: 'photos' }]}
           onChange={value => setLargePhotos(value === 'photos')} />
@@ -250,10 +189,11 @@ function SearchContent() {
       {!loading && !error && items.length === 0 && !activeFilters && (
         <EmptyState title="No listings yet" body="New rooms will appear here as owners publish them. Save this search to revisit it later." />
       )}
-      {!loading && !error && items.length === 0 && activeFilters > 0 ? (
+      {!loading && !error && items.length === 0 && !emptyArea && activeFilters > 0 ? (
         <EmptyState
           title="No PGs match those filters"
-          body="Try a wider budget, another area, or clear the filters to see every approved PG."
+          body={filters.cell ? 'Try a larger distance or clear distance to include PGs without a pin.'
+            : 'Try a wider budget, another area, or clear the filters to see every approved PG.'}
           actionLabel="Clear filters"
           onAction={clearAll}
         />

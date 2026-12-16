@@ -1,10 +1,11 @@
 import { Plus, Minus } from '../src/icons';
-import { useRouter } from 'expo-router';
+import { Link, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { SUPPORT_CATEGORIES, supportRequestSchema } from '@findnearpg/shared';
 import { endpoints, errorMessage, retryAfterSeconds } from '../src/api';
 import { useAuth } from '../src/auth';
+import { supportEmail, supportPhone } from '../src/contact';
 import { audience, portal } from '../src/portal';
 import { useCooldown } from '../src/hooks';
 import { colors, radii, space } from '../src/theme';
@@ -47,7 +48,7 @@ const FAQ = [
   {
     question: 'Can I delete my account or data?',
     answer:
-      'Write to support with the category “Account or sign-in”. We reply from the address on your account and remove data that is not needed for an open visit request.',
+      'Open Account deletion to start a request and review which information is removed.',
   },
 ] as const;
 
@@ -95,6 +96,7 @@ export default function SupportScreen() {
   const [receipt, setReceipt] = useState<{ reference: string; message: string } | null>(null);
 
   const send = async () => {
+    if (busy || cooldown.seconds > 0) return;
     setError(null);
     const parsed = supportRequestSchema.safeParse({ email, category, message });
     if (!parsed.success) {
@@ -211,9 +213,10 @@ export default function SupportScreen() {
           />
           {owner && <small>{message.length} / 2,000 characters</small>}
           {error ? <Notice tone="danger">{error}</Notice> : null}
-          <Button label="Send message" onPress={send} loading={busy} />
+          <Button label={cooldown.seconds > 0 ? `Try again in ${cooldown.seconds}s` : 'Send message'}
+            disabled={cooldown.seconds > 0} onPress={send} loading={busy} />
           <AppText muted style={{ fontSize: 12.5 }}>
-            We only use these details to answer you. See how we handle data in the privacy policy below.
+            We only use these details to answer you. Read our <Link href="/legal/privacy">privacy policy</Link>.
           </AppText>
         </Card>
       );
@@ -232,6 +235,9 @@ export default function SupportScreen() {
         {questions}{contact}
       </>}
       <Card style={{ gap: 2 }}>
+        {portal && supportEmail && <a href={'mailto:' + supportEmail} style={contactStyle}>{supportEmail}</a>}
+        {portal && supportPhone && <a href={supportPhone.href} style={contactStyle}>{supportPhone.label}</a>}
+        <Button label="Account deletion" variant="ghost" fullWidth onPress={() => router.push('/account-deletion')} />
         <Button
           label="Terms of use"
           variant="ghost"
@@ -248,3 +254,8 @@ export default function SupportScreen() {
     </Screen>
   );
 }
+
+const contactStyle = {
+  display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 44,
+  color: colors.accentPressed, textDecoration: 'underline', overflowWrap: 'anywhere',
+} as const;

@@ -69,7 +69,6 @@ export default function SignUpScreen() {
       <Card style={{ gap: space.md, padding: space.lg }}>
         <Field
           label="Full name"
-          placeholder="Meera Raghavan"
           value={fullName}
           onChangeText={setFullName}
           autoCapitalize="words"
@@ -80,7 +79,6 @@ export default function SignUpScreen() {
         />
         <Field
           label="Email"
-          placeholder="you@example.com"
           value={email}
           onChangeText={setEmail}
           keyboardType="email-address"
@@ -93,7 +91,6 @@ export default function SignUpScreen() {
         <Field
           label="Password"
           hint="At least 8 characters."
-          placeholder="Choose a password"
           value={password}
           onChangeText={setPassword}
           secureTextEntry

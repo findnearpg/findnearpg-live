@@ -1,0 +1,86 @@
+.renter-header {
+  position: relative;
+  z-index: 2;
+  background: var(--surface);
+  color: var(--heading);
+  border-bottom: 1px solid var(--border);
+  font: 14px/1.4 Inter_600SemiBold, system-ui, sans-serif;
+}
+.renter-header-inner {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px clamp(12px, 2vw, 20px);
+  max-width: 1280px;
+  min-height: 72px;
+  margin-inline: auto;
+}
+.renter-header :is(a, button) {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 6px;
+  text-decoration: none;
+  color: inherit;
+  font: inherit;
+}
+.renter-header button {
+  justify-content: center;
+  min-width: 44px;
+  border: 0;
+  padding-inline: 8px;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+}
+.renter-header svg { flex-shrink: 0 }
+.renter-header button:hover, .renter-header nav a:hover { background: var(--surfaceAlt) }
+.renter-header-actions, .renter-header nav { display: flex; align-items: center; gap: 8px }
+.renter-header nav a { padding: 0 9px; border-radius: 0; position: relative }
+.renter-header nav [aria-current="page"]::after {
+  content: ""; position: absolute; bottom: 0; left: 9px; right: 9px;
+  height: 3px; background: var(--accent);
+}
+.renter-header .renter-account {
+  background: var(--accent); color: white; border-radius: 14px; padding: 0 16px;
+}
+.renter-header .renter-account:hover { background: var(--accentPressed) }
+.renter-header nav [aria-current="page"] { background: transparent; color: var(--accent) }
+.renter-header .renter-owner { color: var(--accentPressed) }
+.renter-header .renter-menu, .renter-header .renter-nav-mobile { display: none }
+@media (min-width: 900px) {
+  .renter-header nav { flex: 1; justify-content: center; align-self: stretch; gap: 10px }
+  .renter-header nav a { height: 100% }
+  .renter-header-actions { margin-left: auto; gap: 12px }
+}
+@media (min-width: 900px) and (max-width: 1060px), (max-width: 520px) {
+  .renter-header-actions button[aria-label] span { display: none }
+}
+@media (max-width: 380px) {
+  .renter-header-actions { gap: 4px }
+  .renter-header .renter-account { width: 44px; justify-content: center; padding: 0 }
+  .renter-header .renter-account span { display: none }
+}
+@media (width < 900px) {
+  .renter-header .renter-menu, .renter-header .renter-nav-mobile { display: inline-flex }
+  .renter-header-actions .renter-owner { display: none }
+  .renter-header nav {
+    display: none;
+    position: absolute;
+    inset: 100% 0 auto;
+    flex-direction: column;
+    align-items: stretch;
+    max-height: 65vh;
+    max-height: 65dvh;
+    overflow-y: auto;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    padding: 8px 12px;
+    box-shadow: 0 8px 16px #20232114;
+  }
+  .renter-header nav[data-open="true"] { display: flex }
+  .renter-header nav button { justify-content: flex-start }
+}

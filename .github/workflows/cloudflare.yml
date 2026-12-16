@@ -84,6 +84,9 @@ jobs:
           cache: npm
       - run: npm ci --no-fund
       - run: npm run web:build
+        env:
+          EXPO_PUBLIC_SUPPORT_EMAIL: ${{ vars.EXPO_PUBLIC_SUPPORT_EMAIL }}
+          EXPO_PUBLIC_SUPPORT_PHONE: ${{ vars.EXPO_PUBLIC_SUPPORT_PHONE }}
       - name: Deploy the API and verify database connectivity
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

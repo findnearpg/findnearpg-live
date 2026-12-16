@@ -362,7 +362,6 @@ export default function OwnerDashboardScreen() {
                     <Field
                       label="Note for this request"
                       hint="Optional. Sent to the renter when you accept or decline."
-                      placeholder="Add meeting instructions or explain your decision…"
                       value={notes[booking.id] ?? ''}
                       onChangeText={(value) => setNotes((prev) => ({ ...prev, [booking.id]: value }))}
                       multiline

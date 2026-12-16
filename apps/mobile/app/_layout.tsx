@@ -21,7 +21,7 @@ export default function RootLayout() {
           <SearchProvider>
             <StatusBar style="dark" />
             <Stack
-              screenLayout={({ children }) => <PortalGuard>{children}</PortalGuard>}
+              screenLayout={({ children, route }) => <PortalGuard missing={route.name === '+not-found'}>{children}</PortalGuard>}
               screenOptions={{
                 headerShown: false,
                 contentStyle: { backgroundColor: colors.bg },

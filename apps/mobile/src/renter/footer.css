@@ -19,7 +19,7 @@
   gap: 24px;
   padding-block: 36px 30px;
 }
-.rf-main nav { display: flex; flex-direction: column; align-items: start }
+.rf-main nav { display: flex; flex-direction: column; align-items: start; min-width: 0 }
 .rf-main h2 { margin: 4px 0 8px; font: 16px/1.5 Inter_700Bold, sans-serif }
 .rf-main p { margin: 10px 0 0; max-width: 28ch; color: var(--muted) }
 .renter-footer a {
@@ -38,7 +38,7 @@
 .rf-base > div { display: flex; flex-wrap: wrap; align-items: center; gap: 0 24px; padding-block: 10px }
 .rf-base span { margin-right: auto }
 @media (max-width: 840px) {
-  .rf-main { grid-template-columns: 1fr 1fr }
+  .rf-main { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 }
 @media (max-width: 580px) {
   .renter-footer :is(.rf-main, .rf-base > div) { padding-inline: 16px }

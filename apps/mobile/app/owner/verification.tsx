@@ -223,7 +223,6 @@ export default function OwnerVerificationScreen() {
         {workspace && <h2>1. Business details</h2>}
         <Field
           label="PG or business name"
-          placeholder="Sri Lakshmi Residency"
           value={businessName}
           onChangeText={setBusinessName}
           error={errors.businessName}
@@ -234,7 +233,6 @@ export default function OwnerVerificationScreen() {
             <Field
               label="Contact phone"
               hint="10-digit Indian mobile number"
-              placeholder="9845012345"
               value={contactPhone}
               onChangeText={setContactPhone}
               keyboardType="phone-pad"
@@ -247,7 +245,6 @@ export default function OwnerVerificationScreen() {
             <Field
               label="WhatsApp number"
               hint="Optional if the same as phone"
-              placeholder="9845012345"
               value={whatsapp}
               onChangeText={setWhatsapp}
               keyboardType="phone-pad"
@@ -269,7 +266,6 @@ export default function OwnerVerificationScreen() {
           <View style={{ flexGrow: 1, minWidth: 200 }}>
             <Field
               label="Locality"
-              placeholder="Koramangala"
               value={area}
               onChangeText={setArea}
               autoCapitalize="words"
@@ -297,14 +293,14 @@ export default function OwnerVerificationScreen() {
         </AppText>
         <Field
           label="ID proof reference"
-          placeholder="Last four digits only"
+          hint="Last four digits only"
           value={idRef}
           onChangeText={setIdRef}
           error={errors.documents}
         />
         <Field
           label="Property proof reference"
-          placeholder="Partial utility reference"
+          hint="Partial utility reference"
           value={propertyRef}
           onChangeText={setPropertyRef}
         />

@@ -1,6 +1,6 @@
 import { brotliCompressSync, constants } from 'node:zlib';
 import { copyFile, readFile, writeFile, readdir } from 'node:fs/promises';
-import { renterHead } from './portal-pages.mjs';
+import { portalHead } from './portal-pages.mjs';
 import { validateStoreSettings } from './app-downloads.mjs';
 
 const file = new URL('../apps/mobile/dist/index.html', import.meta.url);
@@ -18,29 +18,25 @@ if (!skyline) throw new Error('Owner sign-in image missing from the Expo web exp
 const palette = JSON.parse(await readFile(new URL('../apps/mobile/src/brand.json', import.meta.url), 'utf8'));
 const variables = Object.entries(palette).map(([key, color]) => '--' + key + ':' + color).join(';');
 const ownerStyles = '.op{' + variables + '}\n' + await readFile(new URL('../apps/mobile/src/owner/owner.css', import.meta.url), 'utf8');
-const footerStyles = '.renter-footer,.zone-explorer{' + variables + '}\n' +
+const renterStyles = '.renter-footer,.renter-header{' + variables + '}\n' +
   await readFile(new URL('../apps/mobile/src/renter/footer.css', import.meta.url), 'utf8') +
-  await readFile(new URL('../apps/mobile/src/renter/zones.css', import.meta.url), 'utf8');
+  await readFile(new URL('../apps/mobile/src/renter/navigation.css', import.meta.url), 'utf8');
 const storeStyles = '.mobile-apps,.portal-apps{' + variables + '}\n' +
   await readFile(new URL('../apps/mobile/src/store-links.css', import.meta.url), 'utf8');
 if (!html.includes('<title>FindNearPG</title>')) throw new Error('Check Expo HTML metadata');
-for (const [role, title, color] of [
-  ['tenant', 'Renter portal', palette.sand],
-  ['owner', 'Owner portal', palette.sand],
-  ['admin', 'Administration', '#182944'],
+for (const [role, color] of [
+  ['tenant', palette.sand],
+  ['owner', palette.sand],
+  ['admin', '#182944'],
 ]) {
   const metadata = [
     ...fonts,
-    role === 'tenant'
-      ? '<!--renter-meta-->' + renterHead('/', null, false) + '<!--/renter-meta-->'
-      : `<title>FindNearPG | ${title}</title>`,
+    '<!--portal-meta-->' + portalHead(role, '/', null, false) + '<!--/portal-meta-->',
     `<meta name="findnearpg-portal" content="${role}">`,
     role === 'owner' ? '<style>' + ownerStyles.replace('BENGALURU_PHOTO', '/' + assetPath + skyline) + '</style>' : '',
-    role === 'tenant' ? '<style>' + footerStyles + '</style>' : '',
+    role === 'tenant' ? '<style>' + renterStyles + '</style>' : '',
     role !== 'admin' ? '<style>' + storeStyles + '</style>' : '',
-    role !== 'tenant' ? '<meta name="robots" content="noindex,nofollow">' : '',
     `<meta name="theme-color" content="${color}">`,
-    role !== 'tenant' ? `<meta property="og:title" content="FindNearPG | ${title}">` : '',
     '<meta property="og:type" content="website">',
     '<style>body{margin:0}</style>',
     `<style>[role="button"]:not(:focus-visible){outline:none!important}:focus-visible{outline:2px solid ${palette.accent};outline-offset:2px}input,textarea{min-width:0} [role="button"]:hover,[role="link"]:hover{filter:brightness(.96)} @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}</style>`,

@@ -58,8 +58,7 @@ export function OwnerFrame({ children }: { children: ReactNode }) {
   useEffect(() => {
     main.current?.scrollTo(0, 0);
     setExpanded(false);
-    if (!auth) document.title = label + ' | FindNearPG Owners';
-  }, [path, view, label, auth]);
+  }, [path, view]);
 
   const logo = (
     <a href="/owner" className="op-brand" aria-label="FindNearPG owner portal home">
@@ -115,7 +114,7 @@ export function OwnerFrame({ children }: { children: ReactNode }) {
         <header className="op-bar">
           <button ref={menu} className="op-icon op-menu" aria-label="Portal menu" aria-controls="owner-navigation"
             aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? <X size={21} /> : <Menu size={21} />}</button>
-          <a className="op-compact" href="/owner"><BrandMark compact /></a>
+          <a className="op-compact" href="/owner" aria-label="FindNearPG owner portal home"><BrandMark compact /></a>
           <span className="op-trail">Owner Portal <ChevronRight size={15} /></span>
           <strong className="op-section">{label}</strong>
           <button className="op-icon op-bell" aria-label={'Notifications, ' + unread + ' unread'} onClick={() => go('/notifications')}>

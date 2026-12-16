@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { View } from 'react-native';
+import { Linking, View } from 'react-native';
 import type { Pin } from '@findnearpg/shared';
 import { AppText, Button, Field } from './ui';
 import { space } from './theme';
@@ -61,12 +61,19 @@ export function PropertyPin({ value, change, error }: {
       stop();
     }
   }
+  const pin = parsePin(value);
   return <View style={{ gap: space.xs }}>
     <Field label="Property pin (optional)" value={value} editable={!busy} maxLength={55}
       onChangeText={text => { setMessage(''); change(text); }} placeholder="Latitude, longitude"
       error={error ? 'Enter latitude (-90 to 90), then longitude (-180 to 180), separated by a comma.' : undefined} />
-    <AppText variant="small">Only use GPS at the PG. Saving sends this pin for distance search and review. Renters see the approximate zone. Changing a live pin requires another review.</AppText>
+    <AppText variant="small">Use GPS while at the PG to appear in nearby searches. Without a pin, renters can still search by area. Changing a published pin requires review.</AppText>
     <Button label="Use GPS at this property" loading={busy} variant="secondary" onPress={locate} />
+    {pin && Math.abs(pin.lat) <= 90 && Math.abs(pin.lng) <= 180 && (
+      <Button label="Check pin on OpenStreetMap" variant="ghost" onPress={() => {
+        Linking.openURL('https://www.openstreetmap.org/?mlat=' + pin.lat + '&mlon=' + pin.lng + '#map=18/' + pin.lat + '/' + pin.lng)
+          .catch(() => setMessage('Could not open OpenStreetMap. Check your coordinates manually.'));
+      }} />
+    )}
     {!!message && <AppText accessibilityLiveRegion="polite">{message}</AppText>}
   </View>;
 }

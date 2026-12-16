@@ -1,6 +1,6 @@
+import { SiteHeader } from './renter/SiteHeader';
 import { SiteFooter } from './renter/SiteFooter';
 import { usePathname, useRouter } from 'expo-router';
-import { publicPages } from '@findnearpg/shared/src/web-portals.mjs';
 import type { ComponentRef, ReactNode, Ref } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -26,12 +26,6 @@ import { colors, fonts, layout, radii, shadow, space, type } from './theme';
 import {
   ArrowLeft,
   Bell,
-  House,
-  Search,
-  Heart,
-  CalendarDays,
-  CircleUserRound,
-  Building2,
   Info,
   TriangleAlert,
   CircleCheck,
@@ -40,13 +34,12 @@ import {
 import { useNotifications } from './notifications';
 import { useReducedMotion } from './hooks';
 import { signInPath, useAuth } from './auth';
-import { nativeRole, openOwnerSite, portal, portalHome, portalLabel, workspace } from './portal';
+import { nativeRole, portal, portalHome, workspace } from './portal';
 import { BrandMark } from './BrandMark';
 export { BrandMark } from './BrandMark';
 import { OwnerPage } from './owner/OwnerFrame';
 import Eye from 'lucide-react-native/icons/eye';
 import EyeOff from 'lucide-react-native/icons/eye-off';
-import Smartphone from 'lucide-react-native/icons/smartphone';
 
 type TextVariant = keyof typeof type | 'eyebrow' | 'label';
 
@@ -581,12 +574,6 @@ export function Screen({
     : path.startsWith('/auth') || path === '/account'
       ? layout.form
       : layout.reading;
-  useEffect(() => {
-    if (Platform.OS === 'web' && typeof document !== 'undefined' && (portal !== 'owner' || path.startsWith('/auth/'))) {
-      document.title = ((portal === 'tenant' && publicPages.get(path)?.title) || title || (workspace ? 'Sign in' : 'Paying guest rooms in Bengaluru')) +
-        ' | FindNearPG' + (workspace ? ' ' + portalLabel : '');
-    }
-  }, [title, path]);
   if (portal === 'owner') {
     return (
       <OwnerPage back={back} title={title} wide={wide} testID={testID}>
@@ -624,7 +611,7 @@ export function Screen({
               <ArrowLeft size={19} color={colors.heading} />
             </Pressable>
           ) : null}
-          {(renter || (portal === 'tenant' && !desktop)) && path.startsWith('/auth/') ? <BrandMark compact /> : title ? (
+          {renter && path.startsWith('/auth/') ? <BrandMark compact /> : title ? (
             <AppText variant="label" style={{ flexShrink: 1 }} numberOfLines={1}>
               {title}
             </AppText>
@@ -650,7 +637,7 @@ export function Screen({
       testID={testID}
     >
       {renterTab && <RenterToolbar title={title} home={path === '/'} />}
-      {portal === 'tenant' && (desktop || bleed) ? <Header desktop={desktop} /> : null}
+      {portal === 'tenant' && <SiteHeader key={path} />}
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         {scroll ? (
           <ScrollView
@@ -692,112 +679,6 @@ function RenterToolbar({ title, home }: { title?: string; home: boolean }) {
         <Bell size={21} color={colors.heading} />
         {unread > 0 && <View style={styles.unread} />}
       </Pressable>
-    </View>
-  );
-}
-
-const destinations = [
-  ['Home', '/', House],
-  ['Search', '/search', Search],
-  ['Saved', '/saved', Heart],
-  ['Bookings', '/bookings', CalendarDays],
-] as const;
-function Header({ desktop }: { desktop: boolean }) {
-  const { user } = useAuth();
-  const { unread } = useNotifications();
-  const pathname = usePathname();
-  const router = useRouter();
-  const { width } = useWindowDimensions();
-  return (
-    <View
-      style={{ backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border }}
-    >
-      <View
-        style={{
-          width: '100%',
-          maxWidth: layout.maxWidth,
-          alignSelf: 'center',
-          flexDirection: 'row',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          minHeight: desktop ? 76 : 64,
-          paddingHorizontal: width < 380 ? 14 : 20,
-        }}
-      >
-        <Pressable
-          accessibilityRole="link"
-          accessibilityLabel="FindNearPG home"
-          onPress={() => router.navigate('/')}
-        >
-          <BrandMark compact={!desktop} />
-        </Pressable>
-        {desktop && (
-          <View
-            accessibilityRole="navigation"
-            style={{ flexDirection: 'row', gap: width > 1080 ? 28 : 14 }}
-          >
-            {destinations.map(([label, path, Icon]) => {
-              const active = pathname === path;
-              return (
-                <Pressable
-                  key={path}
-                  accessibilityRole="link"
-                  accessibilityLabel={label}
-                  accessibilityState={{ selected: active }}
-                  onPress={() => router.navigate(path)}
-                  style={({ pressed }) => ({
-                    minHeight: 76,
-                    alignItems: 'center',
-                    flexDirection: 'row',
-                    gap: 7,
-                    paddingTop: 3,
-                    borderBottomWidth: 3,
-                    borderBottomColor: active ? colors.accent : 'transparent',
-                    opacity: pressed ? 0.65 : 1,
-                  })}
-                >
-                  <Icon size={18} color={active ? colors.accent : colors.muted} strokeWidth={1.9} />
-                  <AppText variant="small" bold accent={active}>
-                    {label}
-                  </AppText>
-                </Pressable>
-              );
-            })}
-          </View>
-        )}
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: width > 1024 ? 22 : 10 }}>
-          {pathname === '/' && portal === 'tenant' && (
-            <Pressable accessibilityRole="button" accessibilityLabel="Mobile apps for Android and iOS"
-              onPress={() => {
-                const section = document.getElementById('mobile-apps');
-                section?.focus({ preventScroll: true });
-                section?.scrollIntoView({ block: 'center' });
-              }}
-              style={{ minWidth: 44, minHeight: 44, flexDirection: 'row', alignItems: 'center',
-                justifyContent: 'center', gap: 5 }}>
-              <Smartphone size={18} color={colors.heading} />
-              {width >= 380 && (!desktop || width > 1024) && <AppText variant="small" bold>{width < 500 ? 'Apps' : 'Mobile apps'}</AppText>}
-            </Pressable>
-          )}
-          {portal === 'tenant' && <Pressable
-            accessibilityRole="button"
-            onPress={openOwnerSite}
-            style={{ alignItems: 'center', flexDirection: 'row', gap: 6, minHeight: 44 }}
-          >
-            {width > 355 && <Building2 size={17} color={colors.accent} />}
-            <AppText bold accent variant="small">List your PG</AppText>
-          </Pressable>}
-          {desktop && (
-            <Button
-              variant={user ? 'secondary' : 'primary'}
-              size="small"
-              label={user ? 'Account' + (unread ? ' (' + unread + ')' : '') : 'Sign in'}
-              icon={<CircleUserRound size={18} color={user ? colors.text : colors.onAccent} />}
-              onPress={() => router.push(user ? '/account' : '/auth/sign-in')}
-            />
-          )}
-        </View>
-      </View>
     </View>
   );
 }

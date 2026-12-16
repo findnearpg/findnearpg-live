@@ -301,7 +301,6 @@ function BookingsContent() {
                     <Field
                       label="Your review"
                       hint="What should the next renter know? At least 10 characters."
-                      placeholder="Rooms were clean, the owner answered quickly…"
                       value={reviewBody}
                       onChangeText={setReviewBody}
                       multiline

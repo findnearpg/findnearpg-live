@@ -103,7 +103,6 @@ export default function RecoverScreen() {
           <>
             <Field
               label="Email"
-              placeholder="you@example.com"
               value={email}
               onChangeText={setEmail}
               keyboardType="email-address"
@@ -127,7 +126,6 @@ export default function RecoverScreen() {
             />
             <Field
               label="6-digit reset code"
-              placeholder="123456"
               value={code}
               onChangeText={(value) => setCode(value.replace(/\D/g, '').slice(0, 6))}
               keyboardType="number-pad"

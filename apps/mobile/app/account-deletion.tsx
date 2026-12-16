@@ -30,8 +30,9 @@ export default function AccountDeletionPage() {
   };
 
   const refreshStatus = async () => {
-    if (!result) return;
+    if (!result || busy) return;
     setBusy(true);
+    setError('');
     try {
       setResult(await checkAccountDeletion(result.requestId));
     } catch (caught) {
@@ -67,10 +68,11 @@ export default function AccountDeletionPage() {
       ) : null}
       {result ? (
         <Card style={{ gap: space.sm }}>
-          <Notice tone="info" title={result.status === 'completed' ? 'Account deletion complete' : 'Account deletion is processing'}>
+          <Notice tone={result.status === 'completed' ? 'success' : 'info'} title={result.status === 'completed' ? 'Account deletion complete' : 'Account deletion is processing'}>
             Your account sessions are revoked. Contact details and associated files are removed. Retained visit receipts do not include your account details.
           </Notice>
           <AppText muted variant="caption">Request ID: {result.requestId}</AppText>
+          {error ? <Notice tone="danger">{error}</Notice> : null}
           {result.status === 'pending' ? <Button label="Check deletion status" variant="secondary" loading={busy} onPress={() => void refreshStatus()} /> : null}
         </Card>
       ) : null}

@@ -12,7 +12,7 @@ function env(role: "tenant" | "owner" | "admin" = "tenant") {
 				async fetch(request: Request) {
 					requestedAssets.push(new URL(request.url).pathname);
 					return new Response(
-						'<!doctype html><html lang="en"><head><!--renter-meta--><title>old</title><!--/renter-meta--></head><body>site</body></html>',
+						'<!doctype html><html lang="en"><head><!--portal-meta--><title>old</title><!--/portal-meta--></head><body>site</body></html>',
 						{ headers: { "content-type": "text/html; charset=utf-8" } },
 					);
 				},
@@ -81,6 +81,21 @@ it("keeps the renter host from reaching the owner portal", async () => {
 	expect(response.status).toBe(302);
 	expect(response.headers.get("location")).toBe("/");
 	expect(response.headers.get("cache-control")).toBe("no-store");
+});
+
+it("returns a noindex 404 with a home link for the current portal", async () => {
+	const state = env("owner");
+	const url = `https://owner.${domain}/missing-page`;
+	const response = await handleSiteRequest(new Request(url), state.bindings);
+	expect(response.status).toBe(404);
+	expect(response.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+	const html = await response.text();
+	expect(html).toContain('<meta name="viewport"');
+	expect(html).toContain('<a href="/owner">Return to homepage</a>');
+	expect(state.requestedAssets).toEqual([]);
+	const head = await handleSiteRequest(new Request(url, { method: "HEAD" }), state.bindings);
+	expect(head.status).toBe(404);
+	expect(await head.text()).toBe("");
 });
 
 it("rejects a portal host that does not match this worker role", async () => {

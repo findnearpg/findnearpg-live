@@ -14,7 +14,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { portalPage, publicPages, webPortals } from '../packages/shared/src/web-portals.mjs';
-import { discovery, renterHead } from './portal-pages.mjs';
+import { discovery, notFoundPage, portalHead } from './portal-pages.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -225,8 +225,10 @@ async function handleStatic(req, res, site) {
     return;
   }
   let decoded;
+  let url;
   try {
-    decoded = decodeURIComponent(new URL(req.url ?? '/', 'http://localhost').pathname);
+    url = new URL(req.url ?? '/', 'http://localhost');
+    decoded = decodeURIComponent(url.pathname);
   } catch {
     res.writeHead(400).end('Invalid path');
     return;
@@ -266,7 +268,7 @@ async function handleStatic(req, res, site) {
     if (['tenant', 'owner', 'admin'].some(other => portalPage(other, route))) {
       res.writeHead(302, { location: '/', 'cache-control': 'no-store' }).end();
     } else {
-      sendText(req, res, 404, 'text/html', '<!doctype html><html lang="en"><title>Page not found | FindNearPG</title><main><h1>Page not found</h1><a href="/">Return to FindNearPG</a></main></html>');
+      sendText(req, res, 404, 'text/html', notFoundPage(role));
     }
     return;
   }
@@ -275,13 +277,10 @@ async function handleStatic(req, res, site) {
     res.writeHead(503, { 'content-type': 'text/plain' }).end('Web build missing');
     return;
   }
-  if (role === 'tenant') {
-    const html = (await readFile(index, 'utf8'))
-      .replace('<html ', '<html data-indexing="' + (production ? 'public' : 'off') + '" ')
-      .replace(/<!--renter-meta-->[\s\S]*?<!--\/renter-meta-->/, () => renterHead(route, origin, production));
-    return sendText(req, res, 200, 'text/html', html);
-  }
-  await serveFile(req, res, index);
+  const html = (await readFile(index, 'utf8'))
+    .replace('<html ', '<html data-indexing="' + (production && role === 'tenant' ? 'public' : 'off') + '" ')
+    .replace(/<!--portal-meta-->[\s\S]*?<!--\/portal-meta-->/, () => portalHead(role, route, origin, production, url.searchParams.get('view')));
+  return sendText(req, res, 200, 'text/html', html);
 }
 
 function proxyApi(req, res) {

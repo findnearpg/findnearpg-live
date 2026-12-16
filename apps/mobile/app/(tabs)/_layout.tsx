@@ -28,7 +28,7 @@ export default function TabsLayout() {
         tabBarActiveTintColor: colors.accent,
         tabBarInactiveTintColor: colors.muted,
         tabBarStyle:
-          audience !== 'tenant' || (!renter && width >= 900)
+          audience !== 'tenant' || !renter
             ? { display: 'none' }
             : {
                 backgroundColor: colors.surface,

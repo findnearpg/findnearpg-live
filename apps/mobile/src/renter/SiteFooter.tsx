@@ -1,8 +1,10 @@
 import { Link } from 'expo-router';
 import { BrandMark } from '../BrandMark';
+import { supportEmail, supportPhone } from '../contact';
 import { ownerSiteUrl } from '../portal';
 
 export function SiteFooter() {
+  const year = new Intl.DateTimeFormat('en-IN', { year: 'numeric', timeZone: 'Asia/Kolkata' }).format();
   return (
     <footer className="renter-footer">
       <div className="rf-main">
@@ -20,7 +22,9 @@ export function SiteFooter() {
           <h2>Help &amp; account</h2>
           <Link href="/support">Help and support</Link>
           <Link href="/account">My account</Link>
-          <Link href="/account-deletion">Delete account</Link>
+          <Link href="/account-deletion">Account deletion</Link>
+          {supportEmail && <a href={'mailto:' + supportEmail}>Email support</a>}
+          {supportPhone && <a href={supportPhone.href}>Call support</a>}
         </nav>
         <div className="rf-owner">
           <h2>Property owners</h2>
@@ -30,7 +34,7 @@ export function SiteFooter() {
       </div>
       <div className="rf-base">
         <div>
-          <span>© {new Date().getFullYear()} FindNearPG</span>
+          <span>© {year} FindNearPG</span>
           <Link href="/legal/privacy">Privacy policy</Link>
           <Link href="/legal/terms">Terms of use</Link>
         </div>

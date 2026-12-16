@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { Check, Heart, Phone } from '../../src/icons';
 import { endpoints, photoSource, errorMessage } from '../../src/api';
+import { phoneHref } from '../../src/contact';
 import { useAuth, signInPath } from '../../src/auth';
 import { stashBookingDraft, takeBookingDraft } from '../../src/pending-action';
 import {
@@ -48,7 +49,8 @@ export default function ListingScreen() {
 
   const [saved, setSaved] = useState(false);
   const [saveBusy, setSaveBusy] = useState(false);
-  const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [saveNotice, setSaveNotice] = useState<{ tone: 'success' | 'danger'; message: string } | null>(null);
+  const [contactError, setContactError] = useState<string | null>(null);
   const [activePhoto, setActivePhoto] = useState(0);
   const [selectedRoom, setSelectedRoom] = useState<string | null>(null);
   const [visit, setVisit] = useState<string | null>(null);
@@ -113,14 +115,14 @@ export default function ListingScreen() {
       if (saved) {
         await endpoints.unsave(token, id);
         setSaved(false);
-        setSaveNotice('Removed from your shortlist.');
+        setSaveNotice({ tone: 'success', message: 'Removed from your shortlist.' });
       } else {
         await endpoints.save(token, id);
         setSaved(true);
-        setSaveNotice('Saved. Find it under Saved any time.');
+        setSaveNotice({ tone: 'success', message: 'Saved. Find it under Saved any time.' });
       }
     } catch (caught) {
-      setSaveNotice(errorMessage(caught));
+      setSaveNotice({ tone: 'danger', message: errorMessage(caught) });
     } finally {
       setSaveBusy(false);
     }
@@ -132,15 +134,19 @@ export default function ListingScreen() {
       channel === 'whatsapp'
         ? listing.owner.whatsapp || listing.owner.contactPhone
         : listing.owner.contactPhone;
-    const digits = number.replace(/\D/g, '');
-    const international = digits.length === 10 ? '91' + digits : digits;
+    const href = phoneHref(number);
+    if (!href) {
+      setContactError('The owner’s phone number is unavailable.');
+      return;
+    }
+    setContactError(null);
     try {
       await Linking.openURL(
-        channel === 'phone' ? 'tel:+' + international : 'https://wa.me/' + international +
+        channel === 'phone' ? href : 'https://wa.me/' + href.slice(5) +
           (question ? '?text=' + encodeURIComponent(question) : ''),
       );
     } catch {
-      setSaveNotice('Could not open the app. Contact the owner at +' + international);
+      setContactError('Could not open the app. Contact the owner at ' + href.slice(4) + '.');
     }
   };
 
@@ -230,6 +236,7 @@ export default function ListingScreen() {
   const owner = listing.owner;
   const ownerVerified = owner?.verificationStatus === 'approved';
   const ownerPreview = audience === 'owner';
+  const callLink = portal === 'tenant' && owner && ownerVerified ? phoneHref(owner.contactPhone) : null;
   const renterApp = nativeRole === 'tenant';
   const selected = listing.rooms.find((room) => room.id === selectedRoom) ?? null;
 
@@ -361,7 +368,8 @@ export default function ListingScreen() {
               </AppText>
             )}
           </View>}
-          {saveNotice ? <Notice tone="info">{saveNotice}</Notice> : null}
+          {saveNotice ? <Notice tone={saveNotice.tone}>{saveNotice.message}</Notice> : null}
+          {contactError ? <Notice tone="danger">{contactError}</Notice> : null}
         </View>
       </View>
       <View style={{ flexDirection: desktop ? 'row' : 'column', gap: desktop ? 32 : 20 }}>
@@ -521,7 +529,6 @@ export default function ListingScreen() {
               <Field
                 label="Message to the owner"
                 hint="Optional. Mention your move-in date or questions."
-                placeholder="I am looking to move in next month…"
                 value={message}
                 onChangeText={setMessage}
                 multiline
@@ -631,14 +638,17 @@ export default function ListingScreen() {
             {owner.bio ? <AppText>{owner.bio}</AppText> : null}
             {ownerPreview && ownerVerified ? (
               <AppText muted>Contact phone · {owner.contactPhone}</AppText>
-            ) : ownerVerified ? (
+            ) : ownerVerified && audience === 'tenant' ? (
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 }}>
-                <Button
+                {callLink ? <a href={callLink} aria-label={'Call owner at ' + owner.contactPhone}
+                  style={{ display: 'inline-flex', alignItems: 'center', minHeight: 44, color: colors.accentPressed }}>
+                  {owner.contactPhone}
+                </a> : <Button
                   label="Call owner"
                   variant="secondary"
                   size="small"
                   onPress={() => contact('phone')}
-                />
+                />}
                 <Button
                   label="WhatsApp"
                   variant="secondary"
@@ -646,11 +656,11 @@ export default function ListingScreen() {
                   onPress={() => contact('whatsapp')}
                 />
               </View>
-            ) : (
+            ) : !ownerVerified ? (
               <AppText muted style={{ fontSize: 13 }}>
                 Contact details appear after our team verifies this owner.
               </AppText>
-            )}
+            ) : null}
           </Card>
         ) : (
           <Notice tone="warning">Owner details are not available for this listing.</Notice>

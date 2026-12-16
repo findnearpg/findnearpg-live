@@ -6,7 +6,6 @@ import type { ReactNode } from 'react';
 import { endpoints, errorMessage } from './api';
 
 export type SearchFilters = {
-  map?: boolean;
   cell?: string;
   radius?: number;
   city: string;
@@ -21,6 +20,7 @@ export type SearchFilters = {
 };
 
 export const DEFAULT_FILTERS: SearchFilters = {
+  cell: undefined, radius: undefined,
   city: 'Bengaluru',
   area: '',
   gender: 'any',
@@ -43,7 +43,6 @@ const PAGE_SIZE = 10;
 
 export function queryFor(current: SearchFilters, nextPage: number) {
   const params = new URLSearchParams();
-  if (current.map && current.city) params.set('map', '1');
   if (current.cell) params.set('cell', current.cell);
   if (current.cell && current.radius) params.set('radius', String(current.radius));
   if (current.city) params.set('city', current.city);
@@ -65,8 +64,6 @@ type SearchContextValue = {
   filters: SearchFilters;
   setFilters: (patch: Partial<SearchFilters>) => void;
   reset: () => void;
-  zones: import('@findnearpg/shared').Zone[];
-  truncated: boolean;
   items: ListingSummary[];
   total: number;
   page: number;
@@ -86,8 +83,6 @@ export function SearchProvider({ children }: { children: ReactNode }) {
   const library = useLibrary();
   const visible = usePathname() === '/search';
   const [filters, setFiltersState] = useState<SearchFilters>(DEFAULT_FILTERS);
-  const [zones, setZones] = useState<import('@findnearpg/shared').Zone[]>([]);
-  const [truncated, setTruncated] = useState(false);
   const [items, setItems] = useState<ListingSummary[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -107,11 +102,6 @@ export function SearchProvider({ children }: { children: ReactNode }) {
     setPageFailed(false);
     if (resultFilters.current !== filters) {
       setItems([]);
-      // Zone totals exclude spatial filters. Keep the picker mounted during radius changes.
-      const previous = resultFilters.current;
-      if (!previous || queryFor({ ...previous, cell: undefined, radius: undefined }, 1) !==
-          queryFor({ ...filters, cell: undefined, radius: undefined }, 1)) setZones([]);
-      setTruncated(false);
       setTotal(0);
       setHasMore(false);
       setPage(1);
@@ -127,8 +117,6 @@ export function SearchProvider({ children }: { children: ReactNode }) {
         if (requestId.current !== id) return;
         resultFilters.current = filters;
         setItems(result.items);
-        setZones(result.zones);
-        setTruncated(result.truncated === true);
         setTotal(result.total);
         setPage(1);
         setHasMore(result.hasMore);
@@ -183,7 +171,9 @@ export function SearchProvider({ children }: { children: ReactNode }) {
     setFiltersState(current => {
       const moved = (patch.city !== undefined && patch.city !== current.city) ||
         (patch.area !== undefined && patch.area !== current.area);
-      return { ...current, ...(moved ? { cell: undefined, radius: undefined } : {}), ...patch };
+      const next = { ...current, ...patch };
+      if (moved && next.cell === current.cell) return { ...next, cell: undefined, radius: undefined };
+      return next;
     });
   }, []);
 
@@ -206,7 +196,7 @@ export function SearchProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<SearchContextValue>(
     () => ({
-      library, zones, truncated,
+      library,
       filters,
       setFilters,
       reset,
@@ -223,7 +213,7 @@ export function SearchProvider({ children }: { children: ReactNode }) {
       loadMore,
     }),
     [
-      library, zones, truncated,
+      library,
       filters,
       setFilters,
       reset,

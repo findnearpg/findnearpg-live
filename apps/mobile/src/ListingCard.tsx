@@ -9,7 +9,7 @@ import { assetUrl, endpoints, errorMessage } from './api';
 import { useAuth, signInPath } from './auth';
 import { useQuery } from './hooks';
 import { foodLabel, genderLabel, inr, rent } from './format';
-import { colors, fonts, radii, shadow } from './theme';
+import { colors, fonts, layout, radii, shadow } from './theme';
 import { AppText, focusRing, Notice } from './ui';
 import { BedDouble, Heart, ImageOff, MapPin, Star, Utensils } from './icons';
 
@@ -63,10 +63,11 @@ export function ListingGrid({
     if (mobile) setChanges({});
   }, [mobile]));
   const gap = mobile ? 12 : 20;
-  const available = width || Math.max(0, windowWidth - 32);
-  const horizontal = !mobile && !carousel && !!match && items.length === 1 && width >= 700;
+  const initialWidth = mobile ? windowWidth - 32 : Math.min(windowWidth, layout.maxWidth) - 2 * layout.gutter;
+  const available = width || Math.max(0, initialWidth);
+  const horizontal = !mobile && !carousel && !!match && items.length === 1 && available >= 700;
   const columns = horizontal ? 1 : mobile ? Math.max(1, Math.floor(available / (320 * Math.max(1, fontScale))))
-    : width >= 1080 ? 4 : width >= 815 ? 3 : width >= 550 ? 2 : 1;
+    : available >= 1080 ? 4 : available >= 815 ? 3 : available >= 550 ? 2 : 1;
   const tileWidth = carousel
     ? Math.min(370, available - (items.length > 1 ? 29 : 0))
     : Math.floor((available - gap * (columns - 1)) / columns);
