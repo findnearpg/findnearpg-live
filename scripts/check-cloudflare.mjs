@@ -33,6 +33,7 @@ const healthy = async response => {
 
 if (mode === 'api') {
   await check('findnearpg-api', '/api/health', healthy);
+  await check('findnearpg-api', '/', healthy);
   await check('findnearpg-api', '/api/search?pageSize=1', async response =>
     Array.isArray((await response.json()).items));
 } else {

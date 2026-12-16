@@ -209,7 +209,15 @@ afterAll(async () => {
 describe('database setup', () => {
   it('allows direct browser navigation only to the anonymous health endpoint', async () => {
     const headers = { 'sec-fetch-site': 'none', 'sec-fetch-mode': 'navigate' };
-    expect((await call('/api/health', { headers })).status).toBe(200);
+    const apiHealth = await call('/api/health', { headers });
+    expect(apiHealth.status).toBe(200);
+    expect(apiHealth.body).toEqual({ ok: true, env: 'local' });
+    const link = { ...headers, 'sec-fetch-site': 'cross-site', 'sec-fetch-dest': 'document' };
+    const root = await call('/', { headers: link });
+    expect(root.status).toBe(200);
+    expect(root.body).toEqual(apiHealth.body);
+    expect(root.headers['cache-control']).toBe('no-store');
+    expect((await call('/api/search', { headers: link })).status).toBe(403);
     expect((await call('/api/search', { headers })).status).toBe(403);
     const rejected: Record<string, string>[] = [
       { origin: 'https://example.org' }, { authorization: 'Bearer example' }, { cookie: 'session=example' },
@@ -217,6 +225,7 @@ describe('database setup', () => {
     ];
     for (const extra of rejected) {
       expect((await call('/api/health', { headers: { ...headers, ...extra } })).status).toBe(403);
+      expect((await call('/', { headers: { ...headers, ...extra } })).status).toBe(403);
     }
   });
 

@@ -201,12 +201,4 @@ export async function listingRoutes(app: FastifyInstance) {
     );
     return { items: rows.rows.map(mapReview) };
   });
-
-  app.get('/health', async () => {
-    // A database login alone doesn't guarantee migrations and role grants are ready.
-    await withUser({ userId: null, role: 'anon' }, (client) =>
-      client.query('select id from properties limit 0'),
-    );
-    return { ok: true, env: process.env.APP_ENV ?? 'local' };
-  });
 }

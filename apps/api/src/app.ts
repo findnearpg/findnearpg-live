@@ -25,6 +25,14 @@ const CONTENT_TYPES: Record<string, string> = {
   webp: 'image/webp',
 };
 
+async function health() {
+  // A database login alone doesn't prove migrations and role grants are ready.
+  await withUser({ userId: null, role: 'anon' }, (client) =>
+    client.query('select id from properties limit 0'),
+  );
+  return { ok: true, env: config.appEnv };
+}
+
 export function buildApp(services: ApiServices): FastifyInstance {
   const app = Fastify({
     // Workers compile routes at module startup, where timers cannot run.
@@ -120,6 +128,9 @@ export function buildApp(services: ApiServices): FastifyInstance {
       .status(404)
       .send({ error: 'This endpoint was not found.', code: 'not_found' }),
   );
+
+  app.get('/', health);
+  app.get('/api/health', health);
 
   app.get('/api/files/*', async (request, reply) => {
     const wildcard = (request.params as { '*': string })['*'] ?? '';
