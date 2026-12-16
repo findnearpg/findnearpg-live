@@ -158,11 +158,25 @@
 .op-empty p { margin-top: 5px }
 .op-panel .op-empty { border: none; box-shadow: none }
 .op-guest { height: 100%; background: white }
-.op-guest aside { display: flex; flex-direction: column; justify-content: flex-end; flex-basis: 46%; color: white; background: linear-gradient(180deg,#40231312 0%,#2f211a45 42%,#261912fa 100%),url('BENGALURU_PHOTO') center / cover; padding: 0 4vw 8vh }
-
-.op-guest aside h2 { font: 400 clamp(34px,3vw,57px)/1.14 Inter_700Bold,sans-serif; letter-spacing: -1.6px; max-width: 16ch }
-.op-guest aside p { color: var(--sand); max-width: 40ch; font-size: 16px; margin-top: 18px }
-.op-guest aside small { color: var(--sand); margin: 0 0 15px }
+.op-guest aside {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  flex-basis: 48%;
+  color: var(--heading);
+  background: url('BENGALURU_PHOTO') center bottom / 123% auto no-repeat,
+    linear-gradient(155deg, var(--sand) 20%, var(--accentSoft));
+  margin: 20px 0 20px 20px;
+  padding: 4vh 4.5vw min(32vh, 20vw);
+  border-radius: 24px;
+}
+.op-guest aside h2 { font: 400 clamp(34px, 4vw, 64px)/1.09 Inter_700Bold,sans-serif; letter-spacing: -.05em }
+.op-guest aside h2 span { display: block; color: var(--accent) }
+.op-guest aside p { color: var(--muted); max-width: 40ch; font-size: 17px; margin-top: 20px }
+.op-guest aside small { display: block; color: var(--accentPressed); margin: 0 0 16px }
+@media (max-height: 570px) {
+  .op-guest aside { padding-block: 16px; overflow: auto; justify-content: safe center; background: var(--sand) }
+}
 .op-guest main { display: flex; flex-direction: column; background: #fff }
 .op-page.op-form { width: 100%; max-width: 525px; padding: 44px var(--gutter); gap: 16px }
 .op-form .op-back { margin-bottom: 10px }
@@ -185,6 +199,7 @@
 }
 @media(max-width:830px) {
   .op-guest aside, .op-trail { display: none }
+  .op-welcome { margin-top: clamp(0px, 50svh - 390px, 64px) }
   .op-dashboard, .op-review-grid { grid-template-columns: minmax(0,1fr) }
   .op-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px }
   .op-page { gap: 18px; padding-top: 24px }

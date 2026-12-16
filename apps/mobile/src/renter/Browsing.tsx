@@ -1,3 +1,4 @@
+import Bookmark from 'lucide-react-native/icons/bookmark';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
@@ -9,8 +10,6 @@ import { colors } from '../theme';
 export function roomLabel(sharing: number) {
   return sharing === 1 ? 'Single room' : sharing + '-sharing';
 }
-
-
 
 export function describeSearch(filters: SearchFilters) {
   return [
@@ -24,14 +23,19 @@ export function describeSearch(filters: SearchFilters) {
   ].filter(Boolean).join(' · ');
 }
 
-export function SaveSearch() {
+export function SaveSearch({ compact = false }: { compact?: boolean }) {
   const { library, filters } = useSearch();
   const query = queryFor(filters, 1);
-  const saved = library.saved.some(item => item.query === query);
+  const saved = library.saved.find(item =>
+    queryFor({ ...item.filters, map: filters.map }, 1) === query);
+  const label = saved ? 'Remove saved search' : 'Save search on this device';
   return (
-    <View style={{ gap: 6 }}>
-      <Button size="small" variant="secondary" label={saved ? 'Remove saved search' : 'Save search on this device'}
-        disabled={library.busy || !library.loaded} onPress={() => library.toggle(query)} />
+    <View style={{ gap: 6, maxWidth: '100%' }}>
+      <Button size="small" variant="secondary"
+        icon={<Bookmark size={17} color={colors.accent} fill={saved ? colors.accent : 'none'} />}
+        label={compact && !saved ? 'Save search' : label}
+        accessibilityLabel={label}
+        disabled={library.busy || !library.loaded} onPress={() => library.toggle(saved?.query ?? query)} />
       {saved && <AppText accessibilityLiveRegion="polite" variant="caption" muted>Saved on this device. Reopen from Home.</AppText>}
       {library.failure && <Notice tone="warning">{library.failure}</Notice>}
       {!library.loaded && !!library.failure && <Button label="Retry" onPress={library.retry} />}

@@ -335,6 +335,25 @@ test('guest locality search, no results, filters, gallery and sign-in return', a
   await expect(page).toHaveURL(new RegExp(seedId + '$'));
 });
 
+test('empty inventory offers a wider search and keeps map controls usable', async ({ page }) => {
+  await page.route('**/api/search?*', route => route.fulfill({
+    json: { items: [], zones: [], truncated: false, page: 1, pageSize: 10, total: 0, hasMore: false },
+  }));
+  await page.route('**/api/cities*', route => route.fulfill({ json: { items: [] } }));
+  await page.goto('/');
+  await expect(page.getByText('No listings in Bengaluru yet')).toBeVisible();
+  await expect(page.getByText('Featured PGs')).toHaveCount(0);
+  await button(page, 'Search all cities').click();
+  await expect(page.getByText('No listings yet', { exact: true })).toBeVisible();
+  await button(page, 'Map').press('Enter');
+  await expect(page.getByText('Choose a city to see its zones')).toBeVisible();
+  await expect(button(page, 'Close map and clear zone')).toBeFocused();
+  await button(page, 'Close map and clear zone').press('Enter');
+  await expect(button(page, 'Map')).toBeFocused();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(button(page, 'Explore map')).toHaveAttribute('aria-expanded', 'false');
+});
+
 test('search components support keyboard selection and keep the chosen filters', async ({ page }) => {
   await page.goto('/');
   const budget = page.getByRole('button', { name: 'Any budget', exact: true }).first();
@@ -601,7 +620,17 @@ test('sign-in tab order and role actions with enlarged web text', async ({ page 
   await page.keyboard.press('Tab');
   await expect(field(page, 'Password')).toBeFocused();
   await page.keyboard.press('Tab');
+  await expect(button(page, 'Show password')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(field(page, 'Password')).toHaveJSProperty('type', 'text');
+  await expect(field(page, 'Password')).toHaveJSProperty('spellcheck', false);
+  await expect(button(page, 'Hide password')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(field(page, 'Password')).toHaveJSProperty('type', 'password');
+  await page.keyboard.press('Tab');
   await expect(button(page, 'Sign in')).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(button(page, 'Show password')).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   await expect(field(page, 'Password')).toBeFocused();
 
@@ -893,4 +922,32 @@ test('renter footer fits narrow and wide screens and routes to help and policies
     await expect(page).toHaveURL(hosts.tenant + path);
     await expect(footer).toHaveCount(1);
   }
+});
+
+test('unmapped search keeps bookmarks and offers locality recovery', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 860 });
+  await page.goto('/search');
+  const area = field(page, 'Area or locality');
+  await area.fill('HSR Layout');
+  await area.press('Enter');
+  await expect(page.getByText('1 PG found', { exact: true })).toBeVisible();
+  await button(page, 'Save search on this device').click();
+  await button(page, 'Explore map').click();
+  await expect(button(page, 'Remove saved search')).toBeVisible();
+  await expect(page.getByRole('link', { name: /View area in Google Maps/ })).toHaveAttribute('href', /HSR%20Layout/);
+  await button(page, 'Show all areas in Bengaluru').click();
+  await expect(area).toHaveValue('');
+  await page.getByRole('button', { name: /^Change location/ }).click();
+  await field(page, 'City or locality').fill('T Dasarahalli');
+  const browse = button(page, 'Browse all of Bengaluru');
+  await expect(browse).toBeVisible();
+  for (const width of [1366, 768, 360]) {
+    await page.setViewportSize({ width, height: 740 });
+    const dialog = page.getByRole('dialog');
+    await expect(browse).toBeInViewport();
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
+  await browse.click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
 });

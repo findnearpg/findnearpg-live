@@ -13,7 +13,7 @@ import { ListingGrid } from '../../src/ListingCard';
 import { inr } from '../../src/format';
 import { useLayoutWidth, useQuery } from '../../src/hooks';
 import { DEFAULT_FILTERS, useSearch } from '../../src/search-state';
-import { colors, fonts, layout, radii, shadow } from '../../src/theme';
+import { colors, fonts, layout, radii } from '../../src/theme';
 import { TabGate } from '../../src/tab-gate';
 import {
   ArrowRight,
@@ -26,13 +26,15 @@ import {
   Heart,
   CalendarDays,
 } from '../../src/icons';
-import { AppText, Button, Chip, EmptyState, ErrorState, LoadingList, Screen } from '../../src/ui';
+import { AppText, Button, Chip, ErrorState, Screen, Skeleton, focusRing } from '../../src/ui';
 
 function HomeContent() {
   const router = useRouter();
   const { width, desktop } = useLayoutWidth();
   const horizontal = width >= 880;
-  const heading = { fontSize: desktop ? 42 : width > 420 ? 34 : 28, lineHeight: desktop ? 52 : 40, letterSpacing: -1.3 };
+  const size = horizontal ? (desktop ? 54 : 46) : Math.max(23, Math.min(39, Math.floor((width - 68) / 11.3)));
+  const heading = { fontSize: size, lineHeight: Math.ceil(size * 1.12), letterSpacing: -size * 0.045, color: colors.heading };
+  const [focused, setFocused] = useState(false);
   const { filters, setFilters } = useSearch();
   const { city: cityChoice, area: localityChoice } = filters;
   const [area, setArea] = useState(localityChoice);
@@ -65,7 +67,8 @@ function HomeContent() {
     });
     router.navigate('/search');
   };
-  const gutter = width < 380 ? 14 : 20;
+  const gutter = width < 380 ? 14 : width < 600 ? 16 : 20;
+  const roomColumns = width >= 1120 ? 4 : width >= 855 ? 3 : width >= 590 ? 2 : 1;
   const container = { paddingHorizontal: gutter };
   const choice = (key: 'budget' | 'gender') => {
     const isBudget = key === 'budget';
@@ -78,11 +81,11 @@ function HomeContent() {
         onPress={() => setOpen(open === key ? null : key)}
         style={[
           styles.choice,
-          horizontal && styles.rule,
+          (horizontal || !isBudget) && styles.rule,
           { flex: 1, backgroundColor: open === key ? colors.accentSoft : colors.surface },
         ]}
       >
-        {width >= 360 && <Icon size={18} color={colors.muted} />}
+        {width >= 380 && <Icon size={19} color={colors.accent} />}
         <View style={{ flex: 1, gap: 2 }}>
           {horizontal && (
             <AppText variant="caption" muted>
@@ -105,33 +108,35 @@ function HomeContent() {
   };
   return (
     <Screen bleed testID="home-screen">
-      <View style={{ backgroundColor: colors.sand, borderBottomWidth: 1, borderBottomColor: '#F1E6D8' }}>
+      <View style={{ backgroundColor: colors.sand }}>
+        <View style={{ position: 'absolute', bottom: 0, width: '100%', height: horizontal ? 42 : 36, backgroundColor: colors.surface }} />
         <View style={[styles.container, container]}>
           <View
             style={{
               justifyContent: 'center',
-              minHeight: horizontal && showSkyline ? (desktop ? 212 : 175) : 0,
-              paddingBottom: showSkyline ? 0 : 18,
-              paddingTop: horizontal ? 20 : 24,
+              minHeight: horizontal ? (desktop ? 284 : 242) : 0,
+              paddingBottom: showSkyline ? 0 : 20,
+              paddingTop: horizontal ? 24 : 14,
             }}
           >
             <View
-              style={{ width: horizontal && showSkyline ? '51%' : '100%', gap: 10, paddingBottom: horizontal ? 12 : 0 }}
+              style={{ width: horizontal && showSkyline ? '43%' : '100%', gap: horizontal ? 16 : 4, paddingBottom: horizontal ? 26 : 0, alignItems: horizontal ? 'flex-start' : 'center' }}
             >
-              <View accessibilityRole="header" style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: 8 }}>
+              <View accessibilityRole="header" style={{ flexDirection: horizontal ? 'column' : 'row', alignItems: horizontal ? 'flex-start' : 'center', justifyContent: 'center', flexWrap: 'wrap', columnGap: 7, maxWidth: '100%' }}>
                 <AppText variant="display" style={heading}>
-                  Find a PG in
+                  Find your PG in
                 </AppText>
-                <LocationPicker heading={heading} cities={data?.cities.items ?? []} onSelect={place => {
+                <LocationPicker heading={{ ...heading, color: colors.accent }} cities={data?.cities.items ?? []} onSelect={place => {
                   setArea(place.area);
                   setOpen(null);
                 }} />
               </View>
               <AppText
                 muted
-                style={{ fontSize: horizontal ? 17 : 14, lineHeight: horizontal ? 26 : 21 }}
+                center={!horizontal}
+                style={{ fontSize: horizontal ? 17 : 14, lineHeight: horizontal ? 26 : 21, maxWidth: horizontal ? 390 : 350 }}
               >
-                Compare rooms, check rent and arrange a visit with the owner.
+                Compare rents, shortlist rooms and arrange a visit with the owner.
               </AppText>
             </View>
             {showSkyline && <Image
@@ -142,14 +147,15 @@ function HomeContent() {
               style={[
                 { aspectRatio: 1320 / 411, alignSelf: 'flex-end' },
                 horizontal
-                  ? { position: 'absolute', bottom: -1, right: 0, width: '48%' }
-                  : { width: '100%', maxWidth: 470, marginTop: 10, alignSelf: 'center' },
+                  ? { position: 'absolute', bottom: -1, right: 0, width: '57%' }
+                  : { width: '100%', maxWidth: 520, marginTop: 14, alignSelf: 'center' },
               ]}
             />}
           </View>
           <View
             style={[
               styles.searchBox,
+              !horizontal && { padding: 10 },
               {
                 flexDirection: horizontal ? 'row' : 'column',
                 alignItems: horizontal ? 'center' : 'stretch',
@@ -160,10 +166,11 @@ function HomeContent() {
             <View
               style={[
                 styles.inputArea,
+                focusRing(focused),
                 horizontal ? { flex: 1.8 } : { borderBottomWidth: 1, borderBottomColor: colors.border },
               ]}
             >
-              <MapPin size={21} color={colors.accent} />
+              <MapPin size={22} color={colors.accent} />
               <View style={{ flex: 1, gap: 2 }}>
                 {horizontal && (
                   <AppText muted variant="caption">
@@ -176,7 +183,8 @@ function HomeContent() {
                   value={area}
                   maxLength={80}
                   onChangeText={setArea}
-                  onFocus={() => setOpen(null)}
+                  onFocus={() => { setFocused(true); setOpen(null); }}
+                  onBlur={() => setFocused(false)}
                   placeholderTextColor={colors.muted}
                   style={styles.input}
                   returnKeyType="search"
@@ -194,61 +202,60 @@ function HomeContent() {
               onPress={() => find()}
             />
           </View>
-          {open ? (
-            <View style={styles.options}>
-              {open === 'budget'
-                ? [null, ...BUDGET_PRESETS].map((n) => (
-                    <Chip
-                      key={String(n)}
-                      selected={budget === n}
-                      label={n ? 'Up to ' + inr(n) : 'Any budget'}
-                      onPress={() => {
-                        setBudget(n);
-                        setOpen(null);
-                      }}
-                    />
-                  ))
-                : (['any', ...GENDER_POLICIES] as const).map((n) => (
-                    <Chip
-                      key={n}
-                      selected={n === gender}
-                      label={n === 'any' ? 'Everyone' : GENDER_LABELS[n]}
-                      onPress={() => {
-                        setGender(n);
-                        setOpen(null);
-                      }}
-                    />
-                  ))}
-            </View>
-          ) : null}
-          {localities.length > 0 && (
-            <View style={[styles.row, { marginVertical: horizontal ? 12 : 8, columnGap: 16 }]}>
-              <AppText variant="caption" muted>
-                Explore areas
-              </AppText>
-              {localities.map(({ city, area: name, id }) => (
-                <Pressable
-                  key={id}
-                  accessibilityRole="button"
-                  onPress={() => find(name, city)}
-                  style={styles.link}
-                >
-                  <AppText variant="caption" bold accent>
-                    {cityChoice ? name : name + ', ' + city}
-                  </AppText>
-                </Pressable>
-              ))}
-            </View>
-          )}
-          {!localities.length && <View style={{ height: 24 }} />}
         </View>
       </View>
-      <View style={[styles.container, container, { gap: 18, paddingTop: horizontal ? 28 : 18 }]}>
+      <View style={[styles.container, container]}>
+        {open ? (
+          <View style={styles.options}>
+            {open === 'budget'
+              ? [null, ...BUDGET_PRESETS].map((n) => (
+                  <Chip
+                    key={String(n)}
+                    selected={budget === n}
+                    label={n ? 'Up to ' + inr(n) : 'Any budget'}
+                    onPress={() => {
+                      setBudget(n);
+                      setOpen(null);
+                    }}
+                  />
+                ))
+              : (['any', ...GENDER_POLICIES] as const).map((n) => (
+                  <Chip
+                    key={n}
+                    selected={n === gender}
+                    label={n === 'any' ? 'Everyone' : GENDER_LABELS[n]}
+                    onPress={() => {
+                      setGender(n);
+                      setOpen(null);
+                    }}
+                  />
+                ))}
+          </View>
+        ) : null}
+        {localities.length > 0 && (
+          <View style={[styles.row, { marginTop: 6, columnGap: horizontal ? 20 : 12, justifyContent: width < 600 ? 'center' : 'flex-start' }]}>
+            {width >= 600 && <AppText variant="caption" muted>Explore areas</AppText>}
+            {localities.map(({ city, area: name, id }) => (
+              <Pressable
+                key={id}
+                accessibilityRole="button"
+                onPress={() => find(name, city)}
+                style={styles.link}
+              >
+                <AppText variant="caption" bold accent>
+                  {cityChoice ? name : name + ', ' + city}
+                </AppText>
+              </Pressable>
+            ))}
+          </View>
+        )}
+      </View>
+      <View style={[styles.container, container, { gap: horizontal ? 20 : 16, paddingTop: localities.length ? (horizontal ? 14 : 6) : 24 }]}>
         <RoomShortcuts browse={values => {
           setFilters({ ...DEFAULT_FILTERS, city: cityChoice, area: area.trim(), gender, maxRent: budget, ...values });
           router.navigate('/search');
         }} />
-        <View style={[styles.row, { justifyContent: 'space-between' }]}>
+        {featured.length > 0 && <View style={[styles.row, { justifyContent: 'space-between', marginTop: 6 }]}>
           <AppText
             variant="title"
             accessibilityRole="header"
@@ -267,20 +274,36 @@ function HomeContent() {
             </AppText>
             <ArrowRight size={17} color={colors.accent} />
           </Pressable>
-        </View>
+        </View>}
         {loading ? (
-          <LoadingList rows={2} />
+          <View accessibilityRole="progressbar" accessibilityLabel="Loading listings" accessibilityState={{ busy: true }}
+            style={{ flexDirection: 'row', gap: 20, paddingTop: 12 }}>
+            {Array.from({ length: roomColumns }, (_, index) => (
+              <View key={index} style={{ flex: 1, gap: 12 }}>
+                <Skeleton height={154} radius={radii.lg} />
+                <Skeleton height={18} width="72%" />
+                <Skeleton height={14} width="46%" />
+              </View>
+            ))}
+          </View>
         ) : error ? (
           <ErrorState message={error} onRetry={reload} />
         ) : featured.length ? (
           <ListingGrid items={featured} />
         ) : (
-          <EmptyState
-            title={localityChoice || cityChoice ? 'No listings in ' + (localityChoice || cityChoice) + ' yet' : 'No listings yet'}
-            body="Browse all cities or come back for newly approved rooms."
-            actionLabel="Search all cities"
-            onAction={() => find('', '', true)}
-          />
+          <View style={[styles.noListings, { alignItems: horizontal ? 'center' : 'flex-start', flexDirection: horizontal ? 'row' : 'column' }]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16, ...(horizontal ? { flex: 1 } : {}) }}>
+              {width >= 520 && <View style={styles.emptyIcon}><Search color={colors.accent} size={24} /></View>}
+              <View style={{ flex: 1, gap: 5 }}>
+                <AppText variant="subtitle" accessibilityRole="header">
+                  {localityChoice || cityChoice ? 'No listings in ' + (localityChoice || cityChoice) + ' yet' : 'No listings yet'}
+                </AppText>
+                <AppText muted variant="small">New rooms will appear here once approved. Save a search to check back later.</AppText>
+              </View>
+            </View>
+            <Button label="Search all cities" variant="secondary" icon={<ArrowRight size={17} color={colors.heading} />}
+              onPress={() => find('', '', true)} />
+          </View>
         )}
         <ContinueBrowsing />
         {featured.some((item) => item.isDemo) && (
@@ -303,7 +326,7 @@ function HomeContent() {
           style={{
             flexDirection: horizontal ? 'row' : 'column',
             gap: 20,
-            paddingVertical: 28,
+            paddingVertical: 24,
             borderTopWidth: 1,
             borderTopColor: colors.border,
           }}
@@ -319,7 +342,7 @@ function HomeContent() {
               key={title}
               style={{ flexDirection: 'row', gap: 12, ...(horizontal ? { flex: 1 } : {}) }}
             >
-              <Icon size={23} color={colors.secondary} />
+              <View style={styles.featureIcon}><Icon size={21} color={colors.secondary} /></View>
               <View style={{ flex: 1, gap: 4 }}>
                 <AppText bold>{title}</AppText>
                 <AppText variant="small" muted>
@@ -354,12 +377,16 @@ const styles = StyleSheet.create({
   searchBox: {
     backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: '#E7DCCF',
+    borderColor: '#ECE2D9',
     borderRadius: radii.lg,
-    padding: 12,
-    ...shadow.raised,
+    padding: 15,
+    boxShadow: '0 8px 24px rgba(68, 41, 21, 0.09), 0 2px 5px rgba(68, 41, 21, 0.035)',
   },
+  featureIcon: { padding: 12, borderRadius: radii.pill, backgroundColor: colors.successSoft },
+  noListings: { borderWidth: 1, borderColor: colors.border, backgroundColor: colors.bg, padding: 22, borderRadius: radii.lg, gap: 16, marginTop: 10 },
+  emptyIcon: { padding: 14, backgroundColor: colors.accentSoft, borderRadius: radii.pill },
   inputArea: {
+    borderRadius: radii.sm,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 10,
@@ -368,7 +395,7 @@ const styles = StyleSheet.create({
   },
   input: { fontFamily: fonts.medium, fontSize: 16, minHeight: 26, padding: 0, color: colors.text },
   choice: { flexDirection: 'row', minHeight: 46, alignItems: 'center', gap: 8, paddingHorizontal: 6 },
-  rule: { borderLeftColor: colors.border, borderLeftWidth: 1, paddingHorizontal: 16 },
+  rule: { borderLeftColor: colors.border, borderLeftWidth: 1, paddingHorizontal: 12 },
   options: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingTop: 10 },
   row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' },
   link: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6 },

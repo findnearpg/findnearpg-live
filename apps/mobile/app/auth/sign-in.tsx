@@ -1,11 +1,11 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useState } from 'react';
-import { View } from 'react-native';
+import { useRef, useState, type ComponentRef } from 'react';
+import { View, useWindowDimensions, type TextInput } from 'react-native';
 import { ApiError, errorMessage } from '../../src/api';
 import { nativeRole, audience, openOwnerSite, portal, workspace } from '../../src/portal';
 import { returnPath, useAuth } from '../../src/auth';
-import { colors, space } from '../../src/theme';
-import { AppText, BrandMark, Button, Card, Field, Notice, Screen } from '../../src/ui';
+import { colors, radii, shadow, space } from '../../src/theme';
+import { AppText, BrandMark, Button, Field, Notice, Screen } from '../../src/ui';
 import { PortalAppLinks } from '../../src/StoreLinks';
 
 export default function SignInScreen() {
@@ -15,6 +15,10 @@ export default function SignInScreen() {
   const expired = params.reason === 'expired';
   const { signIn } = useAuth();
 
+  const { width } = useWindowDimensions();
+  const passwordInput = useRef<ComponentRef<typeof TextInput>>(null);
+  const owner = portal === 'owner';
+  const admin = portal === 'admin';
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -22,9 +26,17 @@ export default function SignInScreen() {
   const [busy, setBusy] = useState(false);
   const [focusedField, setFocusedField] = useState<string | null>(null);
 
+  const clearError = () => {
+    if (error) {
+      setError(null);
+      setFocusedField(null);
+      setOwnerLink(false);
+    }
+  };
+
   const submit = async () => {
-    setError(null);
-    setOwnerLink(false);
+    if (busy) return;
+    clearError();
     if (!email.trim()) {
       setError('Enter the email you signed up with.');
       setFocusedField('email');
@@ -35,7 +47,6 @@ export default function SignInScreen() {
       setFocusedField('password');
       return;
     }
-    setFocusedField(null);
     setBusy(true);
     try {
       const user = await signIn(email.trim(), password);
@@ -55,20 +66,25 @@ export default function SignInScreen() {
 
   return (
     <Screen title={workspace ? undefined : 'Sign in'} back={audience === 'tenant'} testID="sign-in-screen">
-      <View style={{ gap: 6, paddingTop: space.xs }}>
-        {!workspace && nativeRole !== 'tenant' && <BrandMark />}
-        <AppText variant="display" accessibilityRole="header" style={{ fontSize: 32, lineHeight: 39 }}>
-          {portal === 'admin' ? 'Admin sign in' : audience === 'owner' ? 'Owner sign in' : 'Welcome back.'}
-        </AppText>
-        <AppText muted>
-          {portal === 'admin' ? 'Use your assigned administrator account to review listings, verify owners and manage support.'
-            : audience === 'owner' ? 'Manage your properties, update room availability and respond to visit requests.'
-            : 'Sign in to save PGs, request visits and follow your bookings.'}
-          {next ? ' You will return to where you left off.' : ''}
-        </AppText>
-      </View>
-
-      <Card style={{ gap: space.md, padding: space.lg }}>
+      <View style={[
+        { gap: space.md },
+        !owner && {
+          backgroundColor: colors.surface, padding: width >= 560 ? space.xxl : space.md,
+          borderWidth: 1, borderColor: colors.border, borderRadius: radii.lg, ...shadow.raised,
+        },
+      ]}>
+        <View style={{ gap: space.xs, marginBottom: space.xs }}>
+          {nativeRole === 'owner' && <BrandMark />}
+          <AppText variant="display" accessibilityRole="header" style={{ fontSize: width < 380 ? 26 : 32, lineHeight: 38 }}>
+            {admin ? 'Admin sign in' : audience === 'owner' ? 'Owner sign in' : 'Welcome back.'}
+          </AppText>
+          <AppText muted variant="small">
+            {admin ? 'Use your assigned administrator account.'
+              : audience === 'owner' ? 'Sign in to manage your PGs and visit requests.'
+              : 'Sign in to save PGs, arrange visits and track bookings.'}
+            {next ? ' You will return to where you left off.' : ''}
+          </AppText>
+        </View>
         {expired ? (
           <Notice tone="warning" title="You were signed out">
             Your session ended after a long break. Sign in to carry on with what you were doing.
@@ -78,7 +94,8 @@ export default function SignInScreen() {
           label="Email"
           placeholder="you@example.com"
           value={email}
-          onChangeText={setEmail}
+          onChangeText={text => { setEmail(text); clearError(); }}
+          onSubmitEditing={() => passwordInput.current?.focus()}
           keyboardType="email-address"
           autoCapitalize="none"
           autoComplete="email"
@@ -90,7 +107,8 @@ export default function SignInScreen() {
           label="Password"
           placeholder="Your password"
           value={password}
-          onChangeText={setPassword}
+          inputRef={passwordInput}
+          onChangeText={text => { setPassword(text); clearError(); }}
           secureTextEntry
           autoComplete="current-password"
           textContentType="password"
@@ -101,34 +119,29 @@ export default function SignInScreen() {
         {error && !focusedField ? <Notice tone="danger">{error}</Notice> : null}
         {ownerLink && portal === 'tenant' && <Button label="Open owner portal" variant="secondary" onPress={openOwnerSite} />}
         <Button label={busy ? 'Signing in…' : 'Sign in'} onPress={submit} loading={busy} />
-        <View style={{ flexDirection: 'row', gap: 12, flexWrap: 'wrap' }}>
-          <Button
-            label="Forgot password?"
-            variant="ghost"
-            size="small"
-            onPress={() => router.push(recoverPath as never)}
-          />
-          {portal !== 'admin' && <Button
-            label={audience === 'owner' ? 'Create an owner account' : 'Create an account'}
-            variant="ghost"
-            size="small"
-            onPress={() => router.push(signUpPath as never)}
-          />}
+        <View style={{ alignItems: 'center', marginTop: -space.xs }}>
+          <Button label="Forgot password?" variant="ghost" size="small" onPress={() => router.push(recoverPath as never)} />
         </View>
-      </Card>
-
+        {!admin && (
+          <View style={{ borderTopWidth: 1, borderTopColor: colors.border, paddingTop: space.sm,
+            flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center' }}>
+            <AppText variant="small" muted>New to FindNearPG?</AppText>
+            <Button
+              label={audience === 'owner' ? 'Create an owner account' : 'Create an account'}
+              variant="ghost"
+              size="small"
+              onPress={() => router.push(signUpPath as never)}
+            />
+          </View>
+        )}
+      </View>
       {audience === 'tenant' && <Button
         label="Keep browsing without an account"
         variant="ghost"
+        size="small"
         onPress={() => router.replace('/(tabs)')}
       />}
-      <AppText muted center style={{ fontSize: 12.5 }}>
-        {workspace ? 'On a shared device, sign out when you finish.' : 'Sessions stay on this device. Sign out from Account when you finish.'}
-      </AppText>
-      {!workspace && <View style={{ height: space.sm }} />}
-      {!workspace && <AppText muted center style={{ fontSize: 12.5, color: colors.muted }}>
-        Protected by password sign-in. OTP codes are sent by email and expire after ten minutes.
-      </AppText>}
+      {workspace && <AppText variant="caption" muted center>Using a shared device? Sign out when you finish.</AppText>}
       <PortalAppLinks />
     </Screen>
   );

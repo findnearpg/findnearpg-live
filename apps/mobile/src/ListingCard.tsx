@@ -64,7 +64,8 @@ export function ListingGrid({
   }, [mobile]));
   const gap = mobile ? 12 : 20;
   const available = width || Math.max(0, windowWidth - 32);
-  const columns = mobile ? Math.max(1, Math.floor(available / (320 * Math.max(1, fontScale))))
+  const horizontal = !mobile && !carousel && !!match && items.length === 1 && width >= 700;
+  const columns = horizontal ? 1 : mobile ? Math.max(1, Math.floor(available / (320 * Math.max(1, fontScale))))
     : width >= 1080 ? 4 : width >= 815 ? 3 : width >= 550 ? 2 : 1;
   const tileWidth = carousel
     ? Math.min(370, available - (items.length > 1 ? 29 : 0))
@@ -85,7 +86,7 @@ export function ListingGrid({
     return (
       <View key={item.id} style={{ width: !carousel && columns === 1 ? '100%' : tileWidth }}>
         {mobile ? <MobileListing {...props} featured={carousel || (largePhotos ?? (items.length === 1 && columns === 1)) || fontScale > 1.28 || tileWidth < 286} />
-          : <ListingCard {...props} />}
+          : <ListingCard {...props} horizontal={horizontal} />}
       </View>
     );
   });
@@ -163,7 +164,7 @@ function MobileListing({ listing, selected, disabled, onOpen, onSave, featured }
   );
 }
 
-function ListingCard({ listing, selected, disabled, onOpen, onSave }: ListingProps) {
+function ListingCard({ listing, selected, disabled, onOpen, onSave, horizontal }: ListingProps & { horizontal: boolean }) {
   const [focused, setFocused] = useState(false);
   const [failed, setFailed] = useState(false);
   const cover = listing.photos[0];
@@ -181,11 +182,12 @@ function ListingCard({ listing, selected, disabled, onOpen, onSave }: ListingPro
         onBlur={() => setFocused(false)}
         onPress={onOpen}
         style={({ pressed }) => [
-          { flexGrow: 1, opacity: pressed ? 0.9 : 1, borderRadius: radii.md },
+          horizontal && { flexDirection: 'row' },
+          { flexGrow: 1, opacity: pressed ? 0.9 : 1, borderRadius: radii.lg },
           focusRing(focused),
         ]}
       >
-        <View style={styles.cover}>
+        <View style={[styles.cover, horizontal && { width: '36%', borderTopRightRadius: 0, borderBottomLeftRadius: radii.lg - 1 }]}>
           {cover && !failed ? (
             <Image
               source={{ uri: assetUrl(cover.url) }}
@@ -215,7 +217,7 @@ function ListingCard({ listing, selected, disabled, onOpen, onSave }: ListingPro
             </View>
           )}
         </View>
-        <View style={{ padding: 15, gap: 8, flexGrow: 1 }}>
+        <View style={{ padding: horizontal ? 24 : 15, gap: 8, flexGrow: 1, flexShrink: 1, justifyContent: horizontal ? 'center' : 'flex-start' }}>
           <View style={styles.line}>
             <MapPin size={15} color={colors.muted} />
             <AppText variant="caption" muted numberOfLines={1} style={{ flex: 1 }}>
@@ -233,7 +235,7 @@ function ListingCard({ listing, selected, disabled, onOpen, onSave }: ListingPro
           <AppText
             variant="subtitle"
             numberOfLines={2}
-            style={{ fontFamily: fonts.strong, fontSize: 17, lineHeight: 23, minHeight: 46 }}
+            style={{ fontFamily: fonts.strong, fontSize: 17, lineHeight: 23 }}
           >
             {listing.title}
           </AppText>
@@ -295,7 +297,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     borderColor: colors.border,
     borderWidth: 1,
-    borderRadius: radii.md,
+    borderRadius: radii.lg,
     ...shadow.card,
   },
   line: { flexDirection: 'row', alignItems: 'center', gap: 4 },
@@ -306,8 +308,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
-    borderTopLeftRadius: 11,
-    borderTopRightRadius: 11,
+    borderTopLeftRadius: radii.lg - 1,
+    borderTopRightRadius: radii.lg - 1,
   },
   heart: {
     position: 'absolute',

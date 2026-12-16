@@ -1,4 +1,4 @@
-import { ZoneMap } from '../../src/renter/ZoneMap';
+import { ZoneMap, ZoneToggle } from '../../src/renter/ZoneMap';
 import { LocationPicker } from '../../src/renter/LocationPicker';
 import { describeSearch, SaveSearch } from '../../src/renter/Browsing';
 import { SlidersHorizontal, Search } from '../../src/icons';
@@ -38,7 +38,8 @@ const GENDER_OPTIONS = [
 
 function SearchContent() {
   const [expanded, setExpanded] = useState(false);
-  const { wide } = useLayoutWidth();
+  const { wide, width } = useLayoutWidth();
+  const compactActions = width < 360;
   const {
     filters,
     setFilters,
@@ -57,6 +58,12 @@ function SearchContent() {
   const [largePhotos, setLargePhotos] = useState(false);
   const [areaInput, setAreaInput] = useState(filters.area);
 
+  const [previousArea, setPreviousArea] = useState(filters.area);
+  if (previousArea !== filters.area) {
+    setPreviousArea(filters.area);
+    setAreaInput(filters.area);
+  }
+
   const cities = useQuery((signal) => endpoints.cities(signal), []);
   const cityOptions = cities.data?.items ?? [];
 
@@ -73,27 +80,39 @@ function SearchContent() {
   };
 
   const summary = describeSearch(filters);
+  const resultTitle = loading ? 'Searching…' : error && !items.length
+    ? 'Search unavailable' : `${total} PG${total === 1 ? '' : 's'} found`;
+  const location = (
+    <LocationPicker cities={cityOptions} onSelect={place => {
+      setAreaInput(place.area);
+      setExpanded(false);
+    }} />
+  );
 
   return (
-    <Screen wide title="Search" testID="search-screen" onRefresh={reload} refreshing={loading && items.length > 0}>
-      <LocationPicker cities={cityOptions} onSelect={place => {
-        setAreaInput(place.area);
-        setExpanded(false);
-      }} />
+    <Screen wide title={mobile ? 'Search' : undefined} testID="search-screen" onRefresh={reload} refreshing={loading && items.length > 0}>
       {mobile ? (
-        <MobileSearchBar key={JSON.stringify([filters.city, filters.area])} cities={cityOptions} filters={filters} onApply={setFilters} />
-      ) : <View
+        <>
+          {location}
+          <MobileSearchBar key={JSON.stringify([filters.city, filters.area])} cities={cityOptions} filters={filters} onApply={setFilters} />
+        </>
+      ) : <Card
         style={{
           flexDirection: wide ? 'row' : 'column',
           alignItems: wide ? 'flex-end' : 'stretch',
-          gap: 12,
+          gap: wide ? space.md : space.xs,
+          padding: wide ? space.lg : space.sm,
         }}
       >
+        <View style={wide ? { maxWidth: '27%' } : undefined}>
+          {wide && <AppText bold variant="small" style={{ marginBottom: 4 }}>Location</AppText>}
+          {location}
+        </View>
         <View style={{ flex: wide ? 1 : undefined }}>
           <Field
             maxLength={80}
             label="Area or locality"
-            placeholder="Koramangala, HSR Layout, Indiranagar…"
+            placeholder="Search by area or locality"
             value={areaInput}
             onChangeText={setAreaInput}
             onSubmitEditing={submitArea}
@@ -103,21 +122,25 @@ function SearchContent() {
           />
         </View>
         <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-          <Button
-            label="Search PGs"
-            icon={<Search size={18} color={colors.white} />}
-            onPress={submitArea}
-          />
+          <View style={!wide && { flexGrow: 1 }}>
+            <Button
+              label="Search PGs"
+              size={compactActions ? 'small' : 'regular'}
+              icon={<Search size={18} color={colors.white} />}
+              onPress={submitArea}
+            />
+          </View>
           <Button
             label={expanded ? 'Hide filters' : 'Filters'}
+            size={compactActions ? 'small' : 'regular'}
             expanded={expanded}
             variant="secondary"
-            icon={<SlidersHorizontal size={17} />}
+            icon={compactActions && expanded ? undefined : <SlidersHorizontal size={17} />}
             onPress={() => setExpanded(!expanded)}
           />
         </View>
-      </View>}
-      <ZoneMap />
+      </Card>}
+      {mobile && <ZoneMap />}
       {!mobile && expanded && (
         <Card style={{ gap: space.md }}>
           <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
@@ -194,29 +217,27 @@ function SearchContent() {
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           <View style={{ flex: 1, gap: 2 }} accessibilityLiveRegion="polite">
             <AppText variant="subtitle" accessibilityRole="header">
-              {loading ? 'Searching…' : error && !items.length ? 'Search unavailable' : `${total} PG${total === 1 ? '' : 's'} found`}
+              {resultTitle}
             </AppText>
             <AppText muted variant="caption">{summary}</AppText>
           </View>
           {activeFilters > 0 && <Button label="Reset" variant="ghost" size="small" onPress={clearAll} />}
         </View>
-      ) : <View style={{ gap: 6 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 10 }}>
-          <AppText variant="title" accessibilityRole="header" style={{ flex: 1 }}>
-            {loading ? 'Searching…' : `${total} PG${total === 1 ? '' : 's'} found`}
-          </AppText>
-          {activeFilters > 0 ? (
-            <AppText muted style={{ fontSize: 13 }}>
-              {activeFilters} filter{activeFilters === 1 ? '' : 's'} on
+      ) : (
+        <View style={{ flexDirection: 'row', gap: space.sm, alignItems: 'center', flexWrap: 'wrap' }}>
+          <View style={{ flex: wide ? 1 : undefined, width: wide ? undefined : '100%', gap: 4 }}>
+            <AppText variant="title" accessibilityRole="header" accessibilityLiveRegion="polite">
+              {resultTitle}
             </AppText>
-          ) : null}
+            <AppText muted variant="small">{summary}</AppText>
+          </View>
+          <SaveSearch compact />
+          <ZoneToggle compact={!wide} />
         </View>
-        <AppText muted style={{ fontSize: 13.5 }} accessibilityLiveRegion="polite">
-          {summary}
-        </AppText>
-      </View>}
+      )}
+      {!mobile && (filters.map || filters.cell) && <ZoneMap />}
 
-      <SaveSearch />
+      {mobile && <SaveSearch />}
       {mobile && (
         <Segmented label="Results layout" value={largePhotos ? 'photos' : 'list'}
           options={[{ label: 'Compact list', value: 'list' }, { label: 'Large photos', value: 'photos' }]}
@@ -226,7 +247,10 @@ function SearchContent() {
       {!loading && error && !pageFailed ? (
         <ErrorState title={items.length ? 'Showing previous results' : 'Search did not load'} message={error} onRetry={reload} />
       ) : null}
-      {!loading && !error && items.length === 0 ? (
+      {!loading && !error && items.length === 0 && !activeFilters && (
+        <EmptyState title="No listings yet" body="New rooms will appear here as owners publish them. Save this search to revisit it later." />
+      )}
+      {!loading && !error && items.length === 0 && activeFilters > 0 ? (
         <EmptyState
           title="No PGs match those filters"
           body="Try a wider budget, another area, or clear the filters to see every approved PG."
@@ -238,7 +262,7 @@ function SearchContent() {
         <View style={{ gap: space.md }}>
           <ListingGrid match={filters} items={items} largePhotos={largePhotos} />
 
-          {(!mobile || hasMore) && <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm, flexWrap: 'wrap' }}>
+          {hasMore && <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm, flexWrap: 'wrap' }}>
             <AppText muted style={{ flex: 1, fontSize: 13 }}>
               Showing {items.length} of {total}
             </AppText>
@@ -253,7 +277,7 @@ function SearchContent() {
             ) : null}
           </View>}
           <AppText muted style={{ fontSize: 12.5 }}>
-            Rents are monthly and exclude the deposit. Lowest rent in results:{' '}
+            Rents are monthly and exclude the deposit. Lowest rent shown:{' '}
             {rent(Math.min(...items.map((item) => item.minRent)))}.
           </AppText>
         </View>

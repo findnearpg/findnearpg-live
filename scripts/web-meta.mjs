@@ -18,8 +18,9 @@ if (!skyline) throw new Error('Owner sign-in image missing from the Expo web exp
 const palette = JSON.parse(await readFile(new URL('../apps/mobile/src/brand.json', import.meta.url), 'utf8'));
 const variables = Object.entries(palette).map(([key, color]) => '--' + key + ':' + color).join(';');
 const ownerStyles = '.op{' + variables + '}\n' + await readFile(new URL('../apps/mobile/src/owner/owner.css', import.meta.url), 'utf8');
-const footerStyles = '.renter-footer{' + variables + '}\n' +
-  await readFile(new URL('../apps/mobile/src/renter/footer.css', import.meta.url), 'utf8');
+const footerStyles = '.renter-footer,.zone-explorer{' + variables + '}\n' +
+  await readFile(new URL('../apps/mobile/src/renter/footer.css', import.meta.url), 'utf8') +
+  await readFile(new URL('../apps/mobile/src/renter/zones.css', import.meta.url), 'utf8');
 const storeStyles = '.mobile-apps,.portal-apps{' + variables + '}\n' +
   await readFile(new URL('../apps/mobile/src/store-links.css', import.meta.url), 'utf8');
 if (!html.includes('<title>FindNearPG</title>')) throw new Error('Check Expo HTML metadata');
@@ -42,7 +43,7 @@ for (const [role, title, color] of [
     role !== 'tenant' ? `<meta property="og:title" content="FindNearPG | ${title}">` : '',
     '<meta property="og:type" content="website">',
     '<style>body{margin:0}</style>',
-    `<style>:focus-visible{outline:2px solid ${palette.accent};outline-offset:2px}input,textarea{min-width:0} [role="button"]:hover,[role="link"]:hover{filter:brightness(.96)} @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}</style>`,
+    `<style>[role="button"]:not(:focus-visible){outline:none!important}:focus-visible{outline:2px solid ${palette.accent};outline-offset:2px}input,textarea{min-width:0} [role="button"]:hover,[role="link"]:hover{filter:brightness(.96)} @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}</style>`,
   ];
   await writeFile(role === 'tenant' ? file : new URL(role + '.html', file),
     html.replace('<title>FindNearPG</title>', metadata.join('\n    ')));

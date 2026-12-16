@@ -1,5 +1,7 @@
+import { ZoneExplorer } from './ZoneExplorer';
+import MapIcon from 'lucide-react-native/icons/map';
 import { useState } from 'react';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
 import Svg, { G, Polygon, Text as Label } from 'react-native-svg';
 import type { Zone } from '@findnearpg/shared';
 import { inr } from '../format';
@@ -49,6 +51,18 @@ function Grid({ zones, selected, layer, choose }: {
   );
 }
 
+export function ZoneToggle({ compact = false }: { compact?: boolean }) {
+  const { filters, setFilters } = useSearch();
+  const open = filters.map || !!filters.cell;
+  return (
+      <Button accessibilityLabel={open ? 'Close map and clear zone' : undefined}
+        label={open ? 'Close map' : compact ? 'Map' : 'Explore map'}
+        variant="secondary" size="small"
+        icon={<MapIcon size={17} color={colors.accent} />}
+        expanded={!!open} onPress={() => setFilters({ map: !open, cell: undefined, radius: undefined })} />
+  );
+}
+
 export function ZoneMap() {
   const { zones, filters, setFilters, loading, truncated, error } = useSearch();
   const [layer, setLayer] = useState<Layer>('count');
@@ -57,9 +71,9 @@ export function ZoneMap() {
   const open = filters.map || !!filters.cell;
   return (
     <View style={{ gap: space.sm }}>
-      <Button label={open ? 'Close map and clear zone' : 'Explore hexagon map'} variant="secondary"
-        expanded={!!open} onPress={() => setFilters({ map: !open, cell: undefined, radius: undefined })} />
-      {open && <Card style={{ gap: space.sm }}>
+      {Platform.OS !== 'web' && <ZoneToggle />}
+      {open && Platform.OS === 'web' && filters.city && zones.length > 0 && !error ?
+        <ZoneExplorer /> : open && <Card style={{ gap: space.sm }}>
         <AppText bold>{filters.city || 'Choose a city to see its zones'}</AppText>
         {filters.cell && <>
           <AppText>Search from the selected zone centre in a straight line</AppText>
@@ -71,7 +85,18 @@ export function ZoneMap() {
           </View>
         </>}
         {!!filters.city && (loading ? <AppText>Loading zones…</AppText> : error ? null : !zones.length ?
-          <AppText>No matching properties have map pins yet. Browse the list below or change filters.</AppText> :
+          <View style={{ gap: space.sm }}>
+            <AppText muted accessibilityLiveRegion="polite">No map pins for this search. Try a wider area or change your filters.</AppText>
+            <View style={row}>
+              {!!filters.area && <Button size="small" variant="secondary" label={'Show all areas in ' + filters.city}
+                onPress={() => setFilters({ area: '' })} />}
+              {Platform.OS === 'web' && <a target="_blank" rel="noopener noreferrer"
+                style={{ display: 'inline-flex', alignItems: 'center', minHeight: 44, color: colors.accent }}
+                href={'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent([filters.area, filters.city, 'India'].filter(Boolean).join(', '))}>
+                View area in Google Maps ↗
+              </a>}
+            </View>
+          </View> :
           <>
             <View style={row}>
               {(['count', 'rent', 'beds'] as const).map(key => <Chip key={key} label={layers[key]}

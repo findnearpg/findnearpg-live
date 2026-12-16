@@ -1,7 +1,7 @@
 import { SiteFooter } from './renter/SiteFooter';
 import { usePathname, useRouter } from 'expo-router';
 import { publicPages } from '@findnearpg/shared/src/web-portals.mjs';
-import type { ReactNode } from 'react';
+import type { ComponentRef, ReactNode, Ref } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -44,6 +44,8 @@ import { nativeRole, openOwnerSite, portal, portalHome, portalLabel, workspace }
 import { BrandMark } from './BrandMark';
 export { BrandMark } from './BrandMark';
 import { OwnerPage } from './owner/OwnerFrame';
+import Eye from 'lucide-react-native/icons/eye';
+import EyeOff from 'lucide-react-native/icons/eye-off';
 import Smartphone from 'lucide-react-native/icons/smartphone';
 
 type TextVariant = keyof typeof type | 'eyebrow' | 'label';
@@ -135,6 +137,7 @@ type ButtonProps = {
   iconOnly?: boolean;
   expanded?: boolean;
   label: string;
+  accessibilityLabel?: string;
   onPress: () => void;
   variant?: 'primary' | 'secondary' | 'ghost' | 'danger';
   size?: 'regular' | 'small';
@@ -150,6 +153,7 @@ export function Button({
   iconOnly,
   expanded,
   label,
+  accessibilityLabel = label,
   onPress,
   variant = 'primary',
   size = 'regular',
@@ -160,6 +164,7 @@ export function Button({
   testID,
 }: ButtonProps) {
   const [focused, setFocused] = useState(false);
+  const [hovered, setHovered] = useState(false);
   const isDisabled = disabled || loading;
   const palette =
     variant === 'primary'
@@ -174,12 +179,14 @@ export function Button({
     <Pressable
       testID={testID}
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={accessibilityLabel}
       accessibilityHint={accessibilityHint}
       aria-busy={loading}
       aria-expanded={expanded}
       accessibilityState={{ disabled: isDisabled, busy: loading, expanded }}
       disabled={isDisabled}
+      onHoverIn={() => setHovered(true)}
+      onHoverOut={() => setHovered(false)}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
       onPress={onPress}
@@ -190,7 +197,9 @@ export function Button({
         iconOnly ? { paddingHorizontal: 10, minWidth: 44 } : null,
         fullWidth ? { alignSelf: 'stretch' } : null,
         {
-          backgroundColor: pressed && variant === 'primary' ? colors.accentPressed : palette.bg,
+          backgroundColor: !isDisabled && (pressed || hovered)
+            ? variant === 'primary' ? colors.accentPressed : colors.surfaceAlt
+            : palette.bg,
           borderColor: palette.border,
           opacity: isDisabled ? 0.55 : 1,
           transform: pressed ? [{ scale: 0.995 }] : undefined,
@@ -423,13 +432,16 @@ export function Notice({
 }
 
 type FieldProps = TextInputProps & {
+  inputRef?: Ref<ComponentRef<typeof TextInput>>;
   label: string;
   hint?: string;
   error?: string | null;
   required?: boolean;
 };
 
-export function Field({ label, hint, error, required, style, ...inputProps }: FieldProps) {
+export function Field({ label, hint, error, required, style, inputRef, ...inputProps }: FieldProps) {
+  const [revealed, setRevealed] = useState(false);
+  const VisibilityIcon = revealed ? EyeOff : Eye;
   const [focused, setFocused] = useState(false);
   return (
     <View style={{ gap: 6 }}>
@@ -445,28 +457,49 @@ export function Field({ label, hint, error, required, style, ...inputProps }: Fi
         {required ? <Text style={{ color: colors.accent }}> *</Text> : null}
       </Text>
       {hint ? <Text style={{ fontSize: 12.5, color: colors.muted }}>{hint}</Text> : null}
-      <TextInput
-        {...inputProps}
-        accessibilityLabel={label}
-        aria-invalid={!!error}
-        placeholderTextColor={colors.muted}
-        onFocus={(event) => {
-          setFocused(true);
-          inputProps.onFocus?.(event);
-        }}
-        onBlur={(event) => {
-          setFocused(false);
-          inputProps.onBlur?.(event);
-        }}
-        style={[
-          styles.input,
-          style,
-          focused ? { borderColor: colors.accent } : null,
-          focusRing(focused),
-          error ? { borderColor: colors.danger } : null,
-          inputProps.multiline ? { minHeight: 96, textAlignVertical: 'top' } : null,
-        ]}
-      />
+      <View style={{ justifyContent: 'center' }}>
+        <TextInput
+          {...inputProps}
+          ref={inputRef}
+          secureTextEntry={inputProps.secureTextEntry && !revealed}
+          autoCapitalize={inputProps.secureTextEntry ? 'none' : inputProps.autoCapitalize}
+          autoCorrect={inputProps.secureTextEntry ? false : inputProps.autoCorrect}
+          spellCheck={inputProps.secureTextEntry ? false : inputProps.spellCheck}
+          accessibilityLabel={label}
+          aria-invalid={!!error}
+          placeholderTextColor={colors.muted}
+          onFocus={(event) => {
+            setFocused(true);
+            inputProps.onFocus?.(event);
+          }}
+          onBlur={(event) => {
+            setFocused(false);
+            inputProps.onBlur?.(event);
+          }}
+          style={[
+            styles.input,
+            style,
+            inputProps.secureTextEntry && { paddingRight: 54 },
+            focused ? { borderColor: colors.accent } : null,
+            focusRing(focused),
+            error ? { borderColor: colors.danger } : null,
+            inputProps.multiline ? { minHeight: 96, textAlignVertical: 'top' } : null,
+          ]}
+        />
+        {inputProps.secureTextEntry && (
+          <View style={{ position: 'absolute', right: 3 }}>
+            <Button
+              iconOnly
+              size="small"
+              variant="ghost"
+              label={(revealed ? 'Hide ' : 'Show ') + label.toLowerCase()}
+              disabled={inputProps.editable === false}
+              icon={<VisibilityIcon size={19} color={colors.muted} />}
+              onPress={() => setRevealed(value => !value)}
+            />
+          </View>
+        )}
+      </View>
       {error ? (
         <Text accessibilityRole="alert" style={{ fontSize: 13, color: colors.danger }}>
           {error}
@@ -569,7 +602,8 @@ export function Screen({
         { maxWidth, paddingHorizontal: width < 380 ? 14 : layout.gutter },
         renter && { paddingHorizontal: width < 360 ? 12 : space.md, paddingTop: renterTab ? 6 : 8, gap: 14 },
         portal === 'tenant' && { paddingBottom: space.xxxl },
-        bleed && { maxWidth: '100%', paddingHorizontal: 0, paddingTop: 0, gap: 0 },
+        path === '/auth/sign-in' && { maxWidth: 520, paddingTop: desktop ? 44 : space.md, gap: space.sm },
+        bleed && { backgroundColor: colors.surface, maxWidth: '100%', paddingHorizontal: 0, paddingTop: 0, gap: 0 },
       ]}
     >
       {(title || back) && !renterTab && !(workspace && path === portalHome) ? (
@@ -590,7 +624,7 @@ export function Screen({
               <ArrowLeft size={19} color={colors.heading} />
             </Pressable>
           ) : null}
-          {renter && path.startsWith('/auth/') ? <BrandMark compact /> : title ? (
+          {(renter || (portal === 'tenant' && !desktop)) && path.startsWith('/auth/') ? <BrandMark compact /> : title ? (
             <AppText variant="label" style={{ flexShrink: 1 }} numberOfLines={1}>
               {title}
             </AppText>
@@ -620,7 +654,7 @@ export function Screen({
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         {scroll ? (
           <ScrollView
-            contentContainerStyle={[styles.scrollContent, portal === 'tenant' && { paddingBottom: 0 }, renter && { paddingBottom: space.md }]}
+            contentContainerStyle={[styles.scrollContent, portal === 'admin' && path === '/auth/sign-in' && { justifyContent: 'center' }, portal === 'tenant' && { paddingBottom: 0 }, renter && { paddingBottom: space.md }]}
             keyboardDismissMode={nativeRole ? 'on-drag' : 'none'}
             refreshControl={nativeRole && onRefresh ? (
               <RefreshControl refreshing={refreshing} onRefresh={onRefresh}
@@ -709,6 +743,7 @@ function Header({ desktop }: { desktop: boolean }) {
                   key={path}
                   accessibilityRole="link"
                   accessibilityLabel={label}
+                  accessibilityState={{ selected: active }}
                   onPress={() => router.navigate(path)}
                   style={({ pressed }) => ({
                     minHeight: 76,
@@ -741,7 +776,7 @@ function Header({ desktop }: { desktop: boolean }) {
               style={{ minWidth: 44, minHeight: 44, flexDirection: 'row', alignItems: 'center',
                 justifyContent: 'center', gap: 5 }}>
               <Smartphone size={18} color={colors.heading} />
-              {width >= 380 && <AppText variant="small" bold>{width < 500 ? 'Apps' : 'Mobile apps'}</AppText>}
+              {width >= 380 && (!desktop || width > 1024) && <AppText variant="small" bold>{width < 500 ? 'Apps' : 'Mobile apps'}</AppText>}
             </Pressable>
           )}
           {portal === 'tenant' && <Pressable
@@ -754,10 +789,10 @@ function Header({ desktop }: { desktop: boolean }) {
           </Pressable>}
           {desktop && (
             <Button
-              variant="secondary"
+              variant={user ? 'secondary' : 'primary'}
               size="small"
               label={user ? 'Account' + (unread ? ' (' + unread + ')' : '') : 'Sign in'}
-              icon={<CircleUserRound size={18} color={colors.text} />}
+              icon={<CircleUserRound size={18} color={user ? colors.text : colors.onAccent} />}
               onPress={() => router.push(user ? '/account' : '/auth/sign-in')}
             />
           )}
@@ -855,7 +890,7 @@ export function EmptyState({
       <AppText variant="subtitle">{title}</AppText>
       <AppText muted>{body}</AppText>
       {actionLabel && onAction ? (
-        <View style={{ marginTop: space.sm }}>
+        <View style={{ alignSelf: 'flex-start', marginTop: space.sm }}>
           <Button label={actionLabel} onPress={onAction} variant="secondary" size="small" />
         </View>
       ) : null}
@@ -876,7 +911,7 @@ export function ErrorState({
     <View style={styles.stateBlock} accessibilityRole="alert">
       <AppText variant="subtitle">{title}</AppText>
       <AppText muted>{message}</AppText>
-      <View style={{ marginTop: space.sm }}>
+      <View style={{ alignSelf: 'flex-start', marginTop: space.sm }}>
         <Button label="Try again" onPress={onRetry} variant="secondary" size="small" />
       </View>
     </View>

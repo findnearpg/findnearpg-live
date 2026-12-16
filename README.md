@@ -4,20 +4,22 @@ FindNearPG is a mobile-first way to find and shortlist paying-guest (PG) rooms i
 
 The renter and owner apps share a Fastify API backed by Supabase Postgres. The API handles authentication, file access and booking requests. Only the server connects to Postgres. Administration is web-only.
 
-See [Android and iOS builds, testing and release preparation](docs/MOBILE_APPS.md) and [the three web portals](docs/WEB_PORTALS.md).
+See [Android and iOS setup](docs/MOBILE_APPS.md), [the three web portals](docs/WEB_PORTALS.md) and [map search and location privacy](docs/HEXAGON_DISCOVERY.md).
 
 Follow the [project engineering standards](AGENTS.md) for changes and verification. Keep browser tests on an isolated local database with separate uploads.
 
-See the [audit and implementation plan](docs/AUDIT.md), [delivery and test report](docs/DELIVERY.md) and [release runbook](docs/RELEASE.md).
+See the [audit](docs/AUDIT.md), [web and mobile checks](docs/PORTAL_AND_APP_CHECKS.md), [delivery report](docs/DELIVERY.md) and [release runbook](docs/RELEASE.md).
 
 ## Repository layout
 
 ```
 apps/mobile      Expo app (Android + iOS compatible, web export for previews)
 apps/api         Fastify API, SQL migrations, seed scripts, integration tests
+apps/edge        Cloudflare Worker for the API
+apps/site-edge   Cloudflare Worker for the web portals
 packages/shared  Zod contracts, labels and shared types
 scripts          serve-web.mjs: portal routing and same-origin /api proxy on each site
-PLAN.md          phased build plan and verification notes
+docs             Setup, verification, operations and release procedures
 ```
 
 ## Connect the API to Supabase

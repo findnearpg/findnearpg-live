@@ -107,7 +107,10 @@ export function SearchProvider({ children }: { children: ReactNode }) {
     setPageFailed(false);
     if (resultFilters.current !== filters) {
       setItems([]);
-      setZones([]);
+      // Zone totals exclude spatial filters. Keep the picker mounted during radius changes.
+      const previous = resultFilters.current;
+      if (!previous || queryFor({ ...previous, cell: undefined, radius: undefined }, 1) !==
+          queryFor({ ...filters, cell: undefined, radius: undefined }, 1)) setZones([]);
       setTruncated(false);
       setTotal(0);
       setHasMore(false);

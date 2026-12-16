@@ -1,3 +1,4 @@
+import { cellToLatLng, latLngToCell } from 'h3-js';
 import { copyFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -10,6 +11,10 @@ if (
   !['127.0.0.1', 'localhost', '[::1]'].includes(new URL(process.env.DATABASE_URL!).hostname)
 ) {
   throw new Error('Only seed demo accounts on an isolated loopback database');
+}
+const mapDemo = process.env.SEED_MAP_DEMO === '1';
+if (mapDemo && new URL(process.env.DATABASE_URL!).pathname !== '/findnearpg_map_qa') {
+  throw new Error('Map fixtures require the disposable findnearpg_map_qa database');
 }
 const client = await pool.connect();
 async function query<T extends import('pg').QueryResultRow = import('pg').QueryResultRow>(
@@ -80,6 +85,8 @@ type PropertySeed = {
   rooms: RoomSeed[];
 };
 
+// Synthetic zone centres for the opt-in map preview only.
+const demoPins = new Map<string, { lat: number; lng: number }>();
 const properties: PropertySeed[] = [
   {
     id: ids.sunrise,
@@ -295,6 +302,36 @@ const properties: PropertySeed[] = [
   },
 ];
 
+if (mapDemo) {
+  const zones = [
+    [ids.nest, 'HSR Layout', 12.910, 77.640, 9700, 'Cedar'],
+    [null, 'HSR Layout', 12.919, 77.650, 11500, 'Willow'],
+    [ids.sunrise, 'Koramangala', 12.927, 77.620, 12200, 'Mango'],
+    [ids.indiranagar, 'Indiranagar', 12.970, 77.640, 14500, 'Jasmine'],
+    [ids.ecity, 'Electronic City', 12.845, 77.660, 7200, 'Palm'],
+  ] as const;
+  for (const [index, [existing, area, latitude, longitude, baseRent, name]] of zones.entries()) {
+    const [lat, lng] = cellToLatLng(latLngToCell(latitude, longitude, 8));
+    if (existing) demoPins.set(existing, { lat, lng });
+    for (const [offset, style] of ['Court', 'House', 'Residency'].entries()) {
+      const id = randomUUID();
+      const rent = baseRent + offset * 600;
+      demoPins.set(id, { lat: lat + (offset - 1) * 0.0007, lng: lng + 0.0005 });
+      properties.push({
+        id, area, ownerId: ids.ownerArjun, status: 'approved',
+        title: name + ' ' + style + ', ' + area,
+        description: 'Sample PG for testing map zones, monthly rent and bed availability. This location is fictional.',
+        address: 'Demo block ' + (offset + 1) + ', ' + area,
+        gender: 'coed', food: 'both', amenities: ['WiFi', 'Geyser'],
+        photos: [offset === 0 ? 'studio' : offset === 1 ? 'double' : 'mid'],
+        rooms: [{ key: id, name: 'Twin sharing', sharing: 2, rent, deposit: rent * 2,
+          total: 10, available: 1 + index + offset }],
+      });
+    }
+  }
+}
+
+
 async function resetDemoData() {
   const fixtures = [ids.admin, ids.ownerPriya, ids.ownerArjun, ids.tenant];
   const emails = ['admin', 'priya', 'arjun', 'tenant'].map((name) => name + DEMO_DOMAIN);
@@ -414,16 +451,17 @@ async function seed() {
   const roomIds = new Map<string, string>();
 
   for (const property of properties) {
+    const pin = demoPins.get(property.id);
     await query(
       `insert into properties (id, owner_id, title, description, address, city, area, gender_policy,
-         food_policy, amenities, status, moderation_note, submitted_at, published_at, is_demo)
-       values ($1, $2, $3, $4, $5, 'Bengaluru', $6, $7, $8, $9, $10, $11, now(), $12, true)
+         food_policy, amenities, status, moderation_note, submitted_at, published_at, is_demo, pin, h3_cell)
+       values ($1, $2, $3, $4, $5, 'Bengaluru', $6, $7, $8, $9, $10, $11, now(), $12, true, $13, $14)
        on conflict (id) do update set
          owner_id = excluded.owner_id, title = excluded.title, description = excluded.description,
          address = excluded.address, area = excluded.area, gender_policy = excluded.gender_policy,
          food_policy = excluded.food_policy, amenities = excluded.amenities, status = excluded.status,
          moderation_note = excluded.moderation_note, published_at = excluded.published_at,
-         is_demo = true`,
+         is_demo = true, pin = excluded.pin, h3_cell = excluded.h3_cell`,
       [
         property.id,
         property.ownerId,
@@ -437,6 +475,8 @@ async function seed() {
         property.status,
         property.moderationNote ?? null,
         property.status === 'approved' ? new Date() : null,
+        pin ?? null,
+        pin ? latLngToCell(pin.lat, pin.lng, 8) : null,
       ],
     );
 
@@ -570,7 +610,8 @@ async function seed() {
        sort_order = excluded.sort_order`,
   );
 
-  console.log('seeded local demo data: 7 listings (4 approved, 2 pending, 1 rejected), 4 accounts');
+  const approved = properties.filter(property => property.status === 'approved').length;
+  console.log(`Seeded local demo data: ${properties.length} listings (${approved} approved), 4 accounts`);
 }
 
 try {

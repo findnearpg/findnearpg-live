@@ -7,8 +7,9 @@ import { Keyboard, Modal, Pressable, ScrollView, StyleSheet, TextInput, View } f
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AMENITIES, FOOD_LABELS, FOOD_POLICIES, BUDGET_PRESETS, GENDER_LABELS, GENDER_POLICIES, SORT_OPTIONS, type ListingSummary } from '@findnearpg/shared';
 import { inr } from '../format';
-import { useReducedMotion } from '../hooks';
-import { ArrowRight, BedDouble, Users, Star, ChevronRight, MapPin, Search, SlidersHorizontal, Wallet, X } from '../icons';
+import { useLayoutWidth, useReducedMotion } from '../hooks';
+import { RoomArt } from './RoomArt';
+import { ArrowRight, ChevronRight, MapPin, Search, SlidersHorizontal, Wallet, X } from '../icons';
 import { ListingGrid } from '../ListingCard';
 import { DEFAULT_FILTERS, SORT_LABELS, useSearch, type SearchFilters } from '../search-state';
 import { colors, fonts, radii, space } from '../theme';
@@ -57,20 +58,29 @@ export function RoomFilters({ filters, patch }: {
 }
 
 const shortcuts = [
-  { label: 'Single room', Icon: BedDouble, tint: colors.accentSoft, ink: colors.accent, values: { sharing: 1 } },
-  { label: '2-sharing', Icon: Users, tint: colors.infoSoft, ink: colors.info, values: { sharing: 2 } },
-  { label: 'Open beds', Icon: MapPin, tint: colors.successSoft, ink: colors.secondary, values: { available: true } },
-  { label: 'Top rated', Icon: Star, tint: colors.warningSoft, ink: colors.warning, values: { sort: 'rating' } },
+  { label: 'Single room', art: 'single', tint: colors.accentSoft, ink: colors.accent, values: { sharing: 1 } },
+  { label: '2-sharing', art: 'twin', tint: colors.infoSoft, ink: colors.info, values: { sharing: 2 } },
+  { label: 'Open beds', art: 'available', tint: colors.successSoft, ink: colors.secondary, values: { available: true } },
+  { label: 'Top rated', art: 'rating', tint: colors.warningSoft, ink: colors.warning, values: { sort: 'rating' } },
 ] as const;
 
 export function RoomShortcuts({ browse }: { browse: (values: Partial<SearchFilters>) => void }) {
+  const { width } = useLayoutWidth();
+  const compact = width < 600 || (width >= 740 && width < 880);
+  const artWidth = width < 370 ? 40 : compact ? 52 : width < 980 ? 64 : 86;
   return (
-    <View style={styles.wrap}>
-      {shortcuts.map(({ label, Icon, tint, ink, values }) => (
-        <Pressable key={label} accessibilityRole="button" onPress={() => browse(values)}
-          style={({ pressed }) => [styles.shortcut, { backgroundColor: tint, opacity: pressed ? 0.7 : 1 }]}>
-          <Icon size={23} color={ink} />
-          <AppText bold variant="caption" style={{ color: ink, textAlign: 'center' }}>{label}</AppText>
+    <View style={[styles.wrap, { gap: compact ? 10 : 16 }]}>
+      {shortcuts.map(({ label, art, tint, ink, values }) => (
+        <Pressable key={label} accessibilityRole="button" accessibilityLabel={label} onPress={() => browse(values)}
+          style={({ pressed }) => [styles.shortcut, {
+            flexBasis: width < 740 ? '45%' : '21%', padding: width < 360 ? 9 : compact ? 12 : 18,
+            backgroundColor: tint, borderColor: pressed ? ink : 'transparent',
+          }]}>
+          <View style={{ flex: 1, gap: compact ? 6 : 10 }}>
+            <AppText bold variant={compact ? 'caption' : 'body'} style={{ color: ink }}>{label}</AppText>
+            <ArrowRight size={compact ? 16 : 19} color={ink} />
+          </View>
+          <RoomArt kind={art} ink={ink} width={artWidth} />
         </Pressable>
       ))}
     </View>
@@ -272,8 +282,7 @@ export function MobileHome({ city, area, featured, cities, loading, error, reloa
 
 const styles = StyleSheet.create({
   hero: { backgroundColor: colors.sand, padding: 12, paddingTop: 16, borderRadius: radii.lg, gap: 8 },
-  shortcut: { flexGrow: 1, flexBasis: '21%', minWidth: 70, alignItems: 'center',
-    justifyContent: 'center', paddingVertical: 13, paddingHorizontal: 4, gap: 7, borderRadius: radii.md },
+  shortcut: { flexGrow: 1, flexDirection: 'row', alignItems: 'center', gap: 3, borderWidth: 1, borderRadius: radii.lg },
   inline: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   heading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   headingText: { flexShrink: 1, fontSize: 20, lineHeight: 26 },

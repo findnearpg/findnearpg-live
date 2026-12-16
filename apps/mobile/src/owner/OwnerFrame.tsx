@@ -68,7 +68,7 @@ export function OwnerFrame({ children }: { children: ReactNode }) {
   );
   if (!user || auth) return (
     <div className="op op-guest">
-      <aside><div><small>OWNER PORTAL</small><h2>Manage your PG in one place.</h2>
+      <aside><div><small>For property owners</small><h2>Manage your PG <span>in one place.</span></h2>
         <p>Keep rooms up to date, respond to visit requests and see what renters say.</p></div>
       </aside>
       <main><div className="op-welcome">{logo}<span>Owner Portal</span></div>{children}</main>

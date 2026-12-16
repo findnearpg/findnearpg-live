@@ -123,8 +123,8 @@ function LocationSheet({ cities, close, onSelect }: Props & { close: () => void 
     <View style={web ? { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.overlay,
       padding: 12 } : { flex: 1 }}>
       {web && <div aria-hidden="true" onClick={close} style={{ position: 'absolute', inset: 0 }} />}
-      <SafeAreaView style={[{ flex: 1, backgroundColor: colors.surface }, web && { width: '100%', maxWidth: 536, maxHeight: 680, borderRadius: 16, overflow: 'hidden' }]}>
-        <ScrollView key={page} keyboardShouldPersistTaps="handled" contentContainerStyle={{
+      <SafeAreaView style={[{ backgroundColor: colors.surface }, web ? { width: '100%', maxWidth: 536, flexShrink: 1, maxHeight: '94%', borderRadius: 16, overflow: 'hidden' } : { flex: 1 }]}>
+        <ScrollView style={web ? { flexGrow: 0 } : undefined} key={page} keyboardShouldPersistTaps="handled" contentContainerStyle={{
           width: '100%', maxWidth: 600, alignSelf: 'center', padding: space.md, gap: 12,
         }}>
           <View style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -135,7 +135,7 @@ function LocationSheet({ cities, close, onSelect }: Props & { close: () => void 
             </Pressable>
           </View>
           <Field autoFocus={web && page === 1} label="City or locality" placeholder="Search locations" value={text} maxLength={80}
-            autoCorrect={false} onChangeText={value => {
+            autoComplete="off" autoCorrect={false} onChangeText={value => {
               gps.current?.abort();
               gps.current = null;
               setLocating(false);
@@ -164,7 +164,15 @@ function LocationSheet({ cities, close, onSelect }: Props & { close: () => void 
             <AppText muted>Could not load localities. You can still choose a city.</AppText>
             <Button label="Retry" variant="secondary" onPress={() => setRetry(value => value + 1)} />
           </> : !results ? <AppText accessibilityLiveRegion="polite">Finding localities…</AppText>
-            : !results.items.length ? <AppText muted>No matching localities. Try another city or area.</AppText>
+            : !results.items.length ? <View style={{ gap: space.sm }}>
+              <AppText muted accessibilityLiveRegion="polite">
+                {query ? 'No matching localities for “' + query + '”. Check the spelling or browse a wider area.' : 'No localities have listings yet.'}
+              </AppText>
+              {!!query && !!filters.city && !options.some(option => option.city === filters.city) &&
+                <Button label={'Browse all of ' + filters.city} onPress={() => select({ city: filters.city, area: '' })} />}
+              {!!query && <Button variant="secondary" label="Search this area across cities"
+                onPress={() => select({ city: '', area: query })} />}
+            </View>
             : results.items.map(item => <Pressable key={label(item)} accessibilityRole="button"
               onPress={() => select(item)} style={{ flexDirection: 'row', alignItems: 'center', gap: 12,
                 minHeight: 54, borderBottomWidth: 1, borderColor: colors.border }}>

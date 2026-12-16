@@ -1,0 +1,62 @@
+.zone-explorer {
+  font: 14px/1.45 Inter_400Regular,sans-serif;
+  color: var(--text); background: white; border: 1px solid var(--border);
+  border-radius: 18px; padding: 0 20px; container-type: inline-size;
+}
+.zone-explorer * { box-sizing:border-box }
+.zone-explorer button {
+  cursor:pointer; border:0; color:inherit; background:transparent; min-height:44px;
+  font: 14px Inter_500Medium,sans-serif; border-radius:10px; padding:0 14px;
+}
+.zone-explorer button:hover,.zone-explorer button[data-hover=true] { background:var(--surfaceAlt) }
+.zone-explorer button[aria-pressed=true] { background:var(--accentSoft); color:var(--accentPressed) }
+.zone-explorer :is(b,strong) { font-family:Inter_600SemiBold,sans-serif; font-weight:400 }
+.ze-head,.ze-head>div,.ze-foot,.ze-foot>div { display:flex; gap:12px; align-items:center; flex-wrap:wrap }
+.ze-head { justify-content:space-between; padding:16px 0 }
+.ze-head strong { font:20px Inter_700Bold,sans-serif; letter-spacing:-.5px }
+.ze-head span,.ze-foot span,.zone-explorer p { color:var(--muted); font-size:13px }
+.ze-head .ze-tabs { background:var(--surfaceAlt); border-radius:12px; padding:3px; gap:0 }
+.ze-tabs button[aria-pressed=true] { background:white; box-shadow:0 1px 4px #203a3024; color:var(--secondary) }
+.ze-body { display:grid; grid-template-columns:minmax(0,1.95fr) minmax(320px,1fr); gap:20px }
+.ze-map {
+  position:relative; min-height:310px; border-radius:14px;
+  background:radial-gradient(#aec7bc80 .85px,transparent 1px) 0 0/16px 16px,linear-gradient(125deg,#e6f1ed,#f5f8f3);
+  color:var(--secondary);
+}
+.ze-map svg { position:absolute; inset:0; width:100%; height:100% }
+.ze-map small { position:absolute; left:12px; bottom:6px; font:12px Inter_600SemiBold,sans-serif }
+.ze-map i { position:absolute; transform:translate(-50%,-50%); width:14px; height:14px; background:var(--secondary); border:2px solid white; border-radius:50%; box-shadow:0 0 0 5px #155b4d18 }
+.ze-map [data-active=true] i { background:var(--accent); box-shadow:0 0 0 7px #bc43212b; z-index:1 }
+.ze-map button {
+  position:absolute; width:29%; transform:translateY(-50%); background:white; padding:9px 8px;
+  box-shadow:0 2px 8px #203a301a; display:flex; flex-direction:column; align-items:center; gap:4px;
+}
+.ze-map span { max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.ze-map b { font-size:13px }
+.ze-map button[aria-pressed=true] { background:var(--accent); color:white }
+.ze-list { max-height:310px; overflow:auto; padding:4px }
+.ze-list button { display:flex; align-items:center; text-align:left; gap:12px; width:100%; min-height:60px; overflow-wrap:anywhere }
+.ze-list span { background:var(--surfaceAlt); color:var(--secondary); border-radius:50%; flex:none; width:30px; line-height:30px; text-align:center }
+.ze-list b { margin-left:auto; white-space:nowrap; color:var(--secondary) }
+.ze-list [aria-pressed=true] span { background:var(--accent); color:white }
+.ze-list [aria-pressed=true] b { color:inherit }
+.ze-foot { padding:12px 0; min-height:68px }
+.ze-foot>div { gap:2px }
+.ze-foot>button { margin-left:auto; color:var(--accentPressed) }
+.zone-explorer p { margin:0 0 12px }
+@container (max-width:820px) {
+  .ze-body { grid-template-columns:100%; gap:8px }
+  .ze-list { max-height:236px }
+  .ze-list button { min-height:46px }
+}
+@media(max-width:600px) { .zone-explorer { padding:0 10px } }
+@container (max-width:480px) {
+  .ze-head .ze-tabs { width:100%; flex-wrap:nowrap }
+  .ze-tabs button { flex:auto; font-size:13px; padding:0 4px }
+  .ze-map button { font-size:12px; padding:8px 3px; width:32%; margin-left:-1.5% }
+  .ze-map span { white-space:normal; overflow-wrap:anywhere; max-height:30px }
+  .ze-list button { padding:0 6px; gap:8px; font-size:13px }
+  .ze-foot>div { order:3; width:100% }
+  .ze-foot button { padding:0 6px; font-size:13px }
+  .ze-foot { gap:2px }
+}
