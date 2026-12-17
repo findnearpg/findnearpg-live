@@ -1,6 +1,6 @@
 import { exports } from "cloudflare:workers";
 import { expect, it } from "vite-plus/test";
-import { resolveSmtpUrl } from "../src/smtp-url.js";
+import { resolveMailSettings } from "../../api/src/mail-settings.js";
 import { databaseGate } from "../src/database-gate.js";
 
 it("keeps concurrent database verification request-scoped and caches only completed success", async () => {
@@ -31,19 +31,25 @@ it("fails closed until the required database and auth secrets are configured", a
 	expect(await write.text()).toContain("check its status");
 });
 
-it("builds a TLS Google SMTP URL from the account secrets", () => {
+it("uses implicit TLS for Google SMTP and preserves explicit transport URLs", () => {
 	const emailUser = "findnearpg.test+mailer@gmail.com";
 	const emailPassword = "dummy:@/#%password";
-	const connection = new URL(resolveSmtpUrl({ emailUser, emailPassword })!);
+	const mailFrom = "Previous sender <old@example.test>";
+	const gmail = resolveMailSettings({ emailUser, emailPassword, mailFrom });
+	const connection = new URL(gmail.smtpUrl);
 
-	expect(connection.protocol).toBe("smtp:");
+	expect(gmail.mailFrom).toBe(`FindNearPG <${emailUser}>`);
+	expect(connection.protocol).toBe("smtps:");
 	expect(connection.hostname).toBe("smtp.gmail.com");
-	expect(connection.port).toBe("587");
+	expect(connection.port).toBe("465");
 	expect(decodeURIComponent(connection.username)).toBe(emailUser);
 	expect(decodeURIComponent(connection.password)).toBe(emailPassword);
+	const smtpUrl = "smtp://mail.example.org:587";
+	expect(resolveMailSettings({ smtpUrl, emailUser, emailPassword, mailFrom }))
+		.toEqual({ smtpUrl, mailFrom });
 });
 
 it("rejects a partial Google SMTP credential pair without including secret values", () => {
-	expect(() => resolveSmtpUrl({ emailUser: "findnearpg.test@gmail.com" }))
+	expect(() => resolveMailSettings({ emailUser: "findnearpg.test@gmail.com" }))
 		.toThrow("Google SMTP requires both EMAIL_USER and EMAIL_PASSWORD.");
 });

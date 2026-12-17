@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { assertSeparateDatabaseLogins, databaseConfig } from './database-config.js';
+import { resolveMailSettings } from './mail-settings.js';
 
 const cloudflareWorker = process.env.FINDNEARPG_WORKER === '1';
 const repoRoot = cloudflareWorker ? '/' : path.resolve(import.meta.dirname, '../../..');
@@ -66,6 +67,8 @@ export const config = {
   ),
   runtimeDatabaseExplicit: cloudflareWorker || Boolean(process.env.APP_DATABASE_URL),
   authSecret: required('AUTH_SECRET'),
+  googleClientId: process.env.GOOGLE_CLIENT_ID?.trim() ?? '',
+  googleClientSecret: process.env.GOOGLE_CLIENT_SECRET?.trim() ?? '',
   port: Number(process.env.API_PORT ?? 4000),
   publicApiUrl: process.env.PUBLIC_API_URL ?? (cloudflareWorker ? '' : `http://localhost:${process.env.API_PORT ?? 4000}`),
   uploadDir: cloudflareWorker ? '/findnearpg/r2' : uploadDir,
@@ -73,8 +76,13 @@ export const config = {
     .split(',')
     .map((origin) => origin.trim())
     .filter(Boolean),
-  mailFrom: process.env.MAIL_FROM?.trim() || (cloudflareWorker ? '' : 'FindNearPG <no-reply@findnearpg.example>'),
-  smtpUrl: process.env.SMTP_URL ?? '',
+  ...resolveMailSettings({
+    smtpUrl: process.env.SMTP_URL,
+    // A developer may prefill the Gmail address and leave delivery off.
+    emailUser: appEnv === 'local' && !process.env.EMAIL_PASSWORD?.trim() ? undefined : process.env.EMAIL_USER,
+    emailPassword: process.env.EMAIL_PASSWORD,
+    mailFrom: process.env.MAIL_FROM || (cloudflareWorker ? '' : 'FindNearPG <no-reply@findnearpg.example>'),
+  }),
   sessionDays: 30,
   otpTtlMinutes: 10,
 };
@@ -107,7 +115,7 @@ if (appEnv !== 'local') {
     (!smtpReady && (!cloudflareWorker || Boolean(config.smtpUrl))) ||
     ((!cloudflareWorker || smtpReady) && !realMailFrom)
   ) {
-    throw new Error('Set a valid SMTP_URL and real MAIL_FROM outside local development');
+    throw new Error('Set Gmail credentials or a valid SMTP_URL and real MAIL_FROM outside local development');
   }
   if ((!config.corsOrigins.length && !cloudflareWorker) || !config.corsOrigins.every(isHttpsOrigin)) {
     throw new Error('Set exact HTTPS origins in CORS_ORIGINS');

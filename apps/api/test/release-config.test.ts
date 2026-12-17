@@ -52,6 +52,39 @@ describe('release configuration', () => {
     }
   });
 
+  it('uses the authenticated Gmail sender and accepts a grouped App Password', async () => {
+    vi.stubEnv('SMTP_URL', '');
+    vi.stubEnv('EMAIL_USER', ' sender+qa@example.test ');
+    vi.stubEnv('EMAIL_PASSWORD', ' abcd efgh ijkl mnop ');
+    const { config } = await import('../src/config.js');
+    expect(config.mailFrom).toBe('FindNearPG <sender+qa@example.test>');
+    const url = new URL(config.smtpUrl);
+    expect(url.protocol).toBe('smtps:');
+    expect(url.host).toBe('smtp.gmail.com:465');
+    expect(decodeURIComponent(url.username)).toBe('sender+qa@example.test');
+    expect(decodeURIComponent(url.password)).toBe('abcdefghijklmnop');
+  });
+
+  it('rejects a malformed Google sender without echoing any credentials', async () => {
+    vi.stubEnv('SMTP_URL', '');
+    vi.stubEnv('EMAIL_USER', 'broken@example.test\r\nBcc: another@example.test');
+    vi.stubEnv('EMAIL_PASSWORD', 'test-only');
+    await expect(import('../src/config.js')).rejects.toThrow(/^Set EMAIL_USER to a valid Google email address\.$/);
+  });
+
+  it.each(['local', 'staging', 'production'])('handles an address without an App Password in %s', async environment => {
+    vi.stubEnv('APP_ENV', environment);
+    vi.stubEnv('SMTP_URL', '');
+    vi.stubEnv('EMAIL_USER', 'sender@example.test');
+    vi.stubEnv('EMAIL_PASSWORD', '');
+    if (environment === 'local') {
+      const { config } = await import('../src/config.js');
+      expect(config.smtpUrl).toBe('');
+    } else {
+      await expect(import('../src/config.js')).rejects.toThrow('Google SMTP requires both EMAIL_USER and EMAIL_PASSWORD.');
+    }
+  });
+
   it('allows explicit HTTPS origins and server-only mail settings', async () => {
     const { config } = await import('../src/config.js');
     expect(config.isProduction).toBe(true);

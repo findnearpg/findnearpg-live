@@ -153,6 +153,7 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
 // Typed endpoint helpers
 // ---------------------------------------------------------------------------
 export type SessionPayload = { token: string; expiresAt: string; user: AuthUser };
+export type GoogleStart = { url: string; verifier: string; state: string };
 export type OtpSent = {
   ok: boolean;
   message: string;
@@ -256,6 +257,10 @@ export const endpoints = {
     api<{ listing: ListingDetail }>(`/listings/${encodeURIComponent(id)}`, { signal, token }),
   signIn: (email: string, password: string) =>
     api<SessionPayload>('/auth/signin', { method: 'POST', body: { email, password } }),
+  googleStatus: (signal: AbortSignal) => api<{ enabled: boolean }>('/auth/google', { signal }),
+  googleStart: (signal: AbortSignal) => api<GoogleStart>('/auth/google/start', { method: 'POST', signal }),
+  googleFinish: (body: { verifier: string; state: string; code: string }, signal: AbortSignal) =>
+    api<SessionPayload>('/auth/google/finish', { method: 'POST', body, signal }),
   signUp: (input: { email: string; fullName: string; password: string; role: 'tenant' | 'owner' }) =>
     api<{ ok: boolean; email: string; next: string }>('/auth/signup', { method: 'POST', body: input }),
   requestOtp: (email: string, purpose: 'signup_verify' | 'password_reset') =>

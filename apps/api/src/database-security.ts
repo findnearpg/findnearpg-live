@@ -21,7 +21,7 @@ const migrations = [
   '001_schema.sql', '002_policies.sql', '003_functions.sql', '004_plans.sql',
   '005_owner_counterparty.sql', '006_moderation_and_privileges.sql', '007_support_cooldown.sql',
   '008_privilege_deletion_and_indexes.sql', '009_runtime_role.sql', '010_shared_rate_limits.sql',
-  '011_deletion_job_user_index.sql', '012_discovery.sql', '013_admin_actions.sql',
+  '011_deletion_job_user_index.sql', '012_discovery.sql', '013_admin_actions.sql', '014_google_signin.sql',
 ];
 
 const actions: Record<string, string> = {

@@ -3,6 +3,15 @@ import { handleSiteRequest } from "../src/index.js";
 
 const domain = "rajesh-tv-163ff7a3.workers.dev";
 
+it("keeps OAuth callbacks out of referrers, caches and public HTML", async () => {
+	const { bindings } = env("owner");
+	const response = await handleSiteRequest(new Request("https://owner." + domain + "/auth/sign-in?state=test&code=private-code"), bindings);
+	expect(response.status).toBe(200);
+	expect(response.headers.get("cache-control")).toBe("no-store");
+	expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+	expect(await response.text()).not.toContain("private-code");
+});
+
 it("negotiates precompressed hashed JS and falls back safely when the variant is missing", async () => {
 	const { bindings } = env();
 	const path = "/_expo/static/js/web/entry-" + "a".repeat(32) + ".js";

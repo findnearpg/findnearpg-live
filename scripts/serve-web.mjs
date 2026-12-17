@@ -102,7 +102,12 @@ function buildWeb() {
     'TEST_DATABASE_URL',
     'TEST_APP_DATABASE_URL',
     'AUTH_SECRET',
+    'GOOGLE_CLIENT_ID',
+    'GOOGLE_CLIENT_SECRET',
     'SMTP_URL',
+    'EMAIL_USER',
+    'EMAIL_PASSWORD',
+    'MAIL_FROM',
     'EXPO_ACCESS_TOKEN',
     'PUSH_DEVICE_DIR',
   ]) {
@@ -220,7 +225,7 @@ function sendText(req, res, status, type, body) {
   res.writeHead(status, {
     'Content-Type': type + '; charset=utf-8',
     'Content-Length': Buffer.byteLength(body),
-    'Cache-Control': 'no-cache',
+    'Cache-Control': res.getHeader('Cache-Control') ?? 'no-cache',
   });
   res.end(req.method === 'HEAD' ? undefined : body);
 }
@@ -266,6 +271,10 @@ async function handleStatic(req, res, site) {
     return;
   }
   const route = decoded.replace(/\/+$/, '') || '/';
+  if (route.startsWith('/auth/')) {
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Cache-Control', 'no-store');
+  }
   const resource = discovery(route, site, production);
   if (resource) return sendText(req, res, resource.status, resource.type, resource.body);
   if (!production || role !== 'tenant' || !publicPages.has(route) || (route === '/search' && !!url.search)) {

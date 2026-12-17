@@ -1,7 +1,7 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { View } from 'react-native';
-import { endpoints, errorMessage, retryAfterSeconds } from '../../src/api';
+import { ApiError, endpoints, errorMessage, retryAfterSeconds } from '../../src/api';
 import { returnPath, useAuth } from '../../src/auth';
 import { codeFailure, useCooldown, useQuery } from '../../src/hooks';
 import { space } from '../../src/theme';
@@ -10,7 +10,7 @@ import { AppText, BrandMark, Button, Card, Chip, Field, Notice, Screen } from '.
 
 export default function VerifyScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ email?: string; next?: string; role?: string }>();
+  const params = useLocalSearchParams<{ email?: string; next?: string; delivery?: string }>();
   const email = typeof params.email === 'string' ? params.email : '';
   const next = returnPath(params.next);
   const { verify } = useAuth();
@@ -18,10 +18,16 @@ export default function VerifyScreen() {
   const [code, setCode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [resent, setResent] = useState<string | null>(null);
+  const [resending, setResending] = useState(false);
+  const [delivery, setDelivery] = useState<'unconfirmed' | 'resent' | null>(
+    params.delivery === 'unconfirmed' ? 'unconfirmed' : null,
+  );
   const [outboxMessage, setOutboxMessage] = useState<string | null>(null);
   const [codeIssue, setCodeIssue] = useState<'expired' | 'wrong_code' | null>(null);
-  const cooldown = useCooldown();
+  const { seconds, start } = useCooldown();
+  useEffect(() => {
+    if (params.delivery === 'unconfirmed') start(30);
+  }, [params.delivery, start]);
 
   const outbox = useQuery(
     (signal) =>
@@ -34,6 +40,7 @@ export default function VerifyScreen() {
   const latestCode = outbox.data?.items?.flatMap((item) => item.body.match(/\b\d{6}\b/g) ?? []).at(0);
 
   const submit = async () => {
+    if (busy || resending) return;
     setError(null);
     setCodeIssue(null);
     if (!/^\d{6}$/.test(code.trim())) {
@@ -56,28 +63,34 @@ export default function VerifyScreen() {
   };
 
   const resend = async () => {
+    if (busy || resending || seconds > 0) return;
+    setResending(true);
+    setDelivery(null);
     setError(null);
-    setResent(null);
     setCodeIssue(null);
     try {
       const result = await endpoints.requestOtp(email, 'signup_verify');
-      cooldown.start(result.resendAfterSeconds ?? 30);
-      setResent(`New code sent to ${email}. The previous one no longer works.`);
+      start(result.resendAfterSeconds ?? 30);
+      setCode('');
+      setDelivery('resent');
       outbox.reload();
     } catch (caught) {
-      const wait = retryAfterSeconds(caught, 0);
-      if (wait > 0) {
-        cooldown.start(wait);
-        setResent(null);
-        setError(`A code went out a moment ago. You can send another in ${wait}s.`);
+      if (caught instanceof ApiError && caught.code === 'mail_unconfirmed') {
+        start(retryAfterSeconds(caught));
+        setCode('');
+        setDelivery('unconfirmed');
       } else {
+        const wait = retryAfterSeconds(caught, 0);
+        if (wait > 0) start(wait);
         setError(errorMessage(caught));
       }
+    } finally {
+      setResending(false);
     }
   };
 
   const resendLabel =
-    cooldown.seconds > 0 ? `Send a new code in ${cooldown.seconds}s` : 'Send a new code';
+    seconds > 0 ? `Send a new code in ${seconds}s` : 'Send a new code';
 
   return (
     <Screen title="Confirm email" back testID="verify-screen">
@@ -87,11 +100,16 @@ export default function VerifyScreen() {
           Check your email.
         </AppText>
         <AppText muted>
-          We sent a 6-digit code to {email || 'your email'}. The code is valid for ten minutes.
+          Enter the latest 6-digit code for {email || 'your email'}. Codes expire after ten minutes.
         </AppText>
       </View>
 
       <Card style={{ gap: space.md, padding: space.lg }}>
+        {delivery === 'unconfirmed' && (
+          <Notice tone="warning" title="We couldn’t confirm email delivery">
+            Check your inbox and spam folder. If no code arrives, select “Send a new code”.
+          </Notice>
+        )}
         <Field
           label="6-digit code"
           value={code}
@@ -105,7 +123,9 @@ export default function VerifyScreen() {
           error={error}
           required
         />
-        {resent ? <Notice tone="success">{resent}</Notice> : null}
+        {delivery === 'resent' && (
+          <Notice tone="success">New code sent to {email}. The previous one no longer works.</Notice>
+        )}
         {codeIssue === 'expired' ? (
           <Notice tone="warning" title="That code expired">
             Codes last ten minutes. Send a new one and enter it below.
@@ -116,12 +136,13 @@ export default function VerifyScreen() {
             Check the email, or send a new code. Five wrong tries lock the code.
           </Notice>
         ) : null}
-        <Button label={busy ? 'Confirming…' : 'Confirm email'} onPress={submit} loading={busy} />
+        <Button label={busy ? 'Confirming…' : 'Confirm email'} onPress={submit} loading={busy} disabled={resending} />
         <Button
-          label={resendLabel}
+          label={resending ? 'Sending…' : resendLabel}
           variant="secondary"
           onPress={resend}
-          disabled={cooldown.seconds > 0}
+          loading={resending}
+          disabled={busy || seconds > 0}
         />
         <Button
           label="Use a different email"

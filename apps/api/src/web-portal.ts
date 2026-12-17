@@ -6,6 +6,11 @@ import { forbidden } from './errors.js';
 
 const sites = webPortals(config.appEnv === 'local', Number(process.env.PORT ?? 3000), process.env.WEB_DOMAIN);
 
+export function portalOrigin(request: FastifyRequest) {
+  if (request.nativeApp) return [...sites.values()].find(site => site.role === request.portal)?.origin;
+  return sites.get(request.headers.host?.toLowerCase() ?? '')?.origin;
+}
+
 declare module 'fastify' {
   interface FastifyRequest {
     portal: UserRole | null;

@@ -22,6 +22,7 @@ import {
   verifyPassword,
 } from '../auth.js';
 import { config } from '../config.js';
+import { finishGoogle, googleEnabled, googleFinishSchema, nativeGoogleReturn, startGoogle } from '../google-auth.js';
 import type { PoolClient } from 'pg';
 import { pool, adminQuery, withUser } from '../db.js';
 import { ApiError, badRequest, conflict, forbidden, notFound, tooMany, unauthorized } from '../errors.js';
@@ -53,6 +54,55 @@ async function withAccount<T>(email: string, run: (client: PoolClient) => Promis
   } finally {
     client.release();
   }
+}
+
+async function createOwnerDraft(client: PoolClient, userId: string, fullName: string) {
+  await client.query(
+    `insert into owner_profiles (user_id, business_name, contact_phone, city, area)
+     values ($1, $2, '', 'Bengaluru', '') on conflict (user_id) do nothing`,
+    [userId, `${fullName}'s PG`],
+  );
+}
+
+async function googleAccount(client: PoolClient, identity: Awaited<ReturnType<typeof finishGoogle>>) {
+  const { email, fullName, role, sub } = identity;
+  const { rows } = await client.query<{
+    id: string; role: AuthUser['role']; email: string; google_subject: string | null; email_verified_at: Date | null;
+  }>(
+    `select id, role, lower(email) as email, google_subject, email_verified_at from app_users
+     where lower(email) = lower($1) or google_subject = $2 order by id for update`,
+    [email, sub],
+  );
+  const account = rows[0];
+  if (rows.length > 1 || (account && (account.email !== email || account.role !== role ||
+      (account.google_subject !== null && account.google_subject !== sub)))) {
+    throw forbidden('Use the original sign-in method and portal for this account.');
+  }
+  if (account?.google_subject === sub) return account.id;
+  if (account?.email_verified_at) {
+    await client.query('update app_users set google_subject = $2 where id = $1', [account.id, sub]);
+    return account.id;
+  }
+  // Never activate a password or outstanding recovery code from an unverified
+  // signup. That attempt could have been initiated by someone else.
+  const { rows: [user] } = await client.query<{ id: string }>(
+    `insert into app_users (email, full_name, role, google_subject, email_verified_at)
+     values ($1, $2, $3, $4, now()) on conflict (lower(email)) do update
+     set full_name = excluded.full_name, password_hash = null, google_subject = excluded.google_subject,
+         email_verified_at = now()
+     where app_users.email_verified_at is null and app_users.role = excluded.role returning id`,
+    [email, fullName, role, sub],
+  );
+  if (!user) throw conflict('This account changed. Please sign in again.');
+  await client.query('update email_tokens set consumed_at = now() where lower(email) = lower($1) and consumed_at is null', [email]);
+  if (role === 'owner') {
+    if (account) {
+      await client.query("update owner_profiles set business_name = $2 where user_id = $1 and verification_status = 'draft'",
+        [user.id, `${fullName}'s PG`]);
+    }
+    await createOwnerDraft(client, user.id, fullName);
+  }
+  return user.id;
 }
 
 async function issueOtp(client: PoolClient, email: string, purpose: Purpose) {
@@ -212,6 +262,25 @@ export async function authRoutes(app: FastifyInstance, options: { photos: PhotoS
   };
   const timing = { expiresInMinutes: config.otpTtlMinutes, resendAfterSeconds: OTP_COOLDOWN_SECONDS };
 
+  app.get('/auth/google', async (request) => ({
+    enabled: (request.portal === 'tenant' || request.portal === 'owner') && googleEnabled(),
+  }));
+
+  app.post('/auth/google/start', limited, async (request) => startGoogle(request));
+
+  app.get('/auth/google/native', limited, async (request, reply) =>
+    reply.header('referrer-policy', 'no-referrer').redirect(nativeGoogleReturn(request)));
+
+  app.post('/auth/google/finish', limited, async (request, reply) => {
+    const identity = await finishGoogle(request, parse(googleFinishSchema, request.body));
+    const result = await withAccount(identity.email, async (client) => {
+      const userId = await googleAccount(client, identity);
+      const session = await createSession(userId, request.headers['user-agent'] ?? null, client, identity.role, request.nativeApp);
+      return { userId, session };
+    });
+    return sessionResponse(request, reply, result);
+  });
+
   app.post('/auth/signup', limited, async (request) => {
     const input = parse(signUpSchema, request.body);
     if (request.portal && request.portal !== input.role) throw forbidden('Registration is unavailable for this role here.');
@@ -228,11 +297,7 @@ export async function authRoutes(app: FastifyInstance, options: { photos: PhotoS
       );
       if (!user) throw conflict('That email already has an account. Sign in instead.');
       if (input.role === 'owner') {
-        await client.query(
-          `insert into owner_profiles (user_id, business_name, contact_phone, city, area)
-           values ($1, $2, '', 'Bengaluru', '') on conflict (user_id) do nothing`,
-          [user.id, `${input.fullName}'s PG`],
-        );
+        await createOwnerDraft(client, user.id, input.fullName);
       } else {
         await client.query(
           "delete from owner_profiles where user_id = $1 and verification_status = 'draft'",

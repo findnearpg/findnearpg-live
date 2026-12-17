@@ -2,7 +2,8 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { signUpSchema } from '@findnearpg/shared';
 import { useState } from 'react';
 import { View } from 'react-native';
-import { errorMessage } from '../../src/api';
+import { ApiError, errorMessage } from '../../src/api';
+import { GoogleSignIn } from '../../src/GoogleSignIn';
 import { returnPath, useAuth } from '../../src/auth';
 import { space } from '../../src/theme';
 import { nativeRole, audience, portal } from '../../src/portal';
@@ -23,8 +24,18 @@ export default function SignUpScreen() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
+
+  const openVerification = (address: string, unconfirmed = false) => {
+    const query = new URLSearchParams({ email: address });
+    if (next) query.set('next', next);
+    if (unconfirmed) query.set('delivery', 'unconfirmed');
+    setPassword('');
+    router.push(`/auth/verify?${query.toString()}` as never);
+  };
 
   const submit = async () => {
+    if (busy || googleBusy) return;
     setError(null);
     const parsed = signUpSchema.safeParse({ fullName, email, password, role });
     if (!parsed.success) {
@@ -40,10 +51,13 @@ export default function SignUpScreen() {
     setBusy(true);
     try {
       const result = await signUp(parsed.data);
-      const query = new URLSearchParams({ email: result.email });
-      if (next) query.set('next', next);
-      router.push(`/auth/verify?${query.toString()}` as never);
+      openVerification(result.email);
     } catch (caught) {
+      // Only this response confirms the signup committed before delivery failed.
+      if (caught instanceof ApiError && caught.code === 'mail_unconfirmed') {
+        openVerification(parsed.data.email, true);
+        return;
+      }
       setError(errorMessage(caught));
     } finally {
       setBusy(false);
@@ -67,6 +81,7 @@ export default function SignUpScreen() {
       </View>
 
       <Card style={{ gap: space.md, padding: space.lg }}>
+        <GoogleSignIn next={next} disabled={busy} busy={googleBusy} setBusy={setGoogleBusy} />
         <Field
           label="Full name"
           value={fullName}
@@ -100,9 +115,9 @@ export default function SignUpScreen() {
           required
         />
         {error ? <Notice tone="danger">{error}</Notice> : null}
-        <Button label={busy ? 'Creating account…' : 'Create account'} onPress={submit} loading={busy} />
+        <Button label={busy ? 'Creating account…' : 'Create account'} onPress={submit} loading={busy} disabled={googleBusy} />
         <AppText muted style={{ fontSize: 12.5 }}>
-          We email a 6-digit code to confirm your address. Codes expire after ten minutes.
+          For email signup, we send a 6-digit code that expires after ten minutes.
         </AppText>
       </Card>
 

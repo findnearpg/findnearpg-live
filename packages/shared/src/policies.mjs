@@ -32,7 +32,7 @@ export const terms = {
   ],
 };
 export const privacy = {
-  updated: "Last updated 15 December 2026 · FindNearPG, Bengaluru.",
+  updated: "Last updated 17 December 2026 · FindNearPG, Bengaluru.",
   sections: [
     {
       title: 'Optional location search',
@@ -41,6 +41,10 @@ export const privacy = {
     {
       title: 'Optional device notifications',
       body: 'If you turn on push alerts, we use a device notification token to send a generic update through Expo and Apple or Google. Message details stay in your inbox. Turn alerts off in Notifications. Registrations are removed after the session ends.',
+    },
+    {
+      title: 'Google sign-in',
+      body: 'If you choose Google, we use your Google account identifier, name and verified email to create or find your FindNearPG account. We store the identifier with your account. We do not keep Google access tokens or receive your Google password. You can also sign in with email and set a password through email recovery.',
     },
     {
       title: 'What we collect',

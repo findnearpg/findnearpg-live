@@ -20,7 +20,7 @@ const STATIC_PREFIXES = ["/_expo/", "/assets/"];
 function securityResponse(response: Response, noIndex: boolean, precompressed = false): Response {
 	const headers = new Headers(response.headers);
 	headers.set("x-content-type-options", "nosniff");
-	headers.set("referrer-policy", "strict-origin-when-cross-origin");
+	if (headers.get("referrer-policy") !== "no-referrer") headers.set("referrer-policy", "strict-origin-when-cross-origin");
 	headers.set("content-security-policy", CONTENT_SECURITY_POLICY);
 	if (noIndex) headers.set("x-robots-tag", "noindex, nofollow");
 	return new Response(response.body, {
@@ -220,6 +220,10 @@ async function serveSite(request: Request, env: SiteEnv): Promise<Response> {
 	const guest = publicEntry && !interactive && !url.searchParams.has("cell") && !request.headers.has("authorization") &&
 		!/(?:^|;\s*)(?:__Host-)?fnpg_tenant=/.test(request.headers.get("cookie") ?? "");
 	const headers = new Headers({ "content-type": "text/html; charset=utf-8", "cache-control": content || publicEntry ? "no-store" : "no-cache" });
+	if (route.startsWith("/auth/")) {
+		headers.set("referrer-policy", "no-referrer");
+		headers.set("cache-control", "no-store");
+	}
 	if (status === 503) headers.set("retry-after", "30");
 	if (request.method === "HEAD") {
 		return securityResponse(new Response(null, { status, headers }), noIndex);

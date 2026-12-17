@@ -143,7 +143,7 @@ Set `APP_ENV` explicitly in the service environment. When set to `staging` or `p
 - `APP_ENV=staging` and a unique random `AUTH_SECRET` of at least 32 characters.
 - `DATABASE_URL`, `SUPABASE_DB_PASSWORD`, `APP_DATABASE_URL`, `APP_DATABASE_PASSWORD`, and explicit `DATABASE_SCHEMA` using the separated logins above.
 - Exact HTTPS `PUBLIC_API_URL`, HTTPS `CORS_ORIGINS`, and `TRUST_PROXY` entries for the actual ingress only. The ingress must overwrite forwarded headers and block direct bypass.
-- TLS-authenticated `SMTP_URL` and a verified non-example `MAIL_FROM`. Test success, certificate failure, provider rejection, timeout, rate limit, and retry behavior.
+- Gmail `EMAIL_USER` and `EMAIL_PASSWORD` (Google App Password), or a TLS-authenticated `SMTP_URL` and verified `MAIL_FROM`. Test success, certificate failure, provider rejection, timeout, rate limit, and retry behavior.
 - Absolute `UPLOAD_DIR` and `UPLOAD_STORAGE_DURABLE=true` only after the persistent shared mount/object store is provisioned and restore-tested.
 
 Never place server secrets in `EXPO_PUBLIC_*` or a mobile bundle. For mobile builds, expose only the public HTTPS API origin and a non-secret app environment value.

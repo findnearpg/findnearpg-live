@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promise
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import nodemailer from 'nodemailer';
 import sharp from 'sharp';
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
@@ -1248,6 +1249,43 @@ describe('uploads and account recovery', () => {
     expect(all.status).toBe(200);
     const cleared = await call('/api/me/notifications', { token: tokens.ownerB });
     expect((cleared.body as { unread: number }).unread).toBe(0);
+  });
+
+  it('keeps an owner signup pending after an SMTP connection failure and allows one manual resend', async () => {
+    const email = 'owner.pending@example.test';
+    const headers = { 'x-findnearpg-client': 'web', host: 'owner.localhost:3000', origin: 'http://owner.localhost:3000' };
+    const post = (path: string, body: unknown) => call('/api/auth/' + path, { method: 'POST', headers, body });
+    const previous = config.smtpUrl;
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const connect = vi.spyOn(nodemailer, 'createTransport').mockImplementation(() => {
+      throw Object.assign(new Error('private provider transcript'), { code: 'ECONNECTION' });
+    });
+    try {
+      config.smtpUrl = 'smtps://mail.example.test:465';
+      const response = await post('signup', { email, fullName: 'Pending Owner', password: PASSWORD, role: 'owner' });
+      expect(response.status).toBe(503);
+      expect(response.body).toMatchObject({ code: 'mail_unconfirmed' });
+      expect(response.headers['set-cookie']).toBeUndefined();
+      expect(JSON.stringify(response.body)).not.toContain('private');
+      expect(log).toHaveBeenCalledExactlyOnceWith(
+        '{"event":"mail_delivery_unconfirmed","stage":"smtp","code":"ECONNECTION"}',
+      );
+      expect(connect).toHaveBeenCalledTimes(1);
+    } finally {
+      config.smtpUrl = previous;
+      connect.mockRestore();
+      log.mockRestore();
+    }
+    expect((await post('signin', { email, password: PASSWORD })).status).toBe(401);
+    const resend = () => post('otp/request', { email, purpose: 'signup_verify' });
+    expect((await resend()).status).toBe(429);
+    expect(await adminQuery('select 1 from mail_outbox where to_email = $1', [email])).toHaveLength(0);
+    await adminQuery("update email_tokens set created_at = now() - interval '1 minute' where email = $1", [email]);
+    expect((await resend()).status).toBe(200);
+    const verified = await post('otp/verify', { email, code: await latestOtp(email) });
+    expect(verified.status).toBe(200);
+    expect(verified.body).toMatchObject({ user: { role: 'owner', ownerStatus: 'draft', emailVerified: true } });
+    expect(verified.headers['set-cookie']).toMatch(/^fnpg_owner=/);
   });
 
   it('keeps unconfirmed recovery delivery indistinguishable from an unknown account without replay', async () => {

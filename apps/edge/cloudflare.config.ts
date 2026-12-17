@@ -10,6 +10,7 @@ function requiredHyperdriveId(name: string): string {
 
 const adminId = requiredHyperdriveId("FINDNEARPG_ADMIN_HYPERDRIVE_ID");
 const runtimeId = requiredHyperdriveId("FINDNEARPG_RUNTIME_HYPERDRIVE_ID");
+const googleClientId = process.env.GOOGLE_CLIENT_ID?.trim();
 if (adminId === runtimeId) throw new Error("Use separate admin and runtime Hyperdrive configurations.");
 
 export default defineConfig({
@@ -31,6 +32,10 @@ export default defineConfig({
 			ADMIN_DB: bindings.hyperdrive({ id: adminId }),
 			RUNTIME_DB: bindings.hyperdrive({ id: runtimeId }),
 			AUTH_SECRET: bindings.secret(),
+			...(googleClientId && {
+				GOOGLE_CLIENT_ID: bindings.text(googleClientId),
+				GOOGLE_CLIENT_SECRET: bindings.secret(),
+			}),
 			EMAIL_USER: bindings.secret(),
 			EMAIL_PASSWORD: bindings.secret(),
 			PHOTOS: bindings.r2({ name: "findnearpg-prod-uploads" }),

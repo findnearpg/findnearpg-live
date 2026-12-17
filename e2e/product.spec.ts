@@ -310,6 +310,78 @@ test('three portal sessions survive refresh and sign out independently', async (
   expect((await context.cookies()).map(c => c.name)).toEqual(['fnpg_tenant']);
 });
 
+test('Google sign-in handles cancellation, rejects mismatched state and stays off the admin portal', async ({ page }) => {
+  const state = randomUUID();
+  const target = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+  target.searchParams.set('state', state);
+  await page.route('**/api/auth/google', route => route.fulfill({ json: { enabled: true } }));
+  await page.route('**/api/auth/google/start', route => route.fulfill({
+    json: { url: target.href, verifier: 'x'.repeat(43), state },
+  }));
+  let exchanged = false;
+  page.on('request', request => {
+    if (request.url().endsWith('/api/auth/google/finish')) exchanged = true;
+  });
+  const signIn = hosts.priya + '/auth/sign-in';
+  await page.route('https://accounts.google.com/**', route => route.fulfill({
+    status: 302, headers: { location: signIn + '?error=access_denied&state=' + state },
+  }));
+  await page.goto(hosts.priya + '/auth/sign-up');
+  const google = button(page, 'Continue with Google');
+  await google.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByText(/Google sign-in was cancelled/)).toBeVisible();
+  await expect(page).toHaveURL(signIn);
+  await expect(field(page, 'Email')).toBeEnabled();
+  await page.goto(signIn + '?state=wrong&code=test');
+  await expect(page.getByText(/Google sign-in expired/)).toBeVisible();
+  expect(exchanged).toBe(false);
+  await page.goto(hosts.admin + '/auth/sign-in');
+  await expect(field(page, 'Email')).toBeVisible();
+  await expect(google).toHaveCount(0);
+});
+
+test('owner can finish signup after an unconfirmed email without repeating registration', async ({ page }) => {
+  const email = unique() + '@example.test';
+  const signupUrl = hosts.priya + '/api/auth/signup';
+  const writes: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'POST') writes.push(new URL(request.url()).pathname);
+  });
+  await page.route(signupUrl, async (route) => {
+    // Commit the real local signup, then simulate uncertainty about the first email.
+    const result = await route.fetch();
+    expect(result.status()).toBe(200);
+    await route.fulfill({ status: 503, json: { code: 'mail_unconfirmed', error: 'Delivery unconfirmed' } });
+  }, { times: 1 });
+  await page.goto(hosts.priya + '/auth/sign-up');
+  await field(page, 'Full name').fill('Pending Owner');
+  await field(page, 'Email').fill(email);
+  await field(page, 'Password').fill(randomUUID());
+  await button(page, 'Create account').click();
+  const warning = page.getByText('We couldn’t confirm email delivery');
+  await expect(warning).toBeVisible();
+  expect(errors.get(page)?.shift()).toBe(signupUrl);
+  await expect(page.getByRole('button', { name: /Send a new code in/ })).toBeDisabled();
+  await expect(field(page, '6-digit code')).toBeEnabled();
+  for (const width of [320, 768, 1440]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(warning).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
+  const resend = button(page, 'Send a new code');
+  await expect(resend).toBeEnabled({ timeout: 40000 });
+  expect(writes).toEqual(['/api/auth/signup']);
+  await resend.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByText(/New code sent/)).toBeVisible();
+  await expect(warning).toHaveCount(0);
+  await field(page, '6-digit code').fill(await code(page, email));
+  await button(page, 'Confirm email').click();
+  await expect(page.getByTestId('owner-screen')).toBeVisible();
+  expect(writes).toEqual(['/api/auth/signup', '/api/auth/otp/request', '/api/auth/otp/verify']);
+});
+
 test('portal entry points, wrong-role login, guarded links and owner signup', async ({ page }, testInfo) => {
   await page.goto('/admin');
   await expect(page.getByTestId('home-screen')).toBeVisible();

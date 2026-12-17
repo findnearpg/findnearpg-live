@@ -7,6 +7,7 @@ import { returnPath, useAuth } from '../../src/auth';
 import { colors, radii, shadow, space } from '../../src/theme';
 import { AppText, BrandMark, Button, Field, Notice, Screen } from '../../src/ui';
 import { PortalAppLinks } from '../../src/StoreLinks';
+import { GoogleSignIn } from '../../src/GoogleSignIn';
 
 export default function SignInScreen() {
   const router = useRouter();
@@ -24,6 +25,7 @@ export default function SignInScreen() {
   const [error, setError] = useState<string | null>(null);
   const [ownerLink, setOwnerLink] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
   const [focusedField, setFocusedField] = useState<string | null>(null);
 
   const clearError = () => {
@@ -35,7 +37,7 @@ export default function SignInScreen() {
   };
 
   const submit = async () => {
-    if (busy) return;
+    if (busy || googleBusy) return;
     clearError();
     if (!email.trim()) {
       setError('Enter the email you signed up with.');
@@ -90,6 +92,7 @@ export default function SignInScreen() {
             Your session ended after a long break. Sign in to carry on with what you were doing.
           </Notice>
         ) : null}
+        {!admin && <GoogleSignIn next={next} disabled={busy} busy={googleBusy} setBusy={setGoogleBusy} />}
         <Field
           label="Email"
           value={email}
@@ -116,7 +119,7 @@ export default function SignInScreen() {
         />
         {error && !focusedField ? <Notice tone="danger">{error}</Notice> : null}
         {ownerLink && portal === 'tenant' && <Button label="Open owner portal" variant="secondary" onPress={openOwnerSite} />}
-        <Button label={busy ? 'Signing in…' : 'Sign in'} onPress={submit} loading={busy} />
+        <Button label={busy ? 'Signing in…' : 'Sign in'} onPress={submit} loading={busy} disabled={googleBusy} />
         <View style={{ alignItems: 'center', marginTop: -space.xs }}>
           <Button label="Forgot password?" variant="ghost" size="small" onPress={() => router.push(recoverPath as never)} />
         </View>

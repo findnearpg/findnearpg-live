@@ -81,7 +81,33 @@ Use Node 22+ and npm. A local PostgreSQL server is only needed for integration t
 
 Every seeded listing is flagged `is_demo` and marked in the app. Photos in `apps/api/db/seed-assets` are licensed stock images (see `CREDITS.md`), not photos of the demo properties. Demo inventory is never seeded in production.
 
-Local development writes OTPs to a mail sink accessible through `/api/dev/outbox`. Staging and production require SMTP and disable the development inbox.
+## Verification and password reset emails
+
+With no SMTP credentials, local development writes codes to `/api/dev/outbox`. Keep `SMTP_URL` and `EMAIL_PASSWORD` empty during browser tests. Staging and production disable the development inbox.
+
+For Gmail, use the full account address as `EMAIL_USER` and a separate [Google App Password](https://support.google.com/accounts/answer/185833) as `EMAIL_PASSWORD`. Enable 2-Step Verification first. Keep both in the API Worker's encrypted secrets or the Node server's private environment. Leave `SMTP_URL` empty. The API connects to `smtp.gmail.com` over TLS on port 465 and sends as `FindNearPG <EMAIL_USER>`. An explicit `SMTP_URL` selects the alternative SMTP transport and uses `MAIL_FROM`.
+
+Before release, check verification and password reset in a controlled inbox. Confirm the sender, expiration, single use and [Gmail sending limits](https://support.google.com/mail/answer/22839). If a send times out, check the inbox before requesting another code.
+
+## Google sign-in
+
+The renter and owner sites and apps can use [Google OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect). The administrator portal uses its existing password flow. Google sign-in stays hidden until the API has both settings below. Email sign-in continues to work independently.
+
+1. Create a separate **Web application** OAuth client in Google Cloud for each environment. Configure the consent screen for OpenID, email and profile, and add controlled test accounts when the client is in testing.
+2. Register these four exact redirect URIs for the current preview. For another environment use its own renter and owner origins. Local web development normally uses `http://localhost:3000/auth/sign-in` and `http://owner.localhost:3000/auth/sign-in`. Use an approved HTTPS testing origin if the provider rejects a local host.
+
+   | Client | Authorized redirect URI |
+   | --- | --- |
+   | Renter web | `https://www.rajesh-tv-163ff7a3.workers.dev/auth/sign-in` |
+   | Owner web | `https://owner.rajesh-tv-163ff7a3.workers.dev/auth/sign-in` |
+   | Renter app | `https://www.rajesh-tv-163ff7a3.workers.dev/api/auth/google/native` |
+   | Owner app | `https://owner.rajesh-tv-163ff7a3.workers.dev/api/auth/google/native` |
+
+3. For local Node set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in the private root `.env.local` and restart the API. For an approved Worker release set the GitHub Actions variable `GOOGLE_CLIENT_ID` and the API Worker's encrypted secret `GOOGLE_CLIENT_SECRET`. Keep both out of Expo variables. The client ID enables the secret binding at build time. Keep callback queries out of access logs.
+4. Coordinate migration `014_google_signin.sql` and the API release in the same authorized window. Check the target and backup first. The API verifies the exact migration ledger. Rebuild both native apps for the new browser module. Test callback handling in installed builds with the existing `findnearpg` and `findnearpg-owner` schemes. Test cancellation, sign-in, return navigation, logout and role isolation with controlled accounts.
+5. To disable Google sign-in, remove the client ID from the API configuration and roll out the configuration change. Keep the account bindings and migration intact. Before reverting to a pre-014 API, follow the coordinated database recovery procedure in [the rollback runbook](docs/ROLLBACK_RUNBOOK.md). Preserve and reconcile any accounts created after the backup.
+
+Only verified Gmail or Google Workspace identities can use this flow. A matching verified account in the same role retains its password. A pending signup loses its unverified password and old codes. A Google-only user can set a password through email recovery, including from the account deletion form. Owner profile review is unchanged.
 
 ## Checks
 

@@ -60,6 +60,8 @@ export default function AccountDeletionPage() {
       {user && !result ? (
         <Card style={{ gap: space.sm }}>
           <AppText bold>Account: {user.email}</AppText>
+          <Button label="Set or reset password by email" variant="ghost" size="small"
+            onPress={() => router.push({ pathname: '/auth/recover', params: { email: user.email, next: '/account-deletion' } })} />
           <Field label="Current password" value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" autoComplete="current-password" textContentType="password" editable={!busy} />
           <Field label="Type DELETE MY ACCOUNT to confirm" value={confirmation} onChangeText={setConfirmation} autoCapitalize="characters" autoCorrect={false} editable={!busy} />
           {error ? <Notice tone="danger">{error}</Notice> : null}

@@ -386,6 +386,8 @@ function AccountContent() {
           />
         ) : (
           <View style={{ gap: space.sm }}>
+            <Button label="Set or reset password by email" variant="ghost" size="small"
+              onPress={() => router.push({ pathname: '/auth/recover', params: { email: user.email, next: '/account' } })} />
             <Field
               label="Current password"
               value={deletionPassword}

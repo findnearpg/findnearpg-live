@@ -2,7 +2,6 @@ import { handleAsNodeRequest } from 'cloudflare:node';
 import { env } from 'cloudflare:workers';
 import { isIP } from 'node:net';
 import process from 'node:process';
-import { resolveSmtpUrl } from './smtp-url.js';
 import { databaseGate } from './database-gate.js';
 
 const HTTP_PORT = 8787;
@@ -17,6 +16,8 @@ interface WorkerEnv {
   ADMIN_DB: HyperdriveBinding;
   RUNTIME_DB: HyperdriveBinding;
   AUTH_SECRET?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
   SMTP_URL?: string;
   EMAIL_USER?: string;
   EMAIL_PASSWORD?: string;
@@ -83,11 +84,11 @@ function exposeWorkerEnvironment(workerEnv: WorkerEnv): void {
     APP_ENV: workerEnv.APP_ENV,
     DATABASE_SCHEMA: workerEnv.DATABASE_SCHEMA,
     AUTH_SECRET: workerEnv.AUTH_SECRET,
-    SMTP_URL: resolveSmtpUrl({
-      smtpUrl: workerEnv.SMTP_URL,
-      emailUser: workerEnv.EMAIL_USER,
-      emailPassword: workerEnv.EMAIL_PASSWORD,
-    }) ?? '',
+    GOOGLE_CLIENT_ID: workerEnv.GOOGLE_CLIENT_ID ?? '',
+    GOOGLE_CLIENT_SECRET: workerEnv.GOOGLE_CLIENT_SECRET ?? '',
+    SMTP_URL: workerEnv.SMTP_URL ?? '',
+    EMAIL_USER: workerEnv.EMAIL_USER ?? '',
+    EMAIL_PASSWORD: workerEnv.EMAIL_PASSWORD ?? '',
     MAIL_FROM: workerEnv.MAIL_FROM?.trim() || workerEnv.EMAIL_USER?.trim() || '',
     PUBLIC_API_URL: workerEnv.PUBLIC_API_URL,
     CORS_ORIGINS: workerEnv.CORS_ORIGINS,

@@ -172,6 +172,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           MAIL_FROM: ${{ secrets.MAIL_FROM }}
+          GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
         run: |
           test -n "$MAIL_FROM" || { echo 'Configure the verified sender in the MAIL_FROM repository secret.'; exit 1; }
           npm run deploy --workspace @findnearpg/cloudflare-api -- --tag "v1.0.0" --message "GitHub $GITHUB_SHA"
