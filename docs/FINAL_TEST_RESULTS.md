@@ -27,6 +27,10 @@ The first visual comparison failed at 320 pixels. Delaying font delivery reprodu
 
 The four repository script files passed **17/17** tests, including all three Android release compatibility regressions. Root lint and typecheck passed; typecheck used the same non-production Hyperdrive placeholder IDs as CI. The web export and both `cf build` Worker builds passed. `npm audit --audit-level=low` reported zero vulnerabilities. A full `npm test` rerun passed these 17 script tests but the API integration stage could not initialize: `TEST_DATABASE_URL` and `TEST_APP_DATABASE_URL` were unset, so Vitest collected zero tests across 13 API suites. The earlier 136 API test result above remains the last complete API run; do not count this blocked rerun as a pass or failure in the 176/176 total. PostGIS and browser evidence above are the completed acceptance runs from before this Android-only change.
 
+### Publication follow-up
+
+Release commit `77ce9a1` was pushed to `origin/main`. The push workflow is verification-only. The GitHub Actions run status was not available through the current repository API context, and no protected production workflow was dispatched. A fresh read-only production GET returned health 200 and search 200 with zero listings. Release deployment remains held for the database-ledger and genuine-inventory evidence documented in [A2 and A5](OWNER_ACTIONS_REQUIRED.md).
+
 [Owner dependencies](OWNER_ACTIONS_REQUIRED.md) cover only external decisions and access. Browser checks, local monitor output and simulated faults cannot establish live delivery, database authorization, a provider restore, alert receipt, store signing or device behavior.
 
 ## Earlier evidence from the 2037604 release candidate

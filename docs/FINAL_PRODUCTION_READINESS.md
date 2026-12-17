@@ -2,7 +2,7 @@
 
 ## Acceptance decision for the working tree based on 2037604
 
-17 December 2026 • The authoritative [acceptance matrix](FINAL_ACCEPTANCE_MATRIX.md) identifies evidence and independent platform decisions. No release percentage is inferred. All 108 paths in the earlier verified release inventory are present and retained. This working tree adds local fixes and reports over `2037604`. No commit, push, deployment, DNS change, secret rotation or hosted migration occurred.
+17 December 2026 • The authoritative [acceptance matrix](FINAL_ACCEPTANCE_MATRIX.md) identifies evidence and independent platform decisions. No release percentage is inferred. All 108 paths in the earlier verified release inventory are present and retained. This working tree adds local fixes and reports over `2037604`. The release changes were committed as `77ce9a1` and pushed to `origin/main`. No Cloudflare deployment, DNS change, secret rotation or hosted migration occurred.
 
 | Target | Decision boundary |
 | --- | --- |
@@ -11,6 +11,10 @@
 | Public website | **Hold.** Website-specific dependencies include genuine inventory, incident closure, F-01, tested recovery and alerts, sender and account flows, protected remote CI, authorized domains, human review and release authority. Native signing is independent |
 | Android | **Unsigned QA bundles built; release acceptance remains open.** The Android CMake compatibility plugin now pins CMake 3.31.6 and supplies the libc++ linker flags needed by the Windows native build. Renter and owner arm64 QA AABs were built and hashed in `var/qa/apps/`; they are unsigned. Clean Expo Android prebuilds completed for both roles in isolated copies and generated the expected IDs and CMake flags. Play upload signing, device installation, accessibility and store acceptance remain open; see [the test ledger](FINAL_TEST_RESULTS.md) for exact evidence and limits |
 | iOS | **Hold separately.** Renter and owner configuration and Hermes exports are verified. This Windows environment produced no signed archive, provisioning profile or TestFlight install |
+
+### Publication and production deployment status
+
+The push to `main` triggers verification only; production uses a separate protected `workflow_dispatch`. A read-only request to the current API returned HTTP 200 with `env=production`; public search returned HTTP 200 with zero listings. The configured API Worker uses the production R2 bucket. The release workflow deploys the API before its published-inventory check, so the current empty result would leave the API updated while the workflow fails that check. The production migration ledger has not been independently verified, and this workflow does not apply migration 013. No release workflow was dispatched and no Cloudflare deployment or production migration was performed. Complete the database and inventory prerequisites in [A2 and A5](OWNER_ACTIONS_REQUIRED.md), then use the protected production workflow.
 
 ### What changed the decision evidence
 
