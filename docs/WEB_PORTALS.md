@@ -1,6 +1,6 @@
 # FindNearPG web portals
 
-The three websites share the Fastify service, PostgreSQL database, uploaded photos and design components. Each browser origin has its own navigation, login and session. The domain names below are configuration examples. No DNS records, certificates or hosted services are created by the build.
+The three websites share the Fastify API, Cloudflare D1 database, uploaded photos and design components. Each browser origin has its own navigation, login and session. Local development uses SQLite; hosted API requests use the Worker's D1 binding. The domain names below are configuration examples. No DNS records, certificates or hosted services are created by the build.
 
 | Website | Local entry | Example HTTPS host | Signed-in destination |
 | --- | --- | --- | --- |
@@ -36,18 +36,18 @@ The Node web server resolves canonical and Open Graph URLs from the validated po
 
 The owner and admin sites, private renter routes, APIs and non-production pages use noindex directives. Every site serves `/robots.txt`. Non-production and private sites return 404 for `/sitemap.xml`. A known route for another portal redirects home. An unknown route returns 404. Authentication and data access are enforced separately by Fastify. See [Google's indexing guidance](https://developers.google.com/search/docs/crawling-indexing/block-indexing) and the [OWASP HTTP headers guidance](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html).
 
-Deploy the server and matching web export together after approval. For rollback restore the preceding server and export together, restart the web process and check all three origins. These web changes require no schema changes.
+Deploy the API Worker and all three website Workers together after approval. The D1 schema must match the API schema digest before API traffic is enabled. For rollback restore the preceding API and website Worker versions together and check all three origins.
 
 ## Local development
 
-Use Node 22 or newer with the repository dependencies installed. Follow the [database setup](../README.md) for an isolated local database. The startup checks require current migrations and a restricted runtime login when two logins are configured. The launcher never migrates or changes grants.
+Use Node 22 or newer with the repository dependencies installed. Follow the [database setup](../README.md) for an isolated local SQLite database. Startup applies only the local D1 schema. Hosted Workers use the configured D1 binding.
 
 1. Set `APP_ENV=local`, `PORT=3000` and `API_PORT=4000`. Both processes need the same web port. Leave `WEB_PORTAL` unset. Use the same host each time you access a given site.
 2. Run `npm run web:build` after edits. Once it has finished, run `npm run dev` from the repository root. The launcher builds missing HTML files, starts a local API if needed and serves all three addresses. A separately started API must have the same code, database and port settings.
 3. Use one browser profile with three tabs. Local development uses the browser's loopback handling for localhost and its subdomains. If local DNS needs explicit mapping, map the exact three names to 127.0.0.1. Using three different ports on localhost would not isolate cookies.
 4. Use the [demo accounts](../README.md#demo-accounts-for-isolated-local-testing) only on a seeded disposable copy. Each email belongs to one role, including pending signups. The admin site has no signup. The renter site's **List your PG** link opens the owner site without carrying credentials.
 
-An optional, ignored `.env.web.local` file selects a separate migrated database and uploads directory when the launcher starts the local API. It takes only `DATABASE_NAME` (a name starting with `findnearpg_`) and `UPLOAD_DIR` (the absolute path to the matching copy). It reuses both loopback logins from the local environment. Explicit database URLs supplied by the caller take precedence. This setting does not change the target of standalone API, migration, seed or test commands. Stop any existing API before switching copies.
+Set `LOCAL_D1_FILE` to a disposable SQLite file and `UPLOAD_DIR` to its matching uploads directory when you need an isolated website preview. The launcher does not switch database copies or start a hosted database connection. Stop any existing API before switching files.
 
 ## Browser and mobile sessions
 
@@ -59,13 +59,13 @@ The [two installed apps](MOBILE_APPS.md) have separate, role-specific bearer ses
 
 ## Deployment preparation
 
-1. After deployment approval, point the apex, owner and admin DNS records at the HTTPS ingress. Provision a certificate covering the apex and both subdomains. Configure the mobile API hostname separately. Use separate domains and credentials for staging.
-2. Build once with `npm ci` and `npm run web:build` in a clean build job without local dotenv files. Leave the local development inbox disabled. Package the complete `apps/mobile/dist` directory, `scripts/serve-web.mjs`, `scripts/portal-pages.mjs`, `scripts/app-downloads.mjs` and `packages/shared/src/web-portals.mjs` in their original relative locations. The export contains the three HTML entry points, shared assets and a generated `app-downloads.json`. Restart the web process after replacing the export so the active download list matches the pages. Route downloads through this server to preserve the portal restrictions.
-3. For a same-machine deployment, set `API_HOST=127.0.0.1` and `API_PORT=4000` and run Fastify separately with `npm run api:start`. Follow [the release runbook](RELEASE.md) for protected configuration, database checks, mail and durable storage. Set the same `WEB_DOMAIN=findnearpg.com` and `APP_ENV` on the API and web processes. Configure the API's `CORS_ORIGINS` with the three exact HTTPS origins. Trust only the actual proxy addresses. Keep API credentials out of the web process.
-4. Start `node scripts/serve-web.mjs` with explicit environment settings `APP_ENV=staging` or `APP_ENV=production`, `WEB_DOMAIN`, `WEB_HOST=127.0.0.1`, `PORT=3000` and `API_PORT=4000`. Hosted web processes require a built export and never start the API. To deploy separately on the same machine, run three processes with `WEB_PORTAL=tenant`, `WEB_PORTAL=owner` and `WEB_PORTAL=admin` on different internal ports. Point each ingress host to its corresponding port. Unrecognized hosts return HTTP 421.
+1. After release approval, bind the API Worker to the approved D1 database and bind each website Worker to the API Worker. Use a separate database and exact HTTPS origins for staging.
+2. Build once with `npm ci` and `npm run web:build` in a clean build job without local dotenv files. Leave the local development inbox disabled. Package the complete `apps/mobile/dist` export as the site Worker asset input. The export contains the three HTML entry points, shared assets and generated metadata. Check the site Worker after replacing the export.
+3. Follow [the release runbook](RELEASE.md) for protected configuration, D1 schema checks, mail and upload bindings. Keep API credentials out of the website Workers.
+4. For local previews, run `npm run dev` with `APP_ENV=local`, `WEB_DOMAIN`, `PORT=3000`, `API_PORT=4000`, `LOCAL_D1_FILE` and `UPLOAD_DIR`. The launcher serves all three portal origins and starts the local API when needed. Hosted website Workers use the static export and never start the Node API.
 5. Adapt the [NGINX example](operations/portals.nginx.conf.example) to the installation. Preserve the external Host, overwrite forwarding headers at the trusted edge, and disable caching of authenticated responses. See the [NGINX proxy header reference](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_set_header). Validate the configuration and certificates on the target before routing traffic. Never rewrite cookies to a parent domain.
 6. Verify all three login and logout journeys, wrong-site attempts, recovery, protected photos and direct links on staging. Confirm the public listing flow still works after moderation. Keep a matching last-known-good API, static export and proxy configuration for rollback. Switch them together and recheck sessions.
 
 ## Automated checks
 
-Run `npm run typecheck` and `npm run lint`. Run `npm test` only against the dedicated disposable loopback `findnearpg_test` database as documented in the README. Use a different seeded disposable database and uploads directory for the [browser tests](../README.md#browser-regression-tests). The browser suite uses all three hostnames on the same port. It exercises simultaneous login, independent logout, role-specific signup, password reset, owner and admin navigation, approval, visits and reviews. It changes fixture data. Never run it against a shared environment.
+Run `npm run typecheck` and `npm run lint`. `npm test` uses isolated in-memory SQLite for API integration checks. Use a different seeded disposable SQLite file and uploads directory for the [browser tests](../README.md#browser-regression-tests). The browser suite uses all three hostnames on the same port. It exercises simultaneous login, independent logout, role-specific signup, password reset, owner and admin navigation, approval, visits and reviews. It changes fixture data. Never run it against a shared environment.

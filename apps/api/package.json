@@ -7,9 +7,7 @@
     "dev": "tsx watch src/server.ts",
     "start": "tsx src/server.ts",
     "db:migrate": "tsx scripts/migrate.ts",
-    "db:security:verify": "tsx scripts/database-security.ts verify",
-    "db:security:monitor": "tsx scripts/database-security.ts monitor",
-    "db:schema:copy": "tsx scripts/copy-schema-data.ts",
+    "db:security:verify": "tsx scripts/migrate.ts --verify",
     "db:seed": "tsx scripts/seed.ts",
     "db:seed:reset": "tsx scripts/seed.ts --reset",
     "test": "vitest run",
@@ -25,14 +23,12 @@
     "h3-js": "^4.5.0",
     "jose": "^6.3.1",
     "nodemailer": "^10.6.6",
-    "pg": "8.23.1",
     "sharp": "^0.35.6",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.13.5",
     "@types/nodemailer": "^8.0.2",
-    "@types/pg": "8.23.1",
     "tsx": "^4.19.3",
     "typescript": "~5.9.2",
     "vitest": "^5.1.2"

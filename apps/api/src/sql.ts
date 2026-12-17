@@ -36,47 +36,37 @@ export type ListingRow = {
   min_deposit: number | null;
 };
 
-/** Shared column set; row level security still decides which rows qualify. */
+// Public callers must constrain p.status and p.archived_at. Exact pins
+// are projected only for the listing owner and the moderation queue.
 export const LISTING_FIELDS = `
   p.id, p.h3_cell, p.title, p.description, p.address, p.city, p.area, p.gender_policy,
   p.food_policy, p.amenities, p.status, p.moderation_note, p.is_demo, p.owner_id,
   agg.min_rent, agg.min_deposit, agg.available_beds, agg.open_rooms,
-  ph.photos, coalesce(rv.rating, null) as rating, coalesce(rv.review_count, 0) as review_count
+  (select json_group_array(json_object('id',x.id,'storage_path',x.storage_path,
+    'alt_text',x.alt_text,'is_cover',x.is_cover)) from (
+      select id, storage_path, alt_text, is_cover from property_photos where property_id = p.id
+      order by is_cover desc, sort_order, created_at, id
+  ) x) as photos, rv.rating, coalesce(rv.review_count, 0) as review_count
 `;
 
-export const MATCHING_ROOM = `r.property_id = p.id
-      and ($4::int is null or r.monthly_rent <= $4)
-      and ($5::int is null or r.sharing = $5)
-      and (not $6::boolean or r.available_beds > 0)`;
+const ROOM_FILTER = `(?4 is null or r.monthly_rent <= ?4)
+      and (?5 is null or r.sharing = ?5)
+      and (not ?6 or r.available_beds > 0)`;
+export const MATCHING_ROOM = `r.property_id = p.id and ${ROOM_FILTER}`;
 
 function listingFrom(search: boolean) {
-  return `
-  from properties p
-  join lateral (
-    select min(r.monthly_rent)::int as min_rent,
-           min(r.deposit)::int as min_deposit,
-           coalesce(sum(r.available_beds), 0)::int as available_beds,
-           count(*) filter (where r.available_beds > 0)::int as open_rooms
-    from room_types r
-    where ${search ? MATCHING_ROOM : 'r.property_id = p.id'}
-  ) agg on agg.min_rent is not null
-  left join lateral (
-    select coalesce(
-      json_agg(json_build_object(
-        'id', x.id, 'storage_path', x.storage_path,
-        'alt_text', x.alt_text, 'is_cover', x.is_cover
-      ) order by x.is_cover desc, x.sort_order, x.created_at), '[]'::json) as photos
-    from property_photos x
-    where x.property_id = p.id
-  ) ph on true
-  left join lateral (
-    select round(avg(v.rating)::numeric, 1)::float as rating, count(*)::int as review_count
-    from reviews v
-    where v.property_id = p.id and v.status = 'published'
-  ) rv on true
-`;
-
+  return `from properties p
+  join (
+    select r.property_id, min(r.monthly_rent) as min_rent, min(r.deposit) as min_deposit,
+           sum(r.available_beds) as available_beds, count(*) filter (where r.available_beds > 0) as open_rooms
+    from room_types r ${search ? 'where ' + ROOM_FILTER : ''} group by r.property_id
+  ) agg on agg.property_id = p.id
+  left join (
+    select property_id, round(avg(rating), 1) as rating, count(*) as review_count
+    from reviews where status = 'published' group by property_id
+  ) rv on rv.property_id = p.id`;
 }
+
 export const LISTING_FROM = listingFrom(false);
 export const SEARCH_FROM = listingFrom(true);
 
@@ -85,7 +75,7 @@ export function mapListing(row: ListingRow): ListingSummary {
     id: photo.id,
     url: `/files/${photo.storage_path}`,
     alt: photo.alt_text,
-    isCover: photo.is_cover,
+    isCover: Boolean(photo.is_cover),
   }));
   return {
     id: row.id,

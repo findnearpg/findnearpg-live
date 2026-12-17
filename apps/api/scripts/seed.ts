@@ -4,25 +4,19 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { hashPassword } from '../src/auth.js';
 import { config } from '../src/config.js';
-import { pool } from '../src/db.js';
+import { adminQuery as query } from '../src/db.js';
+import { closeDatabase, localDatabase } from '../src/local-database.js';
 
-if (
-  config.appEnv !== 'local' ||
-  !['127.0.0.1', 'localhost', '[::1]'].includes(new URL(process.env.DATABASE_URL!).hostname)
-) {
-  throw new Error('Only seed demo accounts on an isolated loopback database');
+if (config.appEnv !== 'local' || process.env.E2E_DISPOSABLE !== '1' ||
+    !process.env.LOCAL_D1_FILE || !process.env.UPLOAD_DIR ||
+    !/^findnearpg_(browser(?:_[a-z0-9]+)?|map_qa)\.sqlite$/.test(path.basename(config.localDatabase))) {
+  throw new Error('Use a disposable local browser database and dedicated uploads directory for fixtures.');
 }
 const mapDemo = process.env.SEED_MAP_DEMO === '1';
-if (mapDemo && new URL(process.env.DATABASE_URL!).pathname !== '/findnearpg_map_qa') {
+if (mapDemo && path.basename(config.localDatabase) !== 'findnearpg_map_qa.sqlite') {
   throw new Error('Map fixtures require the disposable findnearpg_map_qa database');
 }
-const client = await pool.connect();
-async function query<T extends import('pg').QueryResultRow = import('pg').QueryResultRow>(
-  sql: string,
-  values: unknown[] = [],
-) {
-  return (await client.query<T>(sql, values)).rows;
-}
+const client = localDatabase();
 
 /** Local fixtures use known passwords and must stay off shared databases. */
 
@@ -338,24 +332,25 @@ async function resetDemoData() {
   if (
     (
       await query(
-        'select 1 from app_users where id=any($1::uuid[]) and email <> all($2::text[]) limit 1',
+        'select 1 from app_users where id in (select value from json_each(?1)) and email not in (select value from json_each(?2)) limit 1',
         [fixtures, emails],
       )
     ).length
   )
     throw new Error('Unexpected accounts at demo IDs. No data changed.');
   await query(
-    'delete from moderation_events where actor_id = any($1::uuid[]) and (entity_id = any($1::uuid[]) or entity_id in (select id from properties where owner_id = any($1::uuid[])))',
+    'delete from moderation_events where actor_id in (select value from json_each(?1)) and (entity_id in (select value from json_each(?1)) or entity_id in (select id from properties where owner_id in (select value from json_each(?1))))',
     [fixtures],
   );
-  await query('delete from booking_requests where tenant_id = $1', [ids.tenant]);
-  await query('delete from app_users where id = any($1::uuid[]) and email = any($2::text[])', [
-    fixtures,
-    emails,
-  ]);
-  await query('delete from email_tokens where email = any($1::text[])', [emails]);
-  await query('delete from mail_outbox where to_email = any($1::text[])', [emails]);
-  await query('delete from support_requests where email = any($1::text[])', [emails]);
+  await query('delete from booking_requests where tenant_id = ?1', [ids.tenant]);
+  await query('delete from properties where owner_id in (select value from json_each(?1)) and is_demo', [fixtures]);
+  // Reuse fixture accounts so a reset never bypasses the last-admin guard.
+  await query('delete from auth_sessions where user_id in (select value from json_each(?1))', [fixtures]);
+  await query('delete from owner_documents where owner_id in (select value from json_each(?1))', [fixtures]);
+  await query('delete from notifications where user_id in (select value from json_each(?1))', [fixtures]);
+  await query('delete from email_tokens where email in (select value from json_each(?1))', [emails]);
+  await query('delete from mail_outbox where to_email in (select value from json_each(?1))', [emails]);
+  await query('delete from support_requests where email in (select value from json_each(?1))', [emails]);
   console.log('cleared previous demo accounts and their listings');
 }
 
@@ -369,7 +364,7 @@ async function insertUser(
 ) {
   await query(
     `insert into app_users (id, email, full_name, phone, role, password_hash, email_verified_at)
-     values ($1, $2, $3, $4, $5, $6, now())
+     values (?1, ?2, ?3, ?4, ?5, ?6, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
      on conflict (id) do update set
        email = excluded.email, full_name = excluded.full_name, phone = excluded.phone,
        role = excluded.role, password_hash = excluded.password_hash,
@@ -426,10 +421,10 @@ async function seed() {
     `insert into owner_profiles (user_id, business_name, contact_phone, whatsapp, city, area, bio,
        verification_status, submitted_at, verified_at, verified_by)
      values
-       ($1, 'Sunrise Stays', '9845012302', '9845012302', 'Bengaluru', 'Koramangala',
-        'Managing three women-first PGs in south Bengaluru since 2016.', 'approved', now(), now(), $3),
-       ($2, 'Nest Living', '9845012303', '9845012303', 'Bengaluru', 'HSR Layout',
-        'Co-living operator with two properties in HSR and Indiranagar.', 'approved', now(), now(), $3)
+       (?1, 'Sunrise Stays', '9845012302', '9845012302', 'Bengaluru', 'Koramangala',
+        'Managing three women-first PGs in south Bengaluru since 2016.', 'approved', strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?3),
+       (?2, 'Nest Living', '9845012303', '9845012303', 'Bengaluru', 'HSR Layout',
+        'Co-living operator with two properties in HSR and Indiranagar.', 'approved', strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?3)
      on conflict (user_id) do update set
        business_name = excluded.business_name, contact_phone = excluded.contact_phone,
        whatsapp = excluded.whatsapp, city = excluded.city, area = excluded.area, bio = excluded.bio,
@@ -440,9 +435,9 @@ async function seed() {
 
   await query(
     `insert into owner_documents (owner_id, doc_type, reference) values
-      ($1, 'id_proof', 'Aadhaar ending 4412 (demo reference)'),
-      ($1, 'property_proof', 'BBMP khata 2019/114 (demo reference)'),
-      ($2, 'id_proof', 'PAN ending 8K4L (demo reference)')
+      (?1, 'id_proof', 'Aadhaar ending 4412 (demo reference)'),
+      (?1, 'property_proof', 'BBMP khata 2019/114 (demo reference)'),
+      (?2, 'id_proof', 'PAN ending 8K4L (demo reference)')
      on conflict do nothing`,
     [ids.ownerPriya, ids.ownerArjun],
   );
@@ -455,7 +450,7 @@ async function seed() {
     await query(
       `insert into properties (id, owner_id, title, description, address, city, area, gender_policy,
          food_policy, amenities, status, moderation_note, submitted_at, published_at, is_demo, pin, h3_cell)
-       values ($1, $2, $3, $4, $5, 'Bengaluru', $6, $7, $8, $9, $10, $11, now(), $12, true, $13, $14)
+       values (?1, ?2, ?3, ?4, ?5, 'Bengaluru', ?6, ?7, ?8, ?9, ?10, ?11, strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?12, true, ?13, ?14)
        on conflict (id) do update set
          owner_id = excluded.owner_id, title = excluded.title, description = excluded.description,
          address = excluded.address, area = excluded.area, gender_policy = excluded.gender_policy,
@@ -483,24 +478,24 @@ async function seed() {
     if (property.status === 'approved') {
       await query(
         `insert into moderation_events (entity_type, entity_id, actor_id, action, reason, created_at)
-         values ('property', $1, $2, 'approve', 'Seeded demo listing approved for local testing', now() - interval '12 days')`,
+         values ('property', ?1, ?2, 'approve', 'Seeded demo listing approved for local testing', strftime('%Y-%m-%dT%H:%M:%fZ','now','-12 days'))`,
         [property.id, ids.admin],
       );
     } else if (property.status === 'rejected') {
       await query(
         `insert into moderation_events (entity_type, entity_id, actor_id, action, reason, created_at)
-         values ('property', $1, $2, 'reject', $3, now() - interval '3 days')`,
+         values ('property', ?1, ?2, 'reject', ?3, strftime('%Y-%m-%dT%H:%M:%fZ','now','-3 days'))`,
         [property.id, ids.admin, property.moderationNote ?? 'Needs changes'],
       );
     } else {
       await query(
         `insert into moderation_events (entity_type, entity_id, actor_id, action, created_at)
-         values ('property', $1, $2, 'submit', now() - interval '1 day')`,
+         values ('property', ?1, ?2, 'submit', strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 day'))`,
         [property.id, property.ownerId],
       );
     }
 
-    await query('delete from property_photos where property_id = $1', [property.id]);
+    await query('delete from property_photos where property_id = ?1', [property.id]);
     let order = 0;
     for (const photoKey of property.photos) {
       const fileName = `${property.id}/${randomUUID()}.jpg`;
@@ -509,7 +504,7 @@ async function seed() {
       await copyFile(path.join(assetsDir, PHOTO_FILES[photoKey]), target);
       await query(
         `insert into property_photos (property_id, storage_path, alt_text, is_cover, sort_order)
-         values ($1, $2, $3, $4, $5)`,
+         values (?1, ?2, ?3, ?4, ?5)`,
         [
           property.id,
           fileName,
@@ -525,24 +520,27 @@ async function seed() {
 
     for (const room of property.rooms) {
       const existing = await query<{ id: string }>(
-        'select id from room_types where property_id = $1 and name = $2',
+        'select id from room_types where property_id = ?1 and name = ?2',
         [property.id, room.name],
       );
       if (existing[0]) {
         await query(
-          `update room_types set sharing = $2, monthly_rent = $3, deposit = $4, total_beds = $5,
-             available_beds = $6 where id = $1`,
+          `update room_types set sharing = ?2, monthly_rent = ?3, deposit = ?4, total_beds = ?5,
+             available_beds = ?6 where id = ?1`,
           [existing[0].id, room.sharing, room.rent, room.deposit, room.total, room.available],
         );
         roomIds.set(`${property.id}:${room.key}`, existing[0].id);
       } else {
         const created = await query<{ id: string }>(
           `insert into room_types (property_id, name, sharing, monthly_rent, deposit, total_beds, available_beds)
-           values ($1, $2, $3, $4, $5, $6, $7) returning id`,
+           values (?1, ?2, ?3, ?4, ?5, ?6, ?7) returning id`,
           [property.id, room.name, room.sharing, room.rent, room.deposit, room.total, room.available],
         );
         roomIds.set(`${property.id}:${room.key}`, created[0]!.id);
       }
+    }
+    if (property.status === 'approved') {
+      await query(`update properties set status = 'approved', published_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') where id = ?1`,[property.id]);
     }
   }
 
@@ -552,18 +550,18 @@ async function seed() {
   await query(
     `insert into booking_requests (id, tenant_id, property_id, room_type_id, rent_at_submission,
        status, visit_at, message, owner_note, terms_accepted_at, decided_at, completed_at, created_at)
-     values ($1, $2, $3, $4, 8200, 'completed', current_date - 18, 'Looking for a quiet room from next month.',
-       'Visit done at 5 pm. Welcome.', now() - interval '21 days', now() - interval '20 days',
-       now() - interval '18 days', now() - interval '21 days')
+     values (?1, ?2, ?3, ?4, 8200, 'completed', date('now','-18 days'), 'Looking for a quiet room from next month.',
+       'Visit done at 5 pm. Welcome.', strftime('%Y-%m-%dT%H:%M:%fZ','now','-21 days'), strftime('%Y-%m-%dT%H:%M:%fZ','now','-20 days'),
+       strftime('%Y-%m-%dT%H:%M:%fZ','now','-18 days'), strftime('%Y-%m-%dT%H:%M:%fZ','now','-21 days'))
      on conflict (id) do update set status = 'completed'`,
     [ids.completedBooking, ids.tenant, ids.sunrise, sunriseDouble],
   );
 
   await query(
     `insert into reviews (id, booking_id, tenant_id, property_id, rating, body, author_name, created_at)
-     values ($1, $2, $3, $4, 5,
+     values (?1, ?2, ?3, ?4, 5,
        'Meals were genuinely home-style and the warden was helpful on the day I moved in. The double sharing room has enough light for morning study.',
-       'Meera', now() - interval '17 days')
+       'Meera', strftime('%Y-%m-%dT%H:%M:%fZ','now','-17 days'))
      on conflict (id) do nothing`,
     [ids.review, ids.completedBooking, ids.tenant, ids.sunrise],
   );
@@ -571,43 +569,32 @@ async function seed() {
   await query(
     `insert into booking_requests (id, tenant_id, property_id, room_type_id, rent_at_submission,
        status, visit_at, message, terms_accepted_at, created_at)
-     values ($1, $2, $3, $4, 15000, 'requested', current_date + 2,
-       'Can I visit on Saturday morning? I work at a studio nearby.', now() - interval '6 hours',
-       now() - interval '6 hours')
+     values (?1, ?2, ?3, ?4, 15000, 'requested', date('now','+2 days'),
+       'Can I visit on Saturday morning? I work at a studio nearby.', strftime('%Y-%m-%dT%H:%M:%fZ','now','-6 hours'),
+       strftime('%Y-%m-%dT%H:%M:%fZ','now','-6 hours'))
      on conflict (id) do nothing`,
     [ids.openBooking, ids.tenant, ids.nest, nestPrivate],
   );
 
   await query(
-    `insert into shortlists (tenant_id, property_id) values ($1, $2)
+    `insert into shortlists (tenant_id, property_id) values (?1, ?2)
      on conflict (tenant_id, property_id) do nothing`,
     [ids.tenant, ids.ecity],
   );
 
   await query(
     `insert into notifications (user_id, kind, title, body, entity_type, entity_id, created_at) values
-      ($1, 'booking_requested', 'Request sent', 'Nest Co-living will confirm your Saturday visit.', 'booking', $2, now() - interval '6 hours'),
-      ($1, 'listing_approved', 'Listing approved', 'Sunrise PG for Women is live in search.', 'property', $3, now() - interval '12 days')
+      (?1, 'booking_requested', 'Request sent', 'Nest Co-living will confirm your Saturday visit.', 'booking', ?2, strftime('%Y-%m-%dT%H:%M:%fZ','now','-6 hours')),
+      (?1, 'listing_approved', 'Listing approved', 'Sunrise PG for Women is live in search.', 'property', ?3, strftime('%Y-%m-%dT%H:%M:%fZ','now','-12 days'))
      `,
     [ids.tenant, ids.openBooking, ids.sunrise],
   );
 
   await query(
     `insert into support_requests (user_id, email, category, message, created_at) values
-      ($1, $2, 'booking', 'The owner asked me to visit at 6 pm but the app shows 10 am. Can you update it?', now() - interval '2 days')
+      (?1, ?2, 'booking', 'The owner asked me to visit at 6 pm but the app shows 10 am. Can you update it?', strftime('%Y-%m-%dT%H:%M:%fZ','now','-2 days'))
      `,
     [ids.tenant, `tenant${DEMO_DOMAIN}`],
-  );
-
-  await query(
-    `insert into plan_definitions (code, name, price_inr, billing_period, summary, entitlements, is_active, is_purchasable, sort_order) values
-      ('listed', 'Listed', 0, 'month', 'Run one verified listing with unlimited booking requests.', array['1 active listing', 'Booking requests and owner contact', 'Email notifications'], true, false, 1),
-      ('growth', 'Growth', 499, 'month', 'For owners adding a second or third PG.', array['Up to 3 active listings', 'Priority placement in area results', 'Verification review in 2 working days'], true, false, 2),
-      ('portfolio', 'Portfolio', 999, 'month', 'For owners running four or more PGs.', array['Unlimited active listings', 'Priority placement in city results', 'Named support contact'], true, false, 3)
-     on conflict (code) do update set
-       name = excluded.name, price_inr = excluded.price_inr, summary = excluded.summary,
-       entitlements = excluded.entitlements, is_active = true, is_purchasable = false,
-       sort_order = excluded.sort_order`,
   );
 
   const approved = properties.filter(property => property.status === 'approved').length;
@@ -615,14 +602,13 @@ async function seed() {
 }
 
 try {
-  await query('begin');
+  client.exec('begin immediate');
   await seed();
-  await query('commit');
+  client.exec('commit');
 } catch (error) {
-  await query('rollback');
+  client.exec('rollback');
   console.error('seed failed:', (error as Error).message);
   process.exitCode = 1;
 } finally {
-  client.release();
-  await pool.end();
+  closeDatabase();
 }

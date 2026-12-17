@@ -2,19 +2,14 @@ import { handleAsNodeRequest } from 'cloudflare:node';
 import { env } from 'cloudflare:workers';
 import { isIP } from 'node:net';
 import process from 'node:process';
+import { d1Driver } from './d1.js';
 import { databaseGate } from './database-gate.js';
 
 const HTTP_PORT = 8787;
 
-interface HyperdriveBinding {
-  connectionString: string;
-}
-
 interface WorkerEnv {
   APP_ENV: string;
-  DATABASE_SCHEMA: string;
-  ADMIN_DB: HyperdriveBinding;
-  RUNTIME_DB: HyperdriveBinding;
+  DB: D1Database;
   AUTH_SECRET?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
@@ -31,7 +26,7 @@ interface WorkerEnv {
 
 type Runtime = {
   app: import('fastify').FastifyInstance;
-  adminQuery<T extends import('pg').QueryResultRow>(sql: string): Promise<T[]>;
+  adminQuery<T extends Record<string, unknown>>(sql: string): Promise<T[]>;
   verifyDatabaseBoundaries(): Promise<void>;
   withRequestDatabase: typeof import('../../api/src/db.js').withRequestDatabase;
   cleanupRateLimitBuckets(): Promise<number>;
@@ -69,8 +64,7 @@ function reportUnavailable(stage: string, start: number, error?: unknown): void 
 
 function missingBindings(workerEnv: WorkerEnv): string[] {
   const missing: string[] = [];
-  if (!workerEnv.ADMIN_DB) missing.push('ADMIN_DB');
-  if (!workerEnv.RUNTIME_DB) missing.push('RUNTIME_DB');
+  if (!workerEnv.DB) missing.push('DB');
   // Upload validation can supply a short stand-in for an encrypted binding.
   // Only initialize Fastify with a production-strength secret at runtime.
   if (typeof workerEnv.AUTH_SECRET !== 'string' || workerEnv.AUTH_SECRET.length < 32
@@ -82,7 +76,6 @@ function exposeWorkerEnvironment(workerEnv: WorkerEnv): void {
   const values: Record<string, string | undefined> = {
     FINDNEARPG_WORKER: '1',
     APP_ENV: workerEnv.APP_ENV,
-    DATABASE_SCHEMA: workerEnv.DATABASE_SCHEMA,
     AUTH_SECRET: workerEnv.AUTH_SECRET,
     GOOGLE_CLIENT_ID: workerEnv.GOOGLE_CLIENT_ID ?? '',
     GOOGLE_CLIENT_SECRET: workerEnv.GOOGLE_CLIENT_SECRET ?? '',
@@ -126,7 +119,7 @@ async function createRuntime(workerEnv: WorkerEnv): Promise<Runtime> {
 }
 
 // Fastify compiles its route matchers with new Function. Workers permit that
-// during module initialization only. Connections still open inside each request.
+// during module initialization only. D1 is accessed only within each invocation.
 const runtime = missingBindings(env).length ? undefined : await createRuntime(env);
 
 async function ensureDatabaseGate(runtime: Runtime): Promise<void> {
@@ -149,7 +142,7 @@ async function serve(request: Request, workerEnv: WorkerEnv): Promise<Response> 
   let stage = 'connection';
   const start = Date.now();
   try {
-    return await runtime.withRequestDatabase(workerEnv, async () => {
+    return await runtime.withRequestDatabase(d1Driver(workerEnv.DB), async () => {
       stage = 'database_checks';
       await ensureDatabaseGate(runtime);
       stage = 'request';
@@ -177,7 +170,7 @@ export default {
       let stage = 'maintenance_connection';
       const start = Date.now();
       try {
-        await runtime.withRequestDatabase(workerEnv, async () => {
+        await runtime.withRequestDatabase(d1Driver(workerEnv.DB), async () => {
           stage = 'maintenance_gate';
           await ensureDatabaseGate(runtime);
           stage = 'maintenance_limits';

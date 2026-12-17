@@ -8,7 +8,7 @@ import { ApiError, forbidden } from './errors.js';
 import { parse } from './http.js';
 
 // Opt-in, single API process. Keep the registry outside the photo tree and web root.
-// Store the same digest that identifies a session in PostgreSQL, never its bearer.
+// Store the same digest that identifies a session in D1, never its bearer.
 const directory = process.env.PUSH_DEVICE_DIR;
 const registration = z.object({
   address: z.string().max(256).regex(/^(Expo|Exponent)PushToken\[[\w-]+\]$/),
@@ -17,9 +17,9 @@ type Device = { address: string; digest: string; since: string };
 type Update = { latest: string | null; now: string };
 const update = async (digest: string) => {
   const [state] = await adminQuery<Update>(
-    `select clock_timestamp()::text as now,
-            (select max(created_at)::text from notifications where user_id = s.user_id and read_at is null) as latest
-     from auth_sessions s where s.token_hash = $1 and s.revoked_at is null and s.expires_at > now()`, [digest]);
+    `select strftime('%Y-%m-%dT%H:%M:%fZ','now') as now,
+            (select max(created_at) from notifications where user_id = s.user_id and read_at is null) as latest
+     from auth_sessions s where s.token_hash = ?1 and s.revoked_at is null and s.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now')`, [digest]);
   return state;
 };
 

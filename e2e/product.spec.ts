@@ -323,18 +323,26 @@ test('Google sign-in handles cancellation, rejects mismatched state and stays of
     if (request.url().endsWith('/api/auth/google/finish')) exchanged = true;
   });
   const signIn = hosts.priya + '/auth/sign-in';
+  // Playwright cannot fulfill redirects in every engine. Intercept the provider
+  // locally and navigate back in the same tab so the browser retains its state.
   await page.route('https://accounts.google.com/**', route => route.fulfill({
-    status: 302, headers: { location: signIn + '?error=access_denied&state=' + state },
+    contentType: 'text/html', body: '<!doctype html><title>OAuth test</title>',
   }));
   await page.goto(hosts.priya + '/auth/sign-up');
   const google = button(page, 'Continue with Google');
+  await expect(google).toBeEnabled();
   await google.focus();
   await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(target.href);
+  await page.goto(signIn + '?error=access_denied&state=' + state);
   await expect(page.getByText(/Google sign-in was cancelled/)).toBeVisible();
   await expect(page).toHaveURL(signIn);
   await expect(field(page, 'Email')).toBeEnabled();
+  await google.click();
+  await expect(page).toHaveURL(target.href);
   await page.goto(signIn + '?state=wrong&code=test');
   await expect(page.getByText(/Google sign-in expired/)).toBeVisible();
+  await expect(page).toHaveURL(signIn);
   expect(exchanged).toBe(false);
   await page.goto(hosts.admin + '/auth/sign-in');
   await expect(field(page, 'Email')).toBeVisible();

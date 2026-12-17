@@ -37,7 +37,7 @@ export async function sendMail(mail: Mail): Promise<void> {
       throw new ApiError(503, 'Email delivery could not be confirmed. Check your inbox before requesting another code.', 'mail_unconfirmed');
     }
   }
-  await adminQuery('insert into mail_outbox (to_email, subject, body) values ($1, $2, $3)', [
+  await adminQuery('insert into mail_outbox (to_email, subject, body) values (?1, ?2, ?3)', [
     mail.to,
     mail.subject,
     mail.text,

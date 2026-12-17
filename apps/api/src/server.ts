@@ -2,19 +2,17 @@ import { mkdir } from 'node:fs/promises';
 import { buildApp } from './app.js';
 import { config } from './config.js';
 import { createNodePhotoServices } from './node-photo-services.js';
-import { adminQuery, closePool, verifyDatabaseBoundaries } from './db.js';
+import { adminQuery, verifyDatabaseBoundaries } from './db.js';
 import { cleanupRateLimitBuckets } from './rate-limit-store.js';
 import { retryPendingAccountDeletions } from './account-deletion.js';
-import { DatabaseGateError } from './database-security.js';
+import { closeDatabase, migrate } from './local-database.js';
 
 // Complete the mandatory gate before initializing the server or background jobs.
 try {
+  migrate();
   await verifyDatabaseBoundaries();
 } catch (error) {
-  const reason = error instanceof DatabaseGateError
-    ? [...new Set(error.findings.map(f => f.category))].join(',')
-    : 'unavailable';
-  console.error('[database-security] startup blocked', reason);
+  console.error('[database] startup blocked', error instanceof Error ? error.message : 'unavailable');
   process.exit(1);
 }
 await mkdir(config.uploadDir, { recursive: true });
@@ -50,7 +48,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     clearInterval(rateLimitCleanup);
     clearInterval(accountDeletionWorker);
     await app.close();
-    await closePool();
+    closeDatabase();
     process.exit(0);
   });
 }

@@ -1,6 +1,5 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { assertSeparateDatabaseLogins, databaseConfig } from './database-config.js';
 import { resolveMailSettings } from './mail-settings.js';
 
 const cloudflareWorker = process.env.FINDNEARPG_WORKER === '1';
@@ -24,18 +23,6 @@ if (!['local', 'staging', 'production'].includes(appEnv)) {
   throw new Error(`APP_ENV must be local, staging or production (received ${appEnv})`);
 }
 
-const databaseSchema = process.env.DATABASE_SCHEMA;
-const privilegedDatabaseUrl = cloudflareWorker ? '' : required('DATABASE_URL');
-const runtimeDatabaseUrl = process.env.APP_DATABASE_URL ?? (
-  appEnv === 'local' ? privilegedDatabaseUrl : ''
-);
-if (!cloudflareWorker && !runtimeDatabaseUrl) throw new Error('Set APP_DATABASE_URL to a dedicated restricted runtime login');
-// Hyperdrive supplies connection strings through separate bindings. The Worker
-// startup gate verifies the actual PostgreSQL users and role graph after connect.
-if (appEnv !== 'local' && !cloudflareWorker) {
-  assertSeparateDatabaseLogins(privilegedDatabaseUrl, runtimeDatabaseUrl);
-}
-
 const uploadDirSetting = process.env.UPLOAD_DIR ?? './var/uploads';
 if (appEnv !== 'local' && !cloudflareWorker) {
   if (!process.env.UPLOAD_DIR || !path.isAbsolute(process.env.UPLOAD_DIR)) {
@@ -53,19 +40,8 @@ export const config = {
   trustProxy: cloudflareWorker ? true : process.env.TRUST_PROXY?.split(',')
     .map((item) => item.trim())
     .filter(Boolean),
-  database: databaseConfig(
-    privilegedDatabaseUrl,
-    process.env.SUPABASE_DB_PASSWORD,
-    databaseSchema,
-    cloudflareWorker,
-  ),
-  runtimeDatabase: databaseConfig(
-    runtimeDatabaseUrl,
-    process.env.APP_DATABASE_PASSWORD,
-    databaseSchema,
-    cloudflareWorker,
-  ),
-  runtimeDatabaseExplicit: cloudflareWorker || Boolean(process.env.APP_DATABASE_URL),
+  localDatabase: process.env.LOCAL_D1_FILE === ':memory:' ? ':memory:'
+    : path.resolve(repoRoot, process.env.LOCAL_D1_FILE || 'var/d1/findnearpg.sqlite'),
   authSecret: required('AUTH_SECRET'),
   googleClientId: process.env.GOOGLE_CLIENT_ID?.trim() ?? '',
   googleClientSecret: process.env.GOOGLE_CLIENT_SECRET?.trim() ?? '',

@@ -1,9 +1,9 @@
 import type { FastifyInstance } from 'fastify';
-import type { QueryResultRow } from 'pg';
+import { batch, guard, statement } from '../db.js';
 import { z } from 'zod';
 import { moderationDecisionSchema } from '@findnearpg/shared';
 import { requireAdmin } from '../auth.js';
-import { withUser } from '../db.js';
+import * as db from '../db.js';
 import { badRequest, notFound } from '../errors.js';
 import { iso, parse } from '../http.js';
 import {
@@ -16,7 +16,7 @@ import {
 } from '../sql.js';
 
 type Cursor = { time: string | null; id: string };
-type CursorRow = QueryResultRow & { cursor_time: string | null; cursor_id: string };
+type CursorRow = { cursor_time: string | null; cursor_id: string };
 const PAGE_SIZE = 100;
 
 function decodeCursor(value: unknown): Cursor | null {
@@ -46,9 +46,20 @@ const adminAction = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('revoke'), reason: z.enum(['account request', 'security concern']) }),
 ]);
 
+const now = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
+
+function audit(adminId: string, kind: string, target: string, action: string, reason?: string | null) {
+  return [
+    guard('changes() = 1'),
+    guard("exists (select 1 from app_users where id = ?1 and role = 'admin')", [adminId]),
+    statement(`insert into moderation_events (entity_type,entity_id,actor_id,action,reason)
+      values (?1,?2,?3,?4,?5)`, [kind,target,adminId,action,reason ?? null]),
+  ];
+}
+
 export async function adminRoutes(app: FastifyInstance) {
   app.get('/admin/activity', async (request, reply) => {
-    const admin = await requireAdmin(request);
+    await requireAdmin(request);
     reply.header('cache-control', 'private, no-store');
     const query = parse(z.strictObject({
       kind: z.enum(['reviews', 'sessions']), cursor: z.string().max(512).optional(),
@@ -56,29 +67,30 @@ export async function adminRoutes(app: FastifyInstance) {
     const cursor = decodeCursor(query.cursor);
     if (cursor && !cursor.time) throw badRequest('Invalid page cursor');
     const values = [cursor?.time ?? null, cursor?.id ?? null, PAGE_SIZE + 1];
-    return withUser({ userId: admin.id, role: admin.role }, async (client) => {
-      if (query.kind === 'reviews') {
-        const { rows } = await client.query<CursorRow & {
-          title: string; body: string; rating: number; status: 'published' | 'hidden';
-        }>(`select rv.id as cursor_id, rv.rating, rv.body, rv.status, p.title,
-            to_char(rv.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor_time
-           from reviews rv join properties p on p.id = rv.property_id
-           where ($1::timestamptz is null or (rv.created_at, rv.id) < ($1::timestamptz, $2::uuid))
-           order by rv.created_at desc, rv.id desc limit $3`, values);
-        return { items: rows.slice(0, PAGE_SIZE).map(row => ({
-          kind: 'review', id: row.cursor_id, createdAt: row.cursor_time, title: row.title,
-          status: row.status, rating: row.rating, body: row.body,
-        })), nextCursor: nextCursor(rows) };
-      }
-      const { rows } = await client.query<CursorRow & { full_name: string; role: 'tenant' | 'owner' }>(
-        `select s.id as cursor_id, s.full_name, s.role,
-            to_char(s.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor_time
-           from fn_admin_sessions($1, $2) s
-           order by s.created_at desc, s.id desc limit $3`, values);
+    if (query.kind === 'reviews') {
+      const { rows } = await db.query<CursorRow & {
+        title: string; body: string; rating: number; status: 'published' | 'hidden';
+      }>(`select rv.id as cursor_id, rv.rating, rv.body, rv.status, p.title,
+          rv.created_at as cursor_time
+         from reviews rv join properties p on p.id = rv.property_id
+         where (?1 is null or (rv.created_at, rv.id) < (?1, ?2))
+         order by rv.created_at desc, rv.id desc limit ?3`, values);
       return { items: rows.slice(0, PAGE_SIZE).map(row => ({
-        kind: 'session', id: row.cursor_id, createdAt: row.cursor_time, fullName: row.full_name, role: row.role,
+        kind: 'review', id: row.cursor_id, createdAt: row.cursor_time, title: row.title,
+        status: row.status, rating: row.rating, body: row.body,
       })), nextCursor: nextCursor(rows) };
-    });
+    }
+    const { rows } = await db.query<CursorRow & { full_name: string; role: 'tenant' | 'owner' }>(
+      `select s.id as cursor_id, u.full_name, u.role,
+          s.created_at as cursor_time
+         from auth_sessions s join app_users u on u.id = s.user_id
+         where u.role in ('tenant','owner') and s.revoked_at is null
+           and s.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now')
+           and (?1 is null or (s.created_at, s.id) < (?1, ?2))
+         order by s.created_at desc, s.id desc limit ?3`, values);
+    return { items: rows.slice(0, PAGE_SIZE).map(row => ({
+      kind: 'session', id: row.cursor_id, createdAt: row.cursor_time, fullName: row.full_name, role: row.role,
+    })), nextCursor: nextCursor(rows) };
   });
 
   app.post('/admin/activity/:id', async (request, reply) => {
@@ -86,49 +98,56 @@ export async function adminRoutes(app: FastifyInstance) {
     reply.header('cache-control', 'private, no-store');
     const { id } = parse(z.object({ id: z.uuid() }), request.params);
     const { action, reason } = parse(adminAction, request.body);
-    await withUser({ userId: admin.id, role: admin.role }, client =>
-      client.query('select fn_admin_action($1, $2, $3)', [id, action, reason]));
+    const revoke = action === 'revoke';
+    await batch([
+      revoke
+        ? statement(`update auth_sessions set revoked_at = ${now} where id = ?1 and revoked_at is null
+            and expires_at > ${now} and user_id in (select id from app_users where role in ('owner','tenant'))`, [id])
+        : statement('update reviews set status = ?2 where id = ?1 and status <> ?2',
+          [id,action === 'hide' ? 'hidden' : 'published']),
+      ...audit(admin.id, revoke ? 'session' : 'review', id, action, reason),
+    ]);
     return { ok: true };
   });
 
   app.get('/admin/queue', async (request) => {
-    const admin = await requireAdmin(request);
+    await requireAdmin(request);
     const query = request.query as { ownerCursor?: unknown; propertyCursor?: unknown };
     const ownerCursor = decodeCursor(query.ownerCursor);
     const propertyCursor = decodeCursor(query.propertyCursor);
-    const result = await withUser({ userId: admin.id, role: admin.role }, async (client) => {
-      const ownerRows = await client.query<OwnerProfileRow & { email: string; full_name: string; cursor_time: string | null; cursor_id: string }>(
-        `select op.*, fn_visible_user_email(u.id) as email, u.full_name,
-                to_char(op.submitted_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor_time,
+    const result = await (async () => {
+      const ownerRows = await db.query<OwnerProfileRow & { email: string; full_name: string; cursor_time: string | null; cursor_id: string }>(
+        `select op.*, u.email as email, u.full_name,
+                op.submitted_at as cursor_time,
                 op.user_id as cursor_id
          from owner_profiles op join app_users u on u.id = op.user_id
          where op.verification_status = 'pending' and (
-           $1::uuid is null or
-           ($3::boolean and op.submitted_at is null and op.user_id > $1::uuid) or
-           (not $3::boolean and (op.submitted_at is null or
-             (op.submitted_at, op.user_id) > ($2::timestamptz, $1::uuid)))
+           ?1 is null or
+           (?3 and op.submitted_at is null and op.user_id > ?1) or
+           (not ?3 and (op.submitted_at is null or
+             (op.submitted_at, op.user_id) > (?2, ?1)))
          )
-         order by op.submitted_at asc nulls last, op.user_id asc limit $4`,
+         order by op.submitted_at asc nulls last, op.user_id asc limit ?4`,
         [ownerCursor?.id ?? null, ownerCursor?.time ?? null, ownerCursor?.time === null, PAGE_SIZE + 1],
       );
-      const propertyRows = await client.query<ListingRow & { owner_name: string; cursor_time: string | null; cursor_id: string }>(
+      const propertyRows = await db.query<ListingRow & { owner_name: string; cursor_time: string | null; cursor_id: string }>(
         `select ${LISTING_FIELDS}, p.pin, u.full_name as owner_name,
-                to_char(p.submitted_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor_time,
+                p.submitted_at as cursor_time,
                 p.id as cursor_id
          ${LISTING_FROM}
          join app_users u on u.id = p.owner_id
          where p.status = 'pending' and (
-           $1::uuid is null or
-           ($3::boolean and p.submitted_at is null and p.id > $1::uuid) or
-           (not $3::boolean and (p.submitted_at is null or
-             (p.submitted_at, p.id) > ($2::timestamptz, $1::uuid)))
+           ?1 is null or
+           (?3 and p.submitted_at is null and p.id > ?1) or
+           (not ?3 and (p.submitted_at is null or
+             (p.submitted_at, p.id) > (?2, ?1)))
          )
-         order by p.submitted_at asc nulls last, p.id asc limit $4`,
+         order by p.submitted_at asc nulls last, p.id asc limit ?4`,
         [propertyCursor?.id ?? null, propertyCursor?.time ?? null, propertyCursor?.time === null, PAGE_SIZE + 1],
       );
       const owners = ownerRows.rows.slice(0, PAGE_SIZE);
       const properties = propertyRows.rows.slice(0, PAGE_SIZE);
-      const documents = await client.query<{
+      const documents = await db.query<{
         owner_id: string;
         id: string;
         doc_type: string;
@@ -138,11 +157,11 @@ export async function adminRoutes(app: FastifyInstance) {
         `select d.owner_id, d.id, d.doc_type, d.reference, d.created_at
          from owner_documents d
          join owner_profiles op on op.user_id = d.owner_id
-         where op.user_id = any($1::uuid[])
+         where op.user_id in (select value from json_each(?1))
          order by d.created_at desc`,
         [owners.map((owner) => owner.user_id)],
       );
-      const events = await client.query<{
+      const events = await db.query<{
         id: string;
         entity_type: string;
         entity_id: string;
@@ -164,7 +183,7 @@ export async function adminRoutes(app: FastifyInstance) {
         events: events.rows,
         documents: documents.rows,
       };
-    });
+    })();
 
     return {
       owners: result.owners.map((owner) => ({
@@ -200,18 +219,16 @@ export async function adminRoutes(app: FastifyInstance) {
   });
 
   app.get('/admin/listings', async (request) => {
-    const admin = await requireAdmin(request);
+    await requireAdmin(request);
     const { status, cursor: rawCursor } = request.query as { status?: string; cursor?: unknown };
     const cursor = decodeCursor(rawCursor);
-    const rows = await withUser({ userId: admin.id, role: admin.role }, async (client) =>
-      client.query<ListingRow & CursorRow>(
+    const rows = await db.query<ListingRow & CursorRow>(
         `select ${LISTING_FIELDS}, p.created_at as cursor_time, p.id as cursor_id ${LISTING_FROM}
-         where ($1::text is null or p.status = $1) and
-           ($2::uuid is null or (p.created_at, p.id) < ($3::timestamptz, $2::uuid))
-         order by p.created_at desc, p.id desc limit $4`,
+         where (?1 is null or p.status = ?1) and
+           (?2 is null or (p.created_at, p.id) < (?3, ?2))
+         order by p.created_at desc, p.id desc limit ?4`,
         [status ?? null, cursor?.id ?? null, cursor?.time ?? null, PAGE_SIZE + 1],
-      ),
-    );
+      );
     return { items: rows.rows.slice(0, PAGE_SIZE).map(mapListing), nextCursor: nextCursor(rows.rows) };
   });
 
@@ -219,15 +236,22 @@ export async function adminRoutes(app: FastifyInstance) {
     const admin = await requireAdmin(request);
     const { id } = request.params as { id: string };
     const input = parse(moderationDecisionSchema, request.body);
+    if (input.action === 'reject' && !input.reason?.trim()) throw badRequest('A rejection reason is required');
     if (input.action === 'archive') throw badRequest('Owners are approved or rejected');
-    const profile = await withUser({ userId: admin.id, role: admin.role }, async (client) => {
-      const result = await client.query<OwnerProfileRow>('select * from fn_moderate_owner($1, $2, $3)', [
-        id,
-        input.action,
-        input.reason ?? null,
-      ]);
-      return result.rows[0];
-    });
+    const approved = input.action === 'approve';
+    const reason = input.reason ?? null;
+    await batch([
+      statement(`update owner_profiles set verification_status = ?2, rejection_reason = ?3,
+        verified_at = case when ?4 then ${now} end, verified_by = ?5
+        where user_id = ?1 and verification_status in ('pending','rejected','approved')`,
+      [id, approved ? 'approved' : 'rejected', approved ? null : reason, approved, approved ? admin.id : null]),
+      ...audit(admin.id, 'owner_profile', id, input.action, reason),
+      statement(`insert into notifications(user_id,kind,title,body,entity_type,entity_id)
+        values (?1,?2,?3,?4,'owner_profile',?1)`, [id, approved ? 'owner_approved' : 'owner_rejected',
+        approved ? 'Owner verification approved' : 'Owner verification needs attention',
+        reason ?? 'You can now publish listings.']),
+    ]);
+    const [profile] = await db.adminQuery<OwnerProfileRow>('select * from owner_profiles where user_id = ?1', [id]);
     if (!profile) throw notFound('Owner not found');
     return { profile: mapOwnerProfile(profile) };
   });
@@ -236,22 +260,42 @@ export async function adminRoutes(app: FastifyInstance) {
     const admin = await requireAdmin(request);
     const { id } = request.params as { id: string };
     const input = parse(moderationDecisionSchema, request.body);
-    const listing = await withUser({ userId: admin.id, role: admin.role }, async (client) => {
-      const result = await client.query<ListingRow>('select * from fn_moderate_property($1, $2, $3)', [
-        id,
-        input.action,
-        input.reason ?? null,
-      ]);
-      return result.rows[0];
-    });
+    if (input.action === 'reject' && !input.reason?.trim()) throw badRequest('A rejection reason is required');
+    const reason = input.reason ?? null;
+    const decision = {
+      approve: {
+        sql: `update properties set status = 'approved', published_at = coalesce(published_at,${now}),
+          moderation_note = null, archived_at = null where id = ?1 and status in ('pending','rejected')
+          and exists (select 1 from owner_profiles where user_id = properties.owner_id and verification_status = 'approved')`,
+        kind: 'listing_approved', title: 'Listing approved', body: null,
+      },
+      reject: {
+        sql: `update properties set status = 'rejected', moderation_note = ?2, published_at = null
+          where id = ?1 and status in ('pending','approved')`,
+        kind: 'listing_rejected', title: 'Listing needs changes', body: reason,
+      },
+      archive: {
+        sql: `update properties set status = 'archived', archived_at = ${now}, published_at = null
+          where id = ?1 and status <> 'archived'`,
+        kind: 'listing_archived', title: 'Listing archived', body: reason ?? 'This listing is no longer shown in search.',
+      },
+    }[input.action];
+    await batch([
+      statement(decision.sql, input.action === 'reject' ? [id,reason] : [id]),
+      ...audit(admin.id, 'property', id, input.action, reason),
+      statement(`insert into notifications(user_id,kind,title,body,entity_type,entity_id)
+        select owner_id,?2,?3,coalesce(?4,title || ' is now live in search.'),'property',id from properties where id = ?1`,
+      [id,decision.kind,decision.title,decision.body]),
+    ]);
+    const [listing] = await db.adminQuery<ListingRow>(`select ${LISTING_FIELDS} ${LISTING_FROM} where p.id = ?1`,[id]);
     if (!listing) throw notFound('Listing not found');
     return { listing: mapListing(listing) };
   });
 
   app.get('/admin/stats', async (request) => {
-    const admin = await requireAdmin(request);
-    const rows = await withUser({ userId: admin.id, role: admin.role }, async (client) => (
-      await client.query<{
+    await requireAdmin(request);
+    const rows = await (
+      await db.query<{
       tenants: string;
       owners: string;
       pending_owners: string;
@@ -262,25 +306,25 @@ export async function adminRoutes(app: FastifyInstance) {
       support_open: string;
       }>(
       `select
-        (select count(*)::text from app_users where role = 'tenant') as tenants,
-        (select count(*)::text from app_users where role = 'owner') as owners,
-        (select count(*)::text from owner_profiles where verification_status = 'pending') as pending_owners,
-        (select count(*)::text from properties where status = 'approved' and archived_at is null) as listings,
-        (select json_build_object(
+        (select count(*) from app_users where role = 'tenant') as tenants,
+        (select count(*) from app_users where role = 'owner') as owners,
+        (select count(*) from owner_profiles where verification_status = 'pending') as pending_owners,
+        (select count(*) from properties where status = 'approved' and archived_at is null) as listings,
+        (select json_object(
            'drafts', count(*) filter (where p.status = 'draft'),
            'returned', count(*) filter (where p.status = 'rejected'),
            'missingRooms', count(*) filter (where p.status = 'approved' and r.property_id is null),
            'searchable', count(*) filter (where p.status = 'approved' and r.property_id is not null),
            'available', count(*) filter (where p.status = 'approved' and r.open)
          ) from properties p left join (
-           select property_id, bool_or(available_beds > 0) as open from room_types group by property_id
+           select property_id, max(available_beds > 0) as open from room_types group by property_id
          ) r on r.property_id = p.id
          where p.archived_at is null and not p.is_demo) as inventory,
-        (select count(*)::text from properties where status = 'pending') as pending_listings,
-        (select count(*)::text from booking_requests) as bookings,
-        (select count(*)::text from support_requests where status = 'open') as support_open`,
+        (select count(*) from properties where status = 'pending') as pending_listings,
+        (select count(*) from booking_requests) as bookings,
+        (select count(*) from support_requests where status = 'open') as support_open`,
       )
-    ).rows);
+    ).rows;
     const row = rows[0]!;
     return {
       tenants: Number(row.tenants),
@@ -295,13 +339,13 @@ export async function adminRoutes(app: FastifyInstance) {
   });
 
   app.get('/admin/support', async (request) => {
-    const admin = await requireAdmin(request);
+    await requireAdmin(request);
     const { cursor: rawCursor, status } = request.query as { cursor?: unknown; status?: string };
     if (status && !['all', 'open', 'closed'].includes(status)) throw badRequest('Invalid support status filter');
     const statusFilter = status === 'all' ? null : status ?? null;
     const cursor = decodeCursor(rawCursor);
-    const rows = await withUser({ userId: admin.id, role: admin.role }, async (client) => (
-      await client.query<{
+    const rows = await (
+      await db.query<{
       id: string;
       email: string;
       category: string;
@@ -312,15 +356,15 @@ export async function adminRoutes(app: FastifyInstance) {
       cursor_id: string;
       }>(
         `select id, email, category, message, status, created_at,
-                to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor_time,
+                created_at as cursor_time,
                 id as cursor_id
          from support_requests
-         where ($1::text is null or status = $1) and
-           ($2::uuid is null or (created_at, id) < ($3::timestamptz, $2::uuid))
-         order by created_at desc, id desc limit $4`,
+         where (?1 is null or status = ?1) and
+           (?2 is null or (created_at, id) < (?3, ?2))
+         order by created_at desc, id desc limit ?4`,
         [statusFilter, cursor?.id ?? null, cursor?.time ?? null, PAGE_SIZE + 1],
       )
-    ).rows);
+    ).rows;
     return {
       items: rows.slice(0, PAGE_SIZE).map((row) => ({
         id: row.id,
@@ -339,9 +383,8 @@ export async function adminRoutes(app: FastifyInstance) {
     const { id } = request.params as { id: string };
     const { status } = (request.body ?? {}) as { status?: string };
     if (status !== 'open' && status !== 'closed') throw badRequest('Status must be open or closed');
-    const changed = await withUser({ userId: admin.id, role: admin.role }, async (client) =>
-      client.query('update support_requests set status = $2 where id = $1 returning id', [id, status]),
-    );
+    const changed = await db.query(`update support_requests set status = ?2 where id = ?1
+        and exists (select 1 from app_users where id = ?3 and role = 'admin') returning id`, [id,status,admin.id]);
     if (!changed.rowCount) throw notFound('Support request not found');
     return { ok: true };
   });

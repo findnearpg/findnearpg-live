@@ -46,3 +46,8 @@ test-results/
 var/qa/
 /.cloudflare/
 /.cxx/
+var/d1/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.sqlite-journal

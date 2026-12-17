@@ -1,28 +1,10 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { expect, it } from 'vitest';
+import { query, withRequestDatabase, type Driver } from '../src/db.js';
 
-afterEach(() => {
-  vi.unstubAllEnvs();
-  vi.doUnmock('../src/config.js');
-  vi.resetModules();
-});
-
-it('opens neither Worker socket before first use and never falls back outside a request', async () => {
-  vi.stubEnv('FINDNEARPG_WORKER', '1');
-  vi.doMock('../src/config.js', () => ({
-    config: { database: { connection: {} }, runtimeDatabase: { connection: {} }, isProduction: true },
-  }));
-  const { pool, appPool, withRequestDatabase, closePool } = await import('../src/db.js');
-  const bindings = {
-    ADMIN_DB: { connectionString: 'postgresql://admin@127.0.0.1:1/unused' },
-    RUNTIME_DB: { connectionString: 'postgresql://runtime@127.0.0.1:1/unused' },
-  };
-  try {
-    await expect(withRequestDatabase(bindings, async () => 'no data required')).resolves.toBe('no data required');
-    const failure = new Error('operation interrupted');
-    await expect(withRequestDatabase(bindings, async () => { throw failure; })).rejects.toBe(failure);
-    expect(() => pool.connect()).toThrow('requires a request scope');
-    expect(() => appPool.connect()).toThrow('requires a request scope');
-  } finally {
-    await closePool();
-  }
+it('isolates D1 bindings across invocations and fails closed after an exception', async () => {
+  const driver = (n: number): Driver => async () => [{ rows: [{ n }], rowCount: 1 }];
+  const read = () => query('select 1 as n').then(r => r.rows[0]?.n);
+  await expect(Promise.all([1, 2].map(n => withRequestDatabase(driver(n), read)))).resolves.toEqual([1,2]);
+  await expect(withRequestDatabase(driver(3), async () => { throw new Error('interrupted'); })).rejects.toThrow('interrupted');
+  await expect(read()).rejects.toThrow('requires a request scope');
 });

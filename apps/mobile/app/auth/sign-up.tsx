@@ -6,7 +6,7 @@ import { ApiError, errorMessage } from '../../src/api';
 import { GoogleSignIn } from '../../src/GoogleSignIn';
 import { returnPath, useAuth } from '../../src/auth';
 import { space } from '../../src/theme';
-import { nativeRole, audience, portal } from '../../src/portal';
+import { nativeRole, audience, legacyWebApi, portal } from '../../src/portal';
 import { AppText, BrandMark, Button, Card, Field, Notice, Screen } from '../../src/ui';
 
 type Role = 'tenant' | 'owner';
@@ -81,7 +81,7 @@ export default function SignUpScreen() {
       </View>
 
       <Card style={{ gap: space.md, padding: space.lg }}>
-        <GoogleSignIn next={next} disabled={busy} busy={googleBusy} setBusy={setGoogleBusy} />
+        {!legacyWebApi && <GoogleSignIn next={next} disabled={busy} busy={googleBusy} setBusy={setGoogleBusy} />}
         <Field
           label="Full name"
           value={fullName}

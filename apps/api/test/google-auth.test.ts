@@ -3,8 +3,9 @@ import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { config } from '../src/config.js';
-import { adminQuery, closePool, withUser } from '../src/db.js';
+import { adminQuery } from '../src/db.js';
 import { createNodePhotoServices } from '../src/node-photo-services.js';
+import { closeDatabase } from '../src/local-database.js';
 import { resetTestDatabase } from './reset-db.js';
 
 const app = buildApp(createNodePhotoServices(config.uploadDir));
@@ -44,7 +45,7 @@ beforeAll(async () => {
 afterAll(async () => {
   vi.unstubAllGlobals();
   await app.close();
-  await closePool();
+  closeDatabase();
 });
 
 type Headers = Record<string, string>;
@@ -126,7 +127,7 @@ it('creates a verified Gmail renter without sending an email code or giving owne
   expect(response.statusCode).toBe(200);
   expect(response.json()).toMatchObject({ user: { emailVerified: true, role: 'tenant', ownerStatus: null } });
   expect(response.headers['set-cookie']).toMatch(/^fnpg_tenant=/);
-  expect(await adminQuery('select 1 from email_tokens where email = $1', [identity.email])).toHaveLength(0);
+  expect(await adminQuery('select 1 from email_tokens where email = ?1', [identity.email])).toHaveLength(0);
 });
 
 it('resolves a pending signup without retaining the untrusted password or email code', async () => {
@@ -142,8 +143,7 @@ it('resolves a pending signup without retaining the untrusted password or email 
   expect((await post('signin', owner, { email, password })).statusCode).toBe(401);
   expect(await adminQuery('select 1 from email_tokens where consumed_at is null')).toHaveLength(0);
   expect((await finish(owner, input)).statusCode).toBe(401);
-  await expect(withUser({ userId: null, role: 'anon' }, client =>
-    client.query('select google_subject from app_users limit 0'))).rejects.toMatchObject({ code: '42501' });
+  expect(response.json().user).not.toHaveProperty('google_subject');
 });
 
 it('uses the same owner in the installed app, with a distinct bearer session and a fixed callback', async () => {
@@ -165,9 +165,9 @@ it('uses the same owner in the installed app, with a distinct bearer session and
 it('preserves verified renter credentials, profile and role when linking an authoritative Google email', async () => {
   const email = 'renter-google@example.test';
   await adminQuery(`insert into app_users(email, full_name, role, password_hash, email_verified_at)
-    values ($1, 'Existing Renter', 'tenant', 'previous', now())`, [email]);
+    values (?1, 'Existing Renter', 'tenant', 'previous', strftime('%Y-%m-%dT%H:%M:%fZ','now'))`, [email]);
   const response = await finish(renter, await authorize(renter, { email, sub: 'renter-test' }));
   expect(response.json()).toMatchObject({ token: 'cookie', user: { role: 'tenant', fullName: 'Existing Renter' } });
-  expect(await adminQuery('select password_hash, google_subject from app_users where email = $1', [email]))
+  expect(await adminQuery('select password_hash, google_subject from app_users where email = ?1', [email]))
     .toEqual([{ password_hash: 'previous', google_subject: 'renter-test' }]);
 });

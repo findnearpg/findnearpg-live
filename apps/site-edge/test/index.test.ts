@@ -3,6 +3,19 @@ import { handleSiteRequest } from "../src/index.js";
 
 const domain = "rajesh-tv-163ff7a3.workers.dev";
 
+it("only enables the older API profile from the website binding on each portal", async () => {
+	for (const role of ["tenant", "owner", "admin"] as const) {
+		const { bindings } = env(role);
+		const host = role === "tenant" ? "www" : role;
+		const request = new Request(`https://${host}.${domain}/auth/sign-in?apiProfile=012`);
+		const current = await handleSiteRequest(request, bindings);
+		expect(await current.text()).not.toContain("data-api-profile");
+		const legacy = await handleSiteRequest(request, { ...bindings, SITE_API_PROFILE: "012" });
+		expect(await legacy.text()).toContain('data-api-profile="012"');
+		expect(legacy.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+	}
+});
+
 it("keeps OAuth callbacks out of referrers, caches and public HTML", async () => {
 	const { bindings } = env("owner");
 	const response = await handleSiteRequest(new Request("https://owner." + domain + "/auth/sign-in?state=test&code=private-code"), bindings);

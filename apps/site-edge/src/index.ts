@@ -8,6 +8,7 @@ interface SiteEnv {
 	API: { fetch(request: Request): Promise<Response> };
 	ASSETS: { fetch(request: Request): Promise<Response> };
 	SITE_ROLE: UserRole;
+	SITE_API_PROFILE?: string;
 	WEB_DOMAIN: string;
 	INDEXING_ENABLED: string;
 	HSTS_MAX_AGE?: string;
@@ -229,10 +230,12 @@ async function serveSite(request: Request, env: SiteEnv): Promise<Response> {
 		return securityResponse(new Response(null, { status, headers }), noIndex);
 	}
 
+	// A website-only rollout can keep the existing API until its coordinated upgrade.
+	const compatibility = env.SITE_API_PROFILE === "012" ? 'data-api-profile="012" ' : "";
 	const html = publicShell(await page.text(), site.role, route, site.origin, guest)
 		.replace(/<noscript>[\s\S]*?<\/noscript>/, fallback => content
 			? "<noscript>Sign-in, saving and visit requests require JavaScript.</noscript>" : fallback)
-		.replace("<html ", `<html data-indexing="${indexable && status === 200 && !unavailableSearch ? "public" : "off"}" `)
+		.replace("<html ", `<html ${compatibility}data-indexing="${indexable && status === 200 && !unavailableSearch ? "public" : "off"}" `)
 		.replace(/<!--portal-meta-->[\s\S]*?<!--\/portal-meta-->/, () => portalHead(site.role, route, site.origin, !noIndex, url.searchParams.get("view"), url.search, content?.detail))
 		.replace('<div id="root"></div>', () => '<div id="root">' + (content?.html ?? "") + "</div>" +
 			(!guest && content?.initial ? '<script type="application/json" id="initial-search">' + content.initial + "</script>" : ""));

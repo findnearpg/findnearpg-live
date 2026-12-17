@@ -3,7 +3,8 @@ import { lstat, mkdir, mkdtemp, readdir, realpath, rename } from 'node:fs/promis
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { config } from '../src/config.js';
-import { closePool, pool } from '../src/db.js';
+import { closeDatabase, localDatabase } from '../src/local-database.js';
+import * as db from '../src/db.js';
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const graceMs = 24 * 60 * 60 * 1000;
@@ -12,18 +13,13 @@ const graceMs = 24 * 60 * 60 * 1000;
 export async function reconcileUploads(root: string, approvedPlan?: string) {
   if (config.appEnv === 'production') throw new Error('Production reconciliation disabled');
   const base = await realpath(root);
-  const db = await pool.connect();
+  const connection = localDatabase();
+  connection.exec(approvedPlan ? 'begin immediate' : 'begin');
   try {
-    await db.query('begin');
-    if (approvedPlan) {
-      // Fail if a writer is active, and block reference changes until the move finishes.
-      await db.query('lock table property_photos, owner_documents, account_deletion_jobs in share mode nowait');
-    }
-    await db.query('set local row_security = off');
     const { rows } = await db.query<{ ref: string }>(
       'select storage_path as ref from property_photos union all ' +
       'select storage_path from owner_documents where storage_path is not null union all ' +
-      "select unnest(file_paths) from account_deletion_jobs where status = 'pending'",
+      "select value from account_deletion_jobs, json_each(file_paths) where status = 'pending'",
     );
     const keep = new Set(rows.map(({ ref }) => ref.replaceAll('\\', '/').toLowerCase()));
     const candidates: { ref: string; size: number; mtime: number }[] = [];
@@ -44,7 +40,7 @@ export async function reconcileUploads(root: string, approvedPlan?: string) {
       }
     }
     candidates.sort((a, b) => a.ref.localeCompare(b.ref));
-    const { rows: [identity] } = await db.query('select current_database(), current_schema(), inet_server_addr(), inet_server_port()');
+    const identity = config.localDatabase;
     const plan = createHash('sha256').update(JSON.stringify([identity, base, candidates])).digest('hex');
     let quarantine: string | undefined;
     if (approvedPlan) {
@@ -62,11 +58,7 @@ export async function reconcileUploads(root: string, approvedPlan?: string) {
     }
     return { count: candidates.length, plan, quarantine: quarantine && path.basename(quarantine) };
   } finally {
-    try {
-      await db.query('rollback');
-    } finally {
-      db.release();
-    }
+    connection.exec('rollback');
   }
 }
 
@@ -81,6 +73,6 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     console.error('Reconciliation stopped. Inspect any .quarantine-* directories before retrying.');
     process.exitCode = 1;
   } finally {
-    await closePool();
+    closeDatabase();
   }
 }
