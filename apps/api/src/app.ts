@@ -6,8 +6,8 @@ import rateLimit from '@fastify/rate-limit';
 import { config } from './config.js';
 import { identifyPortal } from './web-portal.js';
 import { bearerToken, resolveSession } from './auth.js';
-import { query as databaseQuery } from './db.js';
-import { D1RateLimitStore } from './rate-limit-store.js';
+import { withUser } from './db.js';
+import { PostgresRateLimitStore } from './rate-limit-store.js';
 import { ApiError } from './errors.js';
 import { adminRoutes } from './routes/admin.js';
 import { authRoutes } from './routes/auth.js';
@@ -37,7 +37,10 @@ const RENDITION_CONTENT_TYPES: Record<PhotoRenditionFormat, string> = {
 };
 
 async function health() {
-  await databaseQuery('select id from properties limit 0');
+  // A database login alone doesn't prove migrations and role grants are ready.
+  await withUser({ userId: null, role: 'anon' }, (client) =>
+    client.query('select id from properties limit 0'),
+  );
   return { ok: true, env: config.appEnv };
 }
 
@@ -74,7 +77,7 @@ export function buildApp(services: ApiServices): FastifyInstance {
   app.register(rateLimit, {
     max: config.appEnv === 'local' ? 2000 : 180,
     timeWindow: '1 minute',
-    store: D1RateLimitStore,
+    store: PostgresRateLimitStore,
   });
 
   app.setErrorHandler((error: FastifyError, request, reply) => {
@@ -89,7 +92,7 @@ export function buildApp(services: ApiServices): FastifyInstance {
       return reply.status(400).send({ error: 'Check the request and try again', code: 'validation' });
     }
     const code = (error as { code?: string }).code;
-    if (code && /^(?:DB_UNAVAILABLE|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE)$/.test(code)) {
+    if (code && /^(?:08[0-9A-Z]{3}|53300|57P0[123]|57014|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE)$/.test(code)) {
       // Never log driver messages or query parameters. A lost response to a
       // write can mean the transaction committed, so do not encourage replay.
       const read = request.method === 'GET' || request.method === 'HEAD';
@@ -100,8 +103,33 @@ export function buildApp(services: ApiServices): FastifyInstance {
         error: read ? 'Temporarily unavailable. Try again shortly.'
           : 'We could not confirm this change. Refresh to check its status before trying again.' });
     }
-    if (code === 'LIMIT_FILE_SIZE' || code === 'FST_REQ_FILE_TOO_LARGE') {
-      return reply.status(400).send({ error: 'Photos must be 5 MB or smaller', code: 'validation' });
+    const pgMap: Record<string, [number, string]> = {
+      FN400: [400, 'validation'],
+      FN403: [403, 'forbidden'],
+      FN404: [404, 'not_found'],
+      FN409: [409, 'conflict'],
+      '42501': [403, 'forbidden'],
+      '22000': [400, 'validation'],
+      '23514': [400, 'validation'],
+      '23505': [409, 'conflict'],
+      '23503': [409, 'conflict'],
+      '22P02': [400, 'validation'],
+      LIMIT_FILE_SIZE: [400, 'validation'],
+      FST_REQ_FILE_TOO_LARGE: [400, 'validation'],
+    };
+    const mapped = code && Object.hasOwn(pgMap, code) ? pgMap[code] : undefined;
+    if (mapped) {
+      const message =
+        code === 'LIMIT_FILE_SIZE' || code === 'FST_REQ_FILE_TOO_LARGE'
+          ? 'Photos must be 5 MB or smaller'
+          : code?.startsWith('FN') || code === '22000'
+            ? error.message
+            : mapped[0] === 409
+              ? 'This change conflicts with existing data.'
+              : mapped[0] === 403
+                ? 'This action is not allowed.'
+                : 'Check the details you entered.';
+      return reply.status(mapped[0]).send({ error: message, code: mapped[1] });
     }
     if (error.statusCode && error.statusCode >= 400 && error.statusCode < 500) {
       const limited = error.statusCode === 429;
@@ -148,11 +176,11 @@ export function buildApp(services: ApiServices): FastifyInstance {
       format = requestedFormat;
     }
     const user = await resolveSession(bearerToken(request), request.portal);
-    const visible = await databaseQuery(
-      `select 1 from property_photos x join properties p on p.id = x.property_id
-       where x.property_id = ?1 and x.storage_path = ?2 and
-       ((p.status = 'approved' and p.archived_at is null) or p.owner_id = ?3 or ?4)`,
-      [safe.split('/')[0], safe, user?.id ?? null, user?.role === 'admin'],
+    const visible = await withUser({ userId: user?.id ?? null, role: user?.role ?? 'anon' }, (client) =>
+      client.query('select 1 from property_photos where property_id = $1 and storage_path = $2', [
+        safe.split('/')[0],
+        safe,
+      ]),
     );
     if (!visible.rowCount)
       return reply.status(404).send({ error: 'Photo not found', code: 'not_found' });

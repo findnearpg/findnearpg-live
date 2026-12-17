@@ -13,11 +13,11 @@ import { notifyDevice } from '../src/push.js';
 import * as mailer from '../src/mailer.js';
 import { ApiError } from '../src/errors.js';
 import { hashPassword, hashSecret } from '../src/auth.js';
-import { adminQuery, batch, guard, statement, verifyDatabaseBoundaries } from '../src/db.js';
+import { adminQuery, appPool, closePool, verifyDatabaseBoundaries, withUser } from '../src/db.js';
 import { config } from '../src/config.js';
-import { cleanupRateLimitBuckets, D1RateLimitStore } from '../src/rate-limit-store.js';
+import { cleanupRateLimitBuckets, PostgresRateLimitStore } from '../src/rate-limit-store.js';
 import { resetTestDatabase } from './reset-db.js';
-import { closeDatabase, migrate } from '../src/local-database.js';
+import { migrate } from '../scripts/migrations.js';
 import { reconcileUploads } from '../scripts/reconcile-uploads.js';
 
 let app: FastifyInstance;
@@ -86,7 +86,7 @@ function safeJson(text: string): unknown {
 
 async function latestOtp(email: string): Promise<string> {
   const rows = await adminQuery<{ body: string }>(
-    'select body from mail_outbox where lower(to_email) = lower(?1) order by created_at desc, rowid desc limit 1',
+    'select body from mail_outbox where lower(to_email) = lower($1) order by created_at desc limit 1',
     [email],
   );
   const match = rows[0]?.body.match(/(\d{6})/);
@@ -191,7 +191,7 @@ beforeAll(async () => {
   await resetTestDatabase();
   await adminQuery(
     `insert into app_users (email, full_name, role, password_hash, email_verified_at)
-     values (?1, 'Ops Operator', 'admin', ?2, strftime('%Y-%m-%dT%H:%M:%fZ','now'))`,
+     values ($1, 'Ops Operator', 'admin', $2, now())`,
     [EMAIL.admin, await hashPassword(PASSWORD)],
   );
   await mkdir(config.uploadDir, { recursive: true });
@@ -210,7 +210,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (app) await app.close();
-  closeDatabase();
+  await closePool();
 });
 
 describe('database setup', () => {
@@ -253,38 +253,80 @@ describe('database setup', () => {
     }
   });
 
-  it('verifies the complete schema and detects missing integrity triggers', async () => {
+  it('verifies a separate restricted API database login', async () => {
     await verifyDatabaseBoundaries();
-    await adminQuery('begin');
+    const { rows } = await appPool.query<{ member: boolean; is_superuser: boolean; bypass_rls: boolean }>(`
+      select pg_has_role(current_user, 'findnearpg_api', 'member') as member,
+        rolsuper as is_superuser, rolbypassrls as bypass_rls
+      from pg_roles where rolname = current_user
+    `);
+    expect(rows[0]).toEqual({ member: true, is_superuser: false, bypass_rls: false });
+  });
+
+  it('discards a connection when rolling back fails and retains the original error', async () => {
+    const client = await appPool.connect();
+    const connect = vi.spyOn(appPool, 'connect').mockResolvedValueOnce(client);
+    const release = vi.spyOn(client, 'release');
+    const failed = new Error('operation interrupted');
     try {
-      await adminQuery('drop trigger booking_transition');
-      await expect(verifyDatabaseBoundaries()).rejects.toThrow('Unexpected D1 schema');
+      await expect(withUser({ userId: null, role: 'anonymous' }, async (transaction) => {
+        vi.spyOn(transaction, 'query').mockRejectedValueOnce(new Error('connection lost'));
+        throw failed;
+      })).rejects.toBe(failed);
+      expect(release).toHaveBeenCalledWith(true);
     } finally {
-      await adminQuery('rollback');
+      connect.mockRestore();
+      release.mockRestore();
+    }
+  });
+
+  it('denies temporary DDL for the login and request role while permitting normal reads', async () => {
+    const client = await appPool.connect();
+    try {
+      for (const switchRole of [false, true]) {
+        await client.query('begin');
+        try {
+          if (switchRole) await client.query('set local role findnearpg_api');
+          await client.query('select id from properties limit 0');
+          await expect(client.query('create temporary table denied_temp_probe(id int)'))
+            .rejects.toMatchObject({ code: '42501' });
+        } finally {
+          await client.query('rollback');
+        }
+      }
+    } finally {
+      client.release();
+    }
+    expect((await call('/api/health')).status).toBe(200);
+  });
+
+  it('refuses startup when the runtime group regains TEMP, then recovers after revocation', async () => {
+    await adminQuery('grant temporary on database findnearpg_test to findnearpg_runtime');
+    try {
+      await expect(verifyDatabaseBoundaries()).rejects.toThrow('not restricted');
+    } finally {
+      await adminQuery('revoke temporary on database findnearpg_test from findnearpg_runtime');
     }
     await verifyDatabaseBoundaries();
   });
 
-  it('rolls back a stale write and its dependent writes as a unit', async () => {
-    await expect(batch([
-      statement("insert into app_users(email,full_name,role) values ('stale@example.test','Stale','tenant')"),
-      guard('false'),
-    ])).rejects.toMatchObject({ statusCode: 409 });
-    expect(await adminQuery("select id from app_users where email = 'stale@example.test'")).toEqual([]);
-  });
-
-  it('enforces foreign keys and indexes linked deletion jobs', async () => {
-    await expect(adminQuery("insert into auth_sessions(user_id,token_hash,expires_at) values ('unknown','none','2099')"))
-      .rejects.toMatchObject({ statusCode: 409 });
-    expect(await adminQuery("select sql from sqlite_schema where name = 'account_deletion_jobs_user_idx'"))
-      .toMatchObject([{ sql: expect.stringContaining('where user_id is not null') }]);
+  it('indexes linked deletion jobs without retaining null user IDs in the index', async () => {
+    const rows = await adminQuery(`
+      select i.indisvalid and i.indisready as ready,
+        pg_get_indexdef(i.indexrelid, 1, true) as first_key,
+        pg_get_expr(i.indpred, i.indrelid) as predicate
+      from pg_index i
+      where i.indrelid = 'account_deletion_jobs'::regclass
+        and i.indexrelid = 'account_deletion_jobs_user_idx'::regclass
+    `);
+    expect(rows).toEqual([{ ready: true, first_key: 'user_id', predicate: '(user_id IS NOT NULL)' }]);
   });
 
   it('shares fixed-window counters across separate rate-limit store instances', async () => {
     const scope = `regression-${randomUUID()}`;
-    const first = new D1RateLimitStore({ timeWindow: 60_000, groupId: scope });
-    const second = new D1RateLimitStore({ timeWindow: 60_000, groupId: scope });
-    const increment = (store: D1RateLimitStore) => new Promise<{ current: number; ttl: number }>((resolve, reject) => {
+    const first = new PostgresRateLimitStore({ timeWindow: 60_000, groupId: scope });
+    const second = new PostgresRateLimitStore({ timeWindow: 60_000, groupId: scope });
+    const increment = (store: PostgresRateLimitStore) => new Promise<{ current: number; ttl: number }>((resolve, reject) => {
       store.incr('synthetic-client', (error, result) => error ? reject(error) : resolve(result!));
     });
     const results = await Promise.all(Array.from({ length: 64 }, (_, i) => increment(i % 2 ? first : second)));
@@ -292,19 +334,28 @@ describe('database setup', () => {
     expect(results.every((r) => r.ttl > 0 && r.ttl <= 60_000)).toBe(true);
   });
 
-  it('bounds cleanup and preserves active limits', async () => {
-    const activeKey = 'f'.repeat(64);
-    await adminQuery('insert into rate_limit_buckets values (?1,1,?2)',[activeKey,Date.now()+60000]);
-    await adminQuery(`with recursive seq(n) as (select 1 union all select n+1 from seq where n < 5002)
-      insert into rate_limit_buckets select printf('%064x',n),1,0 from seq`);
-    expect(await cleanupRateLimitBuckets()).toBe(5000);
-    expect(await cleanupRateLimitBuckets()).toBe(2);
-    expect(await adminQuery('select current_count from rate_limit_buckets where bucket_key = ?1',[activeKey]))
-      .toEqual([{ current_count: 1 }]);
+  it('bounds cleanup, skips locked expired buckets and preserves active limits', async () => {
+    const activeKey = randomBytes(32).toString('hex');
+    await appPool.query('select * from fn_rate_limit_incr($1, 60000)', [activeKey]);
+    await adminQuery(`insert into rate_limit_buckets(bucket_key, current_count, expires_at)
+      select lpad(to_hex(i), 64, '0'), 1, now() - interval '1 minute' from generate_series(1, 5002) i`);
+    const lock = await appPool.connect();
+    try {
+      await lock.query('begin');
+      await lock.query('select * from fn_rate_limit_incr($1, 60000)', ['1'.padStart(64, '0')]);
+      expect(await cleanupRateLimitBuckets()).toBe(5000);
+      expect(await cleanupRateLimitBuckets()).toBe(1);
+    } finally {
+      await lock.query('rollback');
+      lock.release();
+    }
+    expect(await cleanupRateLimitBuckets()).toBe(1);
+    const [active] = await adminQuery('select current_count from rate_limit_buckets where bucket_key = $1', [activeKey]);
+    expect(active?.current_count).toBe(1);
   });
 
   it('isolates different route limits unless a shared budget is explicit', async () => {
-    const store = new D1RateLimitStore({ timeWindow: 60_000 });
+    const store = new PostgresRateLimitStore({ timeWindow: 60_000 });
     const key = randomUUID();
     const hit = (url: string, groupId?: string) => new Promise<number>((resolve, reject) => {
       store.child({ routeInfo: { method: 'POST', url }, groupId }).incr(key, (error, result) =>
@@ -317,12 +368,27 @@ describe('database setup', () => {
     expect(await hit('/b', 'auth')).toBe(2);
   });
 
-  it('initializes the local schema idempotently', async () => {
-    migrate();
-    await verifyDatabaseBoundaries();
-    expect(await adminQuery('select code from plan_definitions')).toHaveLength(3);
+  it('can rerun migrations without exposing tables or definer functions in public', async () => {
+    expect(await migrate()).toEqual([]);
+    const [state] = await adminQuery(`
+      select current_schema() as schema_name,
+        to_regclass('public.app_users') as public_users,
+        to_regprocedure('public.fn_my_bookings()') as public_bookings,
+        has_schema_privilege('findnearpg_api', 'findnearpg', 'CREATE') as can_create,
+        has_function_privilege('findnearpg_api',
+          'fn_notify(uuid,text,text,text,text,uuid)', 'EXECUTE') as can_notify,
+        (select bool_and(relrowsecurity) from pg_class
+         where relnamespace = 'findnearpg'::regnamespace and relkind = 'r') as all_rls
+    `);
+    expect(state).toEqual({
+      schema_name: 'findnearpg',
+      public_users: null,
+      public_bookings: null,
+      can_create: false,
+      can_notify: false,
+      all_rls: true,
+    });
   });
-
 });
 
 describe('accounts', () => {
@@ -345,10 +411,29 @@ describe('accounts', () => {
     expect((me.body as { user: { email: string } }).user.email).toBe(EMAIL.tenant);
   });
 
-  it('does not expose private account details through public or foreign administrative routes', async () => {
-    expect((await call('/api/admin/queue')).status).toBe(401);
-    expect((await call('/api/admin/activity?kind=sessions', { token: tokens.ownerA })).status).toBe(403);
-    expect(JSON.stringify((await call('/api/search')).body)).not.toContain(EMAIL.ownerA);
+  it('limits counterparty email reads to the guarded admin/self function', async () => {
+    const [owner] = await adminQuery<{ id: string }>(
+      'select id from app_users where email = $1', [EMAIL.ownerA],
+    );
+    const [tenant] = await adminQuery<{ id: string }>(
+      'select id from app_users where email = $1', [EMAIL.tenant],
+    );
+    const own = await withUser({ userId: owner!.id, role: 'owner' }, (client) =>
+      client.query<{ email: string }>('select fn_visible_user_email($1) as email', [owner!.id]),
+    );
+    expect(own.rows[0]?.email).toBe(EMAIL.ownerA);
+    await expect(withUser({ userId: owner!.id, role: 'owner' }, (client) =>
+      client.query('select email from app_users where id = $1', [tenant!.id]),
+    )).rejects.toMatchObject({ code: '42501' });
+    await expect(withUser({ userId: owner!.id, role: 'owner' }, (client) =>
+      client.query('select fn_visible_user_email($1)', [tenant!.id]),
+    )).rejects.toMatchObject({ code: '42501' });
+    const adminEmail = await withUser({ userId: (await adminQuery<{ id: string }>(
+      'select id from app_users where email = $1', [EMAIL.admin],
+    ))[0]!.id, role: 'admin' }, (client) =>
+      client.query<{ email: string }>('select fn_visible_user_email($1) as email', [tenant!.id]),
+    );
+    expect(adminEmail.rows[0]?.email).toBe(EMAIL.tenant);
   });
 
   it('rejects a wrong OTP and an unverified sign-in', async () => {
@@ -868,7 +953,8 @@ describe('tenant journey', () => {
     const id = items[0]!.id;
     const target = '/api/admin/activity/' + id;
     const hide = { action: 'hide', reason: 'privacy concern' };
-    expect((await call(target, { method: 'POST', body: hide })).status).toBe(401);
+    await expect(withUser({ userId: null, role: 'anon' }, client =>
+      client.query("select fn_admin_action($1,'hide','privacy concern')", [id]))).rejects.toMatchObject({ code: 'FN403' });
     expect((await call(target, { method: 'POST', token: tokens.tenant, body: hide })).status).toBe(403);
     expect((await call(target, { method: 'POST', token: tokens.admin, body: { ...hide, reason: 'free form' } })).status).toBe(400);
     const changes = await Promise.all([0, 1].map(() => call(target, { method: 'POST', token: tokens.admin, body: hide })));
@@ -877,15 +963,17 @@ describe('tenant journey', () => {
     expect((await call(target, { method: 'POST', token: tokens.admin,
       body: { action: 'restore', reason: 'moderation reviewed' } })).status).toBe(200);
     expect((await call(`/api/listings/${state.listingId}`)).body).toMatchObject({ listing: { rating: 5, reviews: [{ id }] } });
-    const events = await adminQuery('select action from moderation_events where entity_type=?1 and entity_id=?2 order by action', ['review', id]);
+    const events = await adminQuery('select action from moderation_events where entity_type=$1 and entity_id=$2 order by action', ['review', id]);
     expect(events).toEqual([{ action: 'hide' }, { action: 'restore' }]);
   });
 
   it('ends only the selected non-admin session without exposing session secrets', async () => {
     const actor = { token: tokens.admin };
     const route = '/api/admin/activity?kind=sessions';
-    expect((await call(route)).status).toBe(401);
-    expect((await call(route, { token: tokens.tenant })).status).toBe(403);
+    await expect(withUser({ userId: null, role: 'anon' }, client =>
+      client.query('select * from fn_admin_sessions(null,null)'))).rejects.toMatchObject({ code: 'FN403' });
+    await expect(withUser({ userId: null, role: 'anon' }, client =>
+      client.query('select id from auth_sessions limit 1'))).rejects.toMatchObject({ code: '42501' });
     const session = await call('/api/auth/signin', { method: 'POST', body: { email: EMAIL.tenant, password: PASSWORD } });
     expect(session.status).toBe(200);
     const token = (session.body as { token: string }).token;
@@ -902,7 +990,7 @@ describe('tenant journey', () => {
     expect((await call('/api/auth/me', { token })).status).toBe(401);
     expect((await call('/api/auth/me', { token: tokens.tenant })).status).toBe(200);
     expect((await call(target, { method: 'POST', ...actor, body })).status).toBe(409);
-    const events = await adminQuery('select action from moderation_events where entity_type=?1 and entity_id=?2', ['session', id]);
+    const events = await adminQuery('select action from moderation_events where entity_type=$1 and entity_id=$2', ['session', id]);
     expect(events).toEqual([{ action: 'revoke' }]);
   });
 
@@ -926,13 +1014,13 @@ describe('tenant journey', () => {
       method: 'POST', token: tokens.ownerA, body: { action: 'accept' },
     })).status).toBe(200);
     expect((await change(tomorrow)).status).toBe(400);
-    expect(await adminQuery('select status from booking_requests where id = ?1', [id])).toEqual([{ status: 'accepted' }]);
+    expect(await adminQuery('select status from booking_requests where id = $1', [id])).toEqual([{ status: 'accepted' }]);
     const attempts = await Promise.all([change(later), change(later)]);
     expect(attempts.map(a => a.status).sort()).toEqual([200, 409]);
     const { bookingId } = attempts.find(a => a.status === 200)!.body as { bookingId: string };
-    expect(await adminQuery('select status, visit_at as day from booking_requests where id = ?1', [bookingId]))
+    expect(await adminQuery('select status, visit_at::text as day from booking_requests where id = $1', [bookingId]))
       .toEqual([{ status: 'requested', day: later }]);
-    expect(await adminQuery('select available_beds from room_types where id = ?1', [state.roomA1]))
+    expect(await adminQuery('select available_beds from room_types where id = $1', [state.roomA1]))
       .toEqual([{ available_beds: 1 }]);
     expect((await call(`/api/bookings/${bookingId}/cancel`, { method: 'POST', token: tokens.tenant })).status).toBe(200);
   });
@@ -1035,7 +1123,7 @@ describe('uploads and account recovery', () => {
   it('quarantines only old unreferenced uploads after a matching dry run', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'fnpg-orphans-'));
     const [photo] = await adminQuery<{ storage_path: string }>(
-      'select storage_path from property_photos where property_id = ?1 limit 1', [state.listingId],
+      'select storage_path from property_photos where property_id = $1 limit 1', [state.listingId],
     );
     const folder = path.join(root, state.listingId!);
     const pending = state.listingId + '/' + randomUUID() + '.png';
@@ -1047,10 +1135,10 @@ describe('uploads and account recovery', () => {
     const old = new Date(Date.now() - 48 * 3600_000);
     try {
       await mkdir(folder);
-      await adminQuery('insert into account_deletion_jobs(id, file_paths) values (?1, ?2)', [jobId, [pending]]);
+      await adminQuery('insert into account_deletion_jobs(id, file_paths) values ($1, $2)', [jobId, [pending]]);
       await adminQuery(
         `insert into owner_documents(id, owner_id, doc_type, reference, storage_path)
-         select ?1, owner_id, 'property_proof', 'fixture', ?2 from properties where id = ?3`,
+         select $1, owner_id, 'property_proof', 'fixture', $2 from properties where id = $3`,
         [docId, document, state.listingId],
       );
       const preserved = [pending, photo!.storage_path, document, state.listingId + '/notes.txt'];
@@ -1069,8 +1157,8 @@ describe('uploads and account recovery', () => {
       for (const ref of [...preserved, fresh]) expect(await readFile(path.join(root, ref), 'utf8')).toBe('fixture');
       expect((await reconcileUploads(root)).count).toBe(0);
     } finally {
-      await adminQuery('delete from owner_documents where id = ?1', [docId]);
-      await adminQuery('delete from account_deletion_jobs where id = ?1', [jobId]);
+      await adminQuery('delete from owner_documents where id = $1', [docId]);
+      await adminQuery('delete from account_deletion_jobs where id = $1', [jobId]);
       await rm(root, { recursive: true, force: true });
     }
   });
@@ -1191,8 +1279,8 @@ describe('uploads and account recovery', () => {
     expect((await post('signin', { email, password: PASSWORD })).status).toBe(401);
     const resend = () => post('otp/request', { email, purpose: 'signup_verify' });
     expect((await resend()).status).toBe(429);
-    expect(await adminQuery('select 1 from mail_outbox where to_email = ?1', [email])).toHaveLength(0);
-    await adminQuery("update email_tokens set created_at = strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 minute') where email = ?1", [email]);
+    expect(await adminQuery('select 1 from mail_outbox where to_email = $1', [email])).toHaveLength(0);
+    await adminQuery("update email_tokens set created_at = now() - interval '1 minute' where email = $1", [email]);
     expect((await resend()).status).toBe(200);
     const verified = await post('otp/verify', { email, code: await latestOtp(email) });
     expect(verified.status).toBe(200);
@@ -1271,8 +1359,8 @@ describe('account hardening and support', () => {
     const propertyId = listing[0]!.id;
 
     await adminQuery(
-      `update auth_sessions set expires_at = strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 minute')
-       where user_id = (select id from app_users where lower(email) = lower(?1))`,
+      `update auth_sessions set expires_at = now() - interval '1 minute'
+       where user_id = (select id from app_users where lower(email) = lower($1))`,
       [email],
     );
     const stale = await call('/api/me/shortlist', { token });
@@ -1320,14 +1408,14 @@ describe('account hardening and support', () => {
     expect(
       (
         await adminQuery<{ n: string }>(
-          'select cast(count(*) as text) as n from email_tokens where lower(email) = lower(?1)',
+          'select count(*)::text as n from email_tokens where lower(email) = lower($1)',
           [email],
         )
       )[0]!.n,
     ).toBe('1');
 
     await adminQuery(
-      "update email_tokens set created_at = strftime('%Y-%m-%dT%H:%M:%fZ','now','-2 minutes') where lower(email) = lower(?1)",
+      "update email_tokens set created_at = now() - interval '2 minutes' where lower(email) = lower($1)",
       [email],
     );
     const resent = await call('/api/auth/otp/request', {
@@ -1346,7 +1434,7 @@ describe('account hardening and support', () => {
     expect((superseded.body as { details: { reason: string } }).details.reason).toBe('wrong_code');
 
     await adminQuery(
-      "update email_tokens set expires_at = strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 minute') where lower(email) = lower(?1)",
+      "update email_tokens set expires_at = now() - interval '1 minute' where lower(email) = lower($1)",
       [email],
     );
     const expired = await call('/api/auth/otp/verify', {
@@ -1398,7 +1486,7 @@ describe('account hardening and support', () => {
     ).toBeGreaterThan(0);
 
     const stored = await adminQuery<{ n: string }>(
-      'select cast(count(*) as text) as n from support_requests where lower(email) = lower(?1)',
+      'select count(*)::text as n from support_requests where lower(email) = lower($1)',
       [email],
     );
     expect(stored[0]!.n).toBe('1');
@@ -1418,7 +1506,7 @@ describe('account hardening and support', () => {
     });
     expect(accepted.status).toBe(200);
     const stored = await adminQuery<{ user_id: string | null }>(
-      'select user_id from support_requests where lower(email) = lower(?1) order by created_at desc limit 1',
+      'select user_id from support_requests where lower(email) = lower($1) order by created_at desc limit 1',
       [email],
     );
     expect(stored[0]!.user_id).not.toBeNull();
@@ -1495,7 +1583,7 @@ describe('release regressions', () => {
     const deliver = async (value: string) => { sent.push(value); return true; };
     try {
       await adminQuery(`insert into notifications(user_id, kind, title, body)
-        select user_id, 'test_alert', 'Test', 'Private fixture' from auth_sessions where token_hash = ?1`, [digest]);
+        select user_id, 'test_alert', 'Test', 'Private fixture' from auth_sessions where token_hash = $1`, [digest]);
       await notifyDevice(file, deliver);
       await notifyDevice(file, deliver);
       expect(sent).toEqual([address]);
@@ -1629,25 +1717,25 @@ describe('release regressions', () => {
     const legacy = `scrypt$${salt}$${derived.toString('hex')}`;
     await adminQuery(
       `insert into app_users(email, full_name, role, password_hash, email_verified_at)
-       values (?1, 'Legacy Password', 'tenant', ?2, strftime('%Y-%m-%dT%H:%M:%fZ','now'))`,
+       values ($1, 'Legacy Password', 'tenant', $2, now())`,
       [email, legacy],
     );
     const signin = (password: string) => call('/api/auth/signin', { method: 'POST', body: { email, password } });
     expect((await signin(PASSWORD + '-wrong')).status).toBe(401);
-    const [unchanged] = await adminQuery<{ same: number }>(
-      'select password_hash = ?2 as same from app_users where email = ?1', [email, legacy],
+    const [unchanged] = await adminQuery<{ same: boolean }>(
+      'select password_hash = $2 as same from app_users where email = $1', [email, legacy],
     );
-    expect(unchanged?.same).toBe(1);
+    expect(unchanged?.same).toBe(true);
     expect((await signin(PASSWORD)).status).toBe(200);
     const [stored] = await adminQuery<{ password_hash: string }>(
-      'select password_hash from app_users where email = ?1', [email],
+      'select password_hash from app_users where email = $1', [email],
     );
     expect(stored?.password_hash).toMatch(/^scrypt\$v2\$16384\$8\$5\$/);
     expect((await signin(PASSWORD)).status).toBe(200);
-    const [stable] = await adminQuery<{ same: number }>(
-      'select password_hash = ?2 as same from app_users where email = ?1', [email, stored?.password_hash],
+    const [stable] = await adminQuery<{ same: boolean }>(
+      'select password_hash = $2 as same from app_users where email = $1', [email, stored?.password_hash],
     );
-    expect(stable?.same).toBe(1);
+    expect(stable?.same).toBe(true);
   });
 });
 
@@ -1660,8 +1748,8 @@ describe('account deletion and operational queues', () => {
     const ownerToken = await signUpAndVerify(ownerEmail, 'Deletion Owner', 'owner');
     const historyToken = await signUpAndVerify(historyEmail, 'History Tenant', 'tenant');
     const deletingToken = await signUpAndVerify(deletingEmail, 'Deleting Tenant', 'tenant');
-    const [owner] = await adminQuery<{ id: string }>('select id from app_users where email = ?1', [ownerEmail]);
-    const [deletingTenant] = await adminQuery<{ id: string }>('select id from app_users where email = ?1', [deletingEmail]);
+    const [owner] = await adminQuery<{ id: string }>('select id from app_users where email = $1', [ownerEmail]);
+    const [deletingTenant] = await adminQuery<{ id: string }>('select id from app_users where email = $1', [deletingEmail]);
     const propertyId = randomUUID();
     const roomId = randomUUID();
     const photoId = randomUUID();
@@ -1674,24 +1762,23 @@ describe('account deletion and operational queues', () => {
     await writeFile(`${ownerDirectory}/${documentId}.png`, Buffer.from('synthetic account deletion document'));
     await adminQuery(
       `insert into properties(id, owner_id, title, description, address, city, area, gender_policy, status, published_at)
-       values (?1, ?2, 'Deletion rehearsal PG', 'Synthetic test fixture', '5 Fixture Road', 'Bengaluru', 'Koramangala', 'coed', 'approved', strftime('%Y-%m-%dT%H:%M:%fZ','now'))`,
+       values ($1, $2, 'Deletion rehearsal PG', 'Synthetic test fixture', '5 Fixture Road', 'Bengaluru', 'Koramangala', 'coed', 'approved', now())`,
       [propertyId, owner!.id],
     );
     await adminQuery(
       `insert into room_types(id, property_id, name, sharing, monthly_rent, deposit, total_beds, available_beds)
-       values (?1, ?2, 'Single room', 1, 25000, 10000, 2, 2)`,
+       values ($1, $2, 'Single room', 1, 25000, 10000, 2, 2)`,
       [roomId, propertyId],
     );
     await adminQuery(
-      'insert into property_photos(id, property_id, storage_path, alt_text, is_cover) values (?1,?2,?3,?4,true)',
+      'insert into property_photos(id, property_id, storage_path, alt_text, is_cover) values ($1,$2,$3,$4,true)',
       [photoId, propertyId, relativePhoto, 'Synthetic room photo'],
     );
     await adminQuery(
-      'insert into owner_documents(id, owner_id, doc_type, reference, storage_path) values (?1,?2,?3,?4,?5)',
+      'insert into owner_documents(id, owner_id, doc_type, reference, storage_path) values ($1,$2,$3,$4,$5)',
       [documentId, owner!.id, 'id_proof', 'Synthetic deletion fixture', relativeDocument],
     );
 
-    await adminQuery("update properties set status = 'approved' where id = ?1", [propertyId]);
     const historyBooking = await call('/api/bookings', {
       method: 'POST', token: historyToken,
       body: { propertyId, roomTypeId: roomId, termsAccepted: true, message: 'History receipt fixture' },
@@ -1733,11 +1820,11 @@ describe('account deletion and operational queues', () => {
     expect(tenantJob.status).toBe('completed');
     expect((await call('/api/auth/me', { token: deletingToken })).status).toBe(401);
     const [tenantBooking] = await adminQuery<{ tenant_id: string | null; status: string; message: string | null }>(
-      'select tenant_id,status,message from booking_requests where id = ?1', [deletingBookingId],
+      'select tenant_id,status,message from booking_requests where id = $1', [deletingBookingId],
     );
     expect(tenantBooking).toEqual({ tenant_id: null, status: 'cancelled', message: null });
-    expect(await adminQuery('select id from support_requests where email = ?1', [deletingEmail])).toHaveLength(0);
-    expect(await adminQuery('select id from shortlists where tenant_id = ?1', [deletingTenant!.id])).toHaveLength(0);
+    expect(await adminQuery('select id from support_requests where email = $1', [deletingEmail])).toHaveLength(0);
+    expect(await adminQuery('select id from shortlists where tenant_id = $1', [deletingTenant!.id])).toHaveLength(0);
     const ownerReceipts = await call('/api/owner/bookings', { token: ownerToken });
     expect(ownerReceipts.body).toMatchObject({
       items: expect.arrayContaining([expect.objectContaining({
@@ -1756,11 +1843,11 @@ describe('account deletion and operational queues', () => {
     await expect(readFile(`${ownerDirectory}/${documentId}.png`)).rejects.toMatchObject({ code: 'ENOENT' });
     expect((await call('/api/auth/me', { token: ownerToken })).status).toBe(401);
     const [ownerBooking] = await adminQuery<{ tenant_id: string | null; room_type_id: string | null; status: string; owner_note: string | null }>(
-      'select tenant_id,room_type_id,status,owner_note from booking_requests where id = ?1', [historyBookingId],
+      'select tenant_id,room_type_id,status,owner_note from booking_requests where id = $1', [historyBookingId],
     );
     expect(ownerBooking).toEqual({ tenant_id: expect.any(String), room_type_id: null, status: 'declined', owner_note: null });
     const [archived] = await adminQuery<{ owner_id: string | null; title: string; status: string }>(
-      'select owner_id,title,status from properties where id = ?1', [propertyId],
+      'select owner_id,title,status from properties where id = $1', [propertyId],
     );
     expect(archived).toEqual({ owner_id: null, title: 'Removed listing', status: 'archived' });
     const retained = await call('/api/me/bookings', { token: historyToken });
@@ -1780,24 +1867,24 @@ describe('account deletion and operational queues', () => {
     const propertyIds = Array.from({ length: 101 }, () => randomUUID());
     await adminQuery(
       `insert into app_users(id,email,full_name,role,email_verified_at)
-       select value, 'page-' || value || '@fixture.invalid', 'Pagination Owner', 'owner', strftime('%Y-%m-%dT%H:%M:%fZ','now')
-       from json_each(?1)`, [ownerIds],
+       select owner_id, 'page-' || owner_id::text || '@fixture.invalid', 'Pagination Owner', 'owner', now()
+       from unnest($1::uuid[]) as owners(owner_id)`, [ownerIds],
     );
     await adminQuery(
       `insert into owner_profiles(user_id,business_name,contact_phone,city,area,verification_status,submitted_at)
-       select value,'Pagination PG','9800000000','Bengaluru','Koramangala','pending',strftime('%Y-%m-%dT%H:%M:%fZ','now')
-       from json_each(?1)`, [ownerIds],
+       select owner_id,'Pagination PG','9800000000','Bengaluru','Koramangala','pending',now()
+       from unnest($1::uuid[]) as owners(owner_id)`, [ownerIds],
     );
     await adminQuery(
       `insert into properties(id,owner_id,title,address,city,area,gender_policy,status,submitted_at)
-       select a.value,b.value,'Pagination listing','1 Queue Road','Bengaluru','Koramangala','coed','pending',strftime('%Y-%m-%dT%H:%M:%fZ','now')
-       from json_each(?1) a join json_each(?2) b on a.key = b.key`, [propertyIds,ownerIds],
+       select property_id,owner_id,'Pagination listing','1 Queue Road','Bengaluru','Koramangala','coed','pending',now()
+       from unnest($1::uuid[],$2::uuid[]) as items(property_id,owner_id)`, [propertyIds,ownerIds],
     );
     const roomIds = propertyIds.map(() => randomUUID());
     await adminQuery(
       `insert into room_types(id,property_id,name,sharing,monthly_rent,deposit,total_beds,available_beds)
-       select a.value,b.value,'Single',1,10000,0,1,1
-       from json_each(?1) a join json_each(?2) b on a.key = b.key`, [roomIds,propertyIds],
+       select room_id,property_id,'Single',1,10000,0,1,1
+       from unnest($1::uuid[],$2::uuid[]) as rooms(room_id,property_id)`, [roomIds,propertyIds],
     );
     const first = await call('/api/admin/queue', { token: tokens.admin });
     expect(first.status).toBe(200);
@@ -1831,8 +1918,8 @@ describe('account deletion and operational queues', () => {
     const supportIds = Array.from({ length: 101 }, () => randomUUID());
     await adminQuery(
       `insert into support_requests(id,email,category,message)
-       select value,'page-' || value || '@fixture.invalid','other','Pagination fixture'
-       from json_each(?1)`, [supportIds],
+       select id,'page-' || id::text || '@fixture.invalid','other','Pagination fixture'
+       from unnest($1::uuid[]) as records(id)`, [supportIds],
     );
     const supportFirst = await call('/api/admin/support?status=open', { token: tokens.admin });
     const supportFirstPage = supportFirst.body as { items: { id: string }[]; nextCursor: string | null };

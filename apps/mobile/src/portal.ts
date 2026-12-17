@@ -11,9 +11,6 @@ const site = Platform.OS === 'web' && typeof document !== 'undefined'
 export const portal: UserRole | null = Platform.OS !== 'web' ? null
   : site === 'owner' || site === 'admin' ? site : 'tenant';
 export const workspace = portal === 'owner' || portal === 'admin';
-// Only the website's HTML can opt into compatibility with the pre-activity API.
-export const legacyWebApi = portal !== null && typeof document !== 'undefined' &&
-  document.documentElement.dataset.apiProfile === '012';
 export const audience = portal ?? nativeRole ?? 'tenant';
 export const portalHome = audience === 'owner' ? '/owner' : audience === 'admin' ? '/admin' : '/';
 export const portalLabel = portal === 'admin' ? 'Administration' : portal === 'owner' ? 'Owner portal' : 'Renter';

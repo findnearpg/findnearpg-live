@@ -1,11 +1,12 @@
-import { closeDatabase, localDatabase, migrate } from '../src/local-database.js';
-import { verifyDatabaseBoundaries } from '../src/db.js';
+import { closePool } from '../src/db.js';
+import { migrate } from './migrations.js';
 
 try {
-  if (!process.argv.includes('--verify')) migrate();
-  else localDatabase();
-  await verifyDatabaseBoundaries();
-  console.log('Local FindNearPG schema verified.');
+  for (const file of await migrate()) console.log(`applied ${file}`);
+  console.log('migrations up to date');
+} catch (error) {
+  console.error('Migration failed:', (error as Error).message);
+  process.exitCode = 1;
 } finally {
-  closeDatabase();
+  await closePool();
 }

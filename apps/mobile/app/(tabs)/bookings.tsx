@@ -9,7 +9,7 @@ import { bookingLabel, inr, longDate, visitOptions } from '../../src/format';
 import { isUnauthorized, useQuery } from '../../src/hooks';
 import { colors, radii, space } from '../../src/theme';
 import { TabGate } from '../../src/tab-gate';
-import { legacyWebApi, nativeRole } from '../../src/portal';
+import { nativeRole } from '../../src/portal';
 import { GuestPrompt } from '../../src/renter/GuestPrompt';
 import {
   AppText,
@@ -265,7 +265,7 @@ function BookingsContent() {
                       Listing currently unavailable
                     </AppText>
                   )}
-                  {!legacyWebApi && canCancel && booking.isLive !== false && (
+                  {canCancel && booking.isLive !== false && (
                     <Button label={change?.id === booking.id ? 'Keep current date' : 'Change visit date'}
                       size="small" variant="secondary" disabled={!!busyId}
                       onPress={() => setChange(change?.id === booking.id ? null : { id: booking.id, day: '' })} />

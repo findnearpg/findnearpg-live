@@ -1,5 +1,5 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { legacyWebApi, workspace } from '../../src/portal';
+import { workspace } from '../../src/portal';
 import type { ListingSummary } from '@findnearpg/shared';
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
@@ -242,7 +242,7 @@ export default function AdminScreen() {
       {notice ? <Notice tone="info">{notice}</Notice> : null}
 
       {!section && <StatsRow stats={data?.stats ?? null} />}
-      {!legacyWebApi && token && (!section || section === 'history') && <View style={{ gap: space.sm }}>
+      {token && (!section || section === 'history') && <View style={{ gap: space.sm }}>
         <Button label={activity === 'reviews' ? 'Close renter reviews' : 'Manage renter reviews'} variant="secondary"
           onPress={() => setActivity(activity === 'reviews' ? null : 'reviews')} />
         <Button label={activity === 'sessions' ? 'Close active sessions' : 'Manage active sessions'} variant="secondary"

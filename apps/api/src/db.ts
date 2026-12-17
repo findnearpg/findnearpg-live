@@ -1,114 +1,193 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createHash } from 'node:crypto';
-import { ApiError, badRequest, conflict, forbidden, notFound, tooMany } from './errors.js';
-import { schemaDigest } from './schema-digest.js';
+import { Pool, type PoolClient, type QueryResultRow } from 'pg';
+import { config } from './config.js';
+import { postgresUrl } from './database-config.js';
+import { checkLedger, DatabaseGateError, inspectSecurity, violation } from './database-security.js';
+import { readOnly } from './security-catalog.js';
+
+type DatabaseRole = 'admin' | 'app';
+type DatabasePools = Record<DatabaseRole, Pool>;
+const databaseScope = new AsyncLocalStorage<DatabasePools>();
+const workerRuntime = process.env.FINDNEARPG_WORKER === '1';
+
+class ContextPool {
+  private readonly fallback: Pool;
+
+  constructor(private readonly role: DatabaseRole, options: ConstructorParameters<typeof Pool>[0]) {
+    this.fallback = new Pool(options);
+    this.fallback.on('error', (error) => {
+      console.error('[db] idle client error', error.name);
+    });
+  }
+
+  private current(): Pool {
+    const scoped = databaseScope.getStore()?.[this.role];
+    if (scoped) return scoped;
+    if (workerRuntime) throw new Error('Worker database access requires a request scope');
+    return this.fallback;
+  }
+
+  query<T extends QueryResultRow = QueryResultRow>(text: string, values: unknown[] = []) {
+    return this.current().query<T>(text, values as never[]);
+  }
+
+  connect(): Promise<PoolClient> {
+    return this.current().connect();
+  }
+
+  on(event: 'error', listener: (error: Error) => void): this {
+    this.fallback.on(event, listener);
+    return this;
+  }
+
+  end(): Promise<void> {
+    return this.fallback.end();
+  }
+}
+
+export const pool = new ContextPool('admin', {
+  ...config.database.connection,
+  connectionTimeoutMillis: 10_000,
+  max: workerRuntime ? 1 : config.isProduction ? 12 : 5,
+  idleTimeoutMillis: 10_000,
+});
+
+/** Request data pool. In staging and production it uses a separate login that
+ * is a member only of the restricted findnearpg_runtime role. */
+export const appPool = new ContextPool('app', {
+  ...config.runtimeDatabase.connection,
+  connectionTimeoutMillis: 10_000,
+  max: workerRuntime ? 1 : config.isProduction ? 12 : 5,
+  idleTimeoutMillis: 10_000,
+});
+
+/** Workers discard database pools after each invocation and let PostgreSQL
+ * handle transactions inside that request. Local Node servers keep warm pools. */
+export async function withRequestDatabase<T>(
+  origins: { ADMIN_DB: { connectionString: string }; RUNTIME_DB: { connectionString: string } },
+  operation: () => Promise<T>,
+): Promise<T> {
+  if (!workerRuntime) throw new Error('Hyperdrive requires the Worker runtime');
+  const adminUrl = postgresUrl(origins.ADMIN_DB.connectionString);
+  const runtimeUrl = postgresUrl(origins.RUNTIME_DB.connectionString);
+  const pools: DatabasePools = {
+    admin: new Pool({ connectionString: adminUrl.href, connectionTimeoutMillis: 10_000, max: 1 }),
+    app: new Pool({ connectionString: runtimeUrl.href, connectionTimeoutMillis: 10_000, max: 1 }),
+  };
+  for (const scoped of Object.values(pools)) {
+    scoped.on('error', (error) => {
+      // pg-cloudflare has a pending read when pool.end() closes the socket.
+      // Keep identical errors during a live request and all other failures visible.
+      if (scoped.ending && error instanceof TypeError && error.message === 'This socket has been closed.') return;
+      console.error('[db] request client error', error.name);
+    });
+  }
+  return databaseScope.run(pools, async () => {
+    try {
+      // pg opens a connection on first use. The startup gate verifies both
+      // identities before serving, and health exercises the actual runtime role.
+      // Do not open an administrative connection for every anonymous read.
+      return await operation();
+    } finally {
+      await Promise.all([pools.admin.end(), pools.app.end()]);
+    }
+  });
+}
+
+/** Server-level query (migrations, auth, mail). Bypasses row level security. */
+export async function adminQuery<T extends QueryResultRow>(
+  text: string,
+  params: unknown[] = [],
+): Promise<T[]> {
+  const result = await pool.query<T>(text, params as never[]);
+  return result.rows;
+}
+
+/** Startup reuses catalog checks without receiving the independent reader credential. */
+export async function verifyDatabaseBoundaries(): Promise<void> {
+  if (config.appEnv === 'local' && !config.runtimeDatabaseExplicit) return;
+  const schema = config.runtimeDatabase.schema;
+  if (schema !== 'public' && schema !== 'findnearpg') throw new Error('Invalid database schema');
+  const service = await pool.connect();
+  let deployment;
+  let serviceVerified = false;
+  try {
+    // The catalog reader temporarily switches search_path to pg_catalog.
+    // Check the service login's normal schema before entering that transaction.
+    const current = await service.query<{ schema: string }>('select current_schema() as schema');
+    if (current.rows[0]?.schema !== schema) {
+      throw new DatabaseGateError([violation('identity', 'database/service', 'configured schema', 'mismatch')]);
+    }
+    deployment = await readOnly(service, async () => {
+      const result = await service.query<{ login: string; database: string; namespace: number }>(
+        'select current_user as login, current_database() as database, to_regnamespace($1)::oid as namespace',
+        [schema],
+      );
+      const identity = result.rows[0];
+      if (!identity) throw new Error('Missing database service identity');
+      const owner = process.env.SECURITY_OWNER_ROLE || identity.login;
+      return { identity, owner, ledger: await checkLedger(service, schema, owner) };
+    });
+    serviceVerified = true;
+  } finally {
+    // A failed read-only snapshot can leave a session in a transaction.
+    service.release(!serviceVerified);
+  }
+  const client = await appPool.connect();
+  let runtimeVerified = false;
+  try {
+    const identity = (await client.query<{
+      login: string; database: string; namespace: number; active_schema: string;
+    }>(`select current_user as login, current_database() as database,
+        to_regnamespace($1)::oid as namespace, current_schema() as active_schema`, [schema])).rows[0];
+    const privileged = deployment.identity;
+    if (!identity || !privileged || identity.login === privileged.login ||
+        identity.active_schema !== schema || identity.database !== privileged.database ||
+        !identity.namespace || identity.namespace !== privileged.namespace) {
+      throw new DatabaseGateError([violation('identity', 'database/session', 'matching target, distinct logins', 'mismatch')]);
+    }
+    const findings = await inspectSecurity(client, {
+      schema, runtime: identity.login, database: identity.database,
+      owner: deployment.owner,
+    });
+    findings.push(...deployment.ledger);
+    if (findings.length) throw new DatabaseGateError(findings);
+    runtimeVerified = true;
+  } finally {
+    client.release(!runtimeVerified);
+  }
+}
 
 export type SessionContext = { userId: string | null; role: string };
-export type Row = Record<string, unknown>;
-export type Statement = { sql: string; params: (string | number | null)[] };
-export type Result = { rows: Row[]; rowCount: number };
-export type Driver = (statements: Statement[]) => Promise<Result[]>;
 
-const scope = new AsyncLocalStorage<Driver>();
-let local: Driver | undefined;
-
-export function withRequestDatabase<T>(driver: Driver, operation: () => Promise<T>) {
-  return scope.run(driver, operation);
-}
-
-export function setLocalDatabase(driver: Driver | undefined) {
-  if (process.env.FINDNEARPG_WORKER === '1' || process.env.APP_ENV !== 'local') {
-    throw new Error('Local SQLite is disabled outside development');
-  }
-  local = driver;
-}
-
-function parameter(value: unknown) {
-  if (value === null || typeof value === 'string') return value;
-  if (typeof value === 'boolean') return Number(value);
-  if (typeof value === 'number' && Number.isFinite(value)) return value;
-  if (value instanceof Date) return value.toISOString();
-  if (Array.isArray(value) || (value && typeof value === 'object')) return JSON.stringify(value);
-  throw new TypeError('Unsupported database parameter');
-}
-
-export function statement(sql: string, values: unknown[] = []): Statement {
-  return { sql, params: values.map(parameter) };
-}
-
-// D1 executes a batch transactionally. A zero-row UPDATE alone would still
-// commit subsequent writes. Fail the entire batch when a precondition is lost.
-export function guard(condition: string, params: unknown[] = [], reason: 'conflict' | 'invalid_code' | 'cooldown' = 'conflict') {
-  return statement(`insert into write_guards(${reason}) select 1 where not coalesce((${condition}), false)`, params);
-}
-
-const knownErrors: Record<string, () => ApiError> = {
-  stale_write: () => conflict('Item unavailable or already changed. Refresh and try again.'),
-  stale_code: () => badRequest('Request a new code to continue', { reason: 'no_code' }),
-  code_cooldown: () => tooMany('A code was just sent. Wait before trying again.', { retryAfterSeconds: 30 }),
-  last_room: () => badRequest('Keep at least one room on the listing'),
-  open_requests: () => badRequest('This room has open requests. Resolve them before removing it.'),
-  invalid_tenant: () => forbidden('Only renter accounts can request a booking'),
-  listing_unavailable: () => conflict('This listing is not open for requests'),
-  room_missing: () => notFound('Room not found on this listing'),
-  no_beds: () => conflict('No beds left in this sharing option'),
-  rent_changed: () => conflict('The rent has changed. Your original visit is unchanged. Review the listing first.'),
-  invalid_transition: () => conflict('This request has already changed'),
-  visit_incomplete: () => conflict('Reviews open after a completed visit'),
-  last_admin: () => conflict('Another administrator must be provisioned first'),
-};
-
-function databaseError(error: unknown) {
-  const message = error instanceof Error ? error.message : '';
-  for (const [key, makeError] of Object.entries(knownErrors)) {
-    if (message.includes(key)) return makeError();
-  }
-  if (/UNIQUE constraint failed: booking_requests/.test(message)) return conflict('You already have a request for this room');
-  if (/UNIQUE constraint failed: reviews/.test(message)) return conflict('You already reviewed this visit');
-  if (/UNIQUE constraint|FOREIGN KEY constraint/.test(message)) return conflict('This change conflicts with existing data.');
-  if (/CHECK constraint|NOT NULL constraint/.test(message)) return badRequest('Check the details you entered.');
-  // Keep driver messages, SQL and bound values out of the response and logs.
-  return Object.assign(new Error('Database request failed', { cause: error }), { code: 'DB_UNAVAILABLE' });
-}
-
-const jsonFields = new Set(['amenities','photos','reviews','rooms','owner','pin','entitlements','file_paths','inventory']);
-const flags = new Set(['is_demo','is_cover','is_purchasable','default_city','is_live']);
-
-export async function batch(statements: Statement[]): Promise<Result[]> {
-  const driver = scope.getStore() ?? local;
-  if (!driver) throw new Error('Database access requires a request scope');
+/**
+ * Runs a callback inside a transaction as the restricted API role with the
+ * caller's identity in app.user_id. Row level security policies decide what
+ * the callback can read and write; the server never filters ownership in JS.
+ */
+export async function withUser<T>(
+  ctx: SessionContext,
+  fn: (client: PoolClient) => Promise<T>,
+): Promise<T> {
+  const client = await appPool.connect();
+  let discard = false;
   try {
-    const results = await driver(statements);
-    if (results.length !== statements.length) throw new Error('Incomplete database response');
-    for (const { rows } of results) {
-      for (const row of rows) {
-        for (const [key, value] of Object.entries(row)) {
-          if (jsonFields.has(key) && typeof value === 'string') row[key] = JSON.parse(value);
-          if (flags.has(key) && typeof value === 'number') row[key] = value === 1;
-        }
-      }
-    }
-    return results;
+    await client.query('begin');
+    await client.query('set local role findnearpg_api');
+    await client.query("select set_config('app.user_id', $1, true), set_config('app.role', $2, true)", [ctx.userId ?? '', ctx.role]);
+    const result = await fn(client);
+    await client.query('commit');
+    return result;
   } catch (error) {
-    throw databaseError(error);
+    // A failed rollback must never return a connection with unknown session
+    // state to the next caller. Preserve the original operation error.
+    await client.query('rollback').catch(() => { discard = true; });
+    throw error;
+  } finally {
+    client.release(discard);
   }
 }
 
-export async function query<T extends Row = Row>(sql: string, params: unknown[] = []) {
-  const [result] = await batch([statement(sql, params)]);
-  if (!result) throw new Error('Missing query result');
-  return { rows: result.rows as T[], rowCount: result.rowCount };
-}
-
-export async function adminQuery<T extends Row = Row>(sql: string, params: unknown[] = []): Promise<T[]> {
-  return (await query<T>(sql, params)).rows;
-}
-
-export async function verifyDatabaseBoundaries() {
-  const rows = await adminQuery<{ sql: string }>(
-    `select sql from sqlite_schema where sql is not null and name not like 'sqlite_%'
-      and name not glob '_cf_*' and name <> 'd1_migrations' order by name`,
-  );
-  const digest = createHash('sha256').update(rows.map(r => r.sql.trim().replace(/\s+/g, ' ')).join('\n')).digest('hex');
-  if (digest !== schemaDigest) throw new Error('Unexpected D1 schema. Verify tables, triggers and indexes.');
+export async function closePool(): Promise<void> {
+  await Promise.all([pool.end(), appPool.end()]);
 }

@@ -7,7 +7,8 @@
  * not already running, then serves dist/ on PORT (default 3000).
  */
 import { createServer, request as httpRequest } from 'node:http';
-import { createReadStream, existsSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync } from 'node:fs';
+import { parseEnv } from 'node:util';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -19,6 +20,7 @@ import { publicShell } from '../packages/shared/src/public-shell.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
 const mobileDir = path.join(root, 'apps', 'mobile');
+const explicitDatabase = process.env.DATABASE_URL || process.env.APP_DATABASE_URL;
 const hosted = ['staging', 'production'].includes(process.env.APP_ENV);
 for (const name of hosted ? [] : ['.env.local', '.env']) {
   const file = path.join(root, name);
@@ -31,6 +33,26 @@ if (qaExport && (process.env.APP_ENV !== 'local' || !path.isAbsolute(qaExport)))
 const distDir = qaExport || path.join(mobileDir, 'dist');
 if (!['local', 'staging', 'production'].includes(process.env.APP_ENV)) {
   throw new Error('Set APP_ENV for this web server.');
+}
+
+// A preview may use a migrated local copy without modifying either app login,
+// the shared dotenv files or the original uploads. Explicit test environments win.
+const localPreview = path.join(root, '.env.web.local');
+if (!explicitDatabase && process.env.APP_ENV === 'local' && existsSync(localPreview)) {
+  const { DATABASE_NAME, UPLOAD_DIR } = parseEnv(readFileSync(localPreview, 'utf8'));
+  if (!/^findnearpg_[a-z0-9_]+$/.test(DATABASE_NAME ?? '') || !UPLOAD_DIR || !path.isAbsolute(UPLOAD_DIR)) {
+    throw new Error('Check DATABASE_NAME and UPLOAD_DIR in .env.web.local');
+  }
+  for (const key of ['DATABASE_URL', 'APP_DATABASE_URL']) {
+    const url = new URL(process.env[key]);
+    if (!['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) || url.search || url.hash) {
+      throw new Error('A web preview copy requires two local Postgres URLs');
+    }
+    url.pathname = '/' + DATABASE_NAME;
+    process.env[key] = url.href;
+  }
+  process.env.UPLOAD_DIR = UPLOAD_DIR;
+  console.log('[web] selected local database copy ' + DATABASE_NAME);
 }
 
 function npmCliArgs(args) {
@@ -72,8 +94,6 @@ function buildWeb() {
   console.log('[web] building Expo web export…');
   const env = { ...process.env, EXPO_PUBLIC_API_URL: '' };
   for (const key of [
-    'LOCAL_D1_FILE',
-    'FINDNEARPG_D1_ID',
     'DATABASE_URL',
     'APP_DATABASE_URL',
     'APP_DATABASE_PASSWORD',
@@ -108,9 +128,36 @@ function buildWeb() {
   }
 }
 
+// Opt in only for a dedicated development cluster. Never initialize or migrate it here.
+function startLocalPostgres() {
+  const dir = process.env.LOCAL_POSTGRES_DIR;
+  if (!dir || process.env.APP_ENV !== 'local' || (explicitDatabase && process.env.E2E_DISPOSABLE === '1')) return;
+  const urls = [process.env.DATABASE_URL, process.env.APP_DATABASE_URL ?? process.env.DATABASE_URL];
+  const isLocal = (url) => URL.canParse(url) &&
+    ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(url).hostname);
+  if (!urls.every(isLocal)) return;
+  if (!path.isAbsolute(dir) || !existsSync(path.join(dir, 'data', 'PG_VERSION'))) {
+    throw new Error('LOCAL_POSTGRES_DIR must point to an initialized local PostgreSQL installation.');
+  }
+
+  const ctl = path.join(dir, 'bin', process.platform === 'win32' ? 'pg_ctl.exe' : 'pg_ctl');
+  const run = (...args) => spawnSync(ctl, ['-D', 'data', ...args], {
+    cwd: dir, stdio: 'ignore', windowsHide: true,
+  }).status;
+  const status = run('status');
+  if (status === 0) return;
+  if (status !== 3) throw new Error('Could not check PostgreSQL. Check LOCAL_POSTGRES_DIR and bin/pg_ctl.');
+  console.log('[db] starting local PostgreSQL…');
+  if (run('-l', 'dev.log', '-w', 'start') !== 0) {
+    throw new Error('Local PostgreSQL failed to start. Check dev.log in LOCAL_POSTGRES_DIR.');
+  }
+  process.once('exit', () => run('-m', 'fast', '-w', 'stop'));
+}
+
 function apiIsUp() {
   return new Promise((resolve) => {
     const req = httpRequest(
+      // The first health check opens a TLS connection and verifies the database role.
       { host: '127.0.0.1', port: API_PORT, path: '/api/health', method: 'GET', timeout: 15_000 },
       (res) => {
         res.resume();
@@ -131,6 +178,7 @@ async function ensureApi() {
     console.log(`[api] already running on ${API_PORT}`);
     return null;
   }
+  startLocalPostgres();
   console.log(`[api] starting on ${API_PORT}…`);
   const child = spawn(process.execPath, npmCliArgs(['run', 'start', '--workspace=@findnearpg/api']), {
     cwd: root,
@@ -143,7 +191,7 @@ async function ensureApi() {
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
   child.kill();
-  throw new Error('Local API failed its health check. Check the local SQLite file and API configuration.');
+  throw new Error('Local API failed its health check. Check PostgreSQL and API configuration.');
 }
 
 async function serveFile(req, res, filePath) {

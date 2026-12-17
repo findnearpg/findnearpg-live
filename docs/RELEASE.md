@@ -1,23 +1,5 @@
 # FindNearPG release and rollback gates
 
-## Current D1 backend
-
-Status reviewed 17 December 2026.
-
-The renter, owner and administrator websites use the Fastify API Worker with a Cloudflare D1 binding. Local API development and tests use SQLite. The previous hosted Supabase project is retained but disconnected; there is no replication or automatic failover between the databases.
-
-To initialize a reviewed, empty D1 target, inspect the account and database first, then apply the schema with the Cloudflare CLI:
-
-```powershell
-cf d1 list
-cf d1 migrations apply <database-uuid> --dir apps/api/db/d1
-cf d1 query <database-uuid> --sql "SELECT COUNT(*) AS users FROM app_users; SELECT COUNT(*) AS listings FROM properties; SELECT COUNT(*) AS plans FROM plan_definitions;"
-```
-
-The current schema contains 20 application tables, 15 triggers and three non-purchasable plan definitions. Initialization does not transfer Supabase data. A fresh target has no users, administrator accounts, listings or bookings and cannot replace a live API until an independently approved first-admin and listing setup exists. Do not deploy this fresh database to the live websites without that preparation and a reviewed cutover/rollback window. The Cloudflare workflow does not apply schema migrations or deploy unless manually dispatched and approved.
-
-The D1 schema digest is checked at API startup. Reapply the same migration only through the migration ledger; add reviewed, numbered SQL files for future schema changes. Keep Supabase project recovery credentials outside the website and Worker environments.
-
 ## Phase 5 release hold · 12 December 2026
 
 **NOT READY FOR PRODUCTION.** Neither [security record A](operations/phase5-security-administrator.md) nor [staging record B](operations/phase5-infrastructure-owner.md) has a supplied signature or approval reference. No target, permitted action, time window or load limit has been accepted. The [owner handoff](PHASE5_OWNER_HANDOFF.md) is the next local action for candidate `6f10a8e24b32`.

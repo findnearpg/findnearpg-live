@@ -2,7 +2,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useRef, useState, type ComponentRef } from 'react';
 import { View, useWindowDimensions, type TextInput } from 'react-native';
 import { ApiError, errorMessage } from '../../src/api';
-import { nativeRole, audience, legacyWebApi, openOwnerSite, portal, workspace } from '../../src/portal';
+import { nativeRole, audience, openOwnerSite, portal, workspace } from '../../src/portal';
 import { returnPath, useAuth } from '../../src/auth';
 import { colors, radii, shadow, space } from '../../src/theme';
 import { AppText, BrandMark, Button, Field, Notice, Screen } from '../../src/ui';
@@ -92,7 +92,7 @@ export default function SignInScreen() {
             Your session ended after a long break. Sign in to carry on with what you were doing.
           </Notice>
         ) : null}
-        {!admin && !legacyWebApi && <GoogleSignIn next={next} disabled={busy} busy={googleBusy} setBusy={setGoogleBusy} />}
+        {!admin && <GoogleSignIn next={next} disabled={busy} busy={googleBusy} setBusy={setGoogleBusy} />}
         <Field
           label="Email"
           value={email}

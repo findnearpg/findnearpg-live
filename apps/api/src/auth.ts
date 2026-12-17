@@ -9,7 +9,8 @@ import {
 import type { FastifyRequest } from 'fastify';
 import type { AuthUser, UserRole } from '@findnearpg/shared';
 import { config } from './config.js';
-import { statement, adminQuery } from './db.js';
+import type { QueryResult, QueryResultRow } from 'pg';
+import { pool, adminQuery } from './db.js';
 import { forbidden, unauthorized } from './errors.js';
 import { cookieName, sessionKey } from './web-portal.js';
 
@@ -71,7 +72,7 @@ export function createSessionToken(): string {
 }
 
 type SessionRow = {
-  last_seen_at: string;
+  last_seen_at: Date;
   user_id: string;
   email: string;
   full_name: string;
@@ -81,14 +82,28 @@ type SessionRow = {
   owner_status: string | null;
 };
 
-export function newSession(userId: string, request: FastifyRequest, portal = request.portal) {
+type SessionDatabaseClient = {
+  query<T extends QueryResultRow = QueryResultRow>(
+    text: string,
+    values?: unknown[],
+  ): Promise<QueryResult<T>>;
+};
+
+export async function createSession(
+  userId: string,
+  userAgent: string | null,
+  client: SessionDatabaseClient = pool,
+  portal: UserRole | null = null,
+  nativeApp = false,
+): Promise<{ token: string; expiresAt: Date }> {
   const token = createSessionToken();
-  const expiresAt = new Date(Date.now() + config.sessionDays * 86_400_000);
-  const insert = statement(
-    `insert into auth_sessions (user_id, token_hash, expires_at, user_agent) values (?1, ?2, ?3, ?4)`,
-    [userId, hashSecret(sessionKey(token, portal, request.nativeApp)), expiresAt, request.headers['user-agent']?.slice(0, 200) ?? null],
+  const expiresAt = new Date(Date.now() + config.sessionDays * 24 * 60 * 60 * 1000);
+  await client.query(
+    `insert into auth_sessions (user_id, token_hash, expires_at, user_agent)
+     values ($1, $2, $3, $4)`,
+    [userId, hashSecret(sessionKey(token, portal, nativeApp)), expiresAt, userAgent?.slice(0, 200) ?? null],
   );
-  return { session: { token, expiresAt }, insert };
+  return { token, expiresAt };
 }
 
 export async function resolveSession(token: string | null, portal: UserRole | null): Promise<AuthUser | null> {
@@ -99,13 +114,13 @@ export async function resolveSession(token: string | null, portal: UserRole | nu
      from auth_sessions s
      join app_users u on u.id = s.user_id
      left join owner_profiles op on op.user_id = u.id
-     where s.token_hash = ?1 and s.revoked_at is null and s.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
+     where s.token_hash = $1 and s.revoked_at is null and s.expires_at > now()`,
     [hashSecret(token)],
   );
   const row = rows[0];
   if (!row || (portal && row.role !== portal)) return null;
-  if (Date.now() - Date.parse(row.last_seen_at) > 300_000)
-    await adminQuery(`update auth_sessions set last_seen_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') where token_hash = ?1`, [
+  if (Date.now() - row.last_seen_at.getTime() > 300_000)
+    await adminQuery('update auth_sessions set last_seen_at = now() where token_hash = $1', [
       hashSecret(token),
     ]);
   return {

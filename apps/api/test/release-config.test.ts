@@ -10,6 +10,11 @@ describe('release configuration', () => {
   beforeEach(() => {
     vi.resetModules();
     vi.stubEnv('APP_ENV', 'production');
+    vi.stubEnv('DATABASE_URL', 'postgresql://postgres@db.example.supabase.co:5432/postgres');
+    vi.stubEnv('APP_DATABASE_URL', 'postgresql://findnearpg_app@db.example.supabase.co:5432/postgres');
+    vi.stubEnv('SUPABASE_DB_PASSWORD', 'test-only-owner-password');
+    vi.stubEnv('APP_DATABASE_PASSWORD', 'test-only-runtime-password');
+    vi.stubEnv('DATABASE_SCHEMA', 'findnearpg');
     vi.stubEnv('AUTH_SECRET', randomBytes(32).toString('hex'));
     vi.stubEnv('SMTP_URL', 'smtps://smtp.test');
     vi.stubEnv('MAIL_FROM', 'qa@site.test');
