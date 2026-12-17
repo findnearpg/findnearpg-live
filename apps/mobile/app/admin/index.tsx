@@ -33,6 +33,7 @@ export default function AdminScreen() {
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [activity, setActivity] = useState<'reviews' | 'sessions' | null>(null);
+  const [activityRevision, setActivityRevision] = useState(0);
   const [rejectFor, setRejectFor] = useState<string | null>(null);
   const [archiveFor, setArchiveFor] = useState<string | null>(null);
   const [reason, setReason] = useState('');
@@ -49,7 +50,7 @@ export default function AdminScreen() {
 
   const { data, loading, error, reload } = useQuery(
     async (signal) => {
-      if (!token || user?.role !== 'admin') return { queue: null, live: [], stats: null };
+      if (!token || user?.role !== 'admin') return { queue: null, live: [], stats: null, activityRevision };
       const [queue, listings, support, stats] = await Promise.all([
         endpoints.adminQueue(token, signal),
         endpoints.adminListings(token, signal),
@@ -57,6 +58,7 @@ export default function AdminScreen() {
         endpoints.adminStats(token, signal),
       ]);
       return {
+        activityRevision,
         queue,
         live: listings.items,
         liveCursor: listings.nextCursor,
@@ -65,7 +67,7 @@ export default function AdminScreen() {
         stats,
       };
     },
-    [token, ready, user?.role, supportFilter],
+    [token, ready, user?.role, supportFilter, activityRevision],
   );
 
   useEffect(() => {
@@ -205,7 +207,8 @@ export default function AdminScreen() {
     );
   }
 
-  if (loading) {
+  // Retire stale activity controls immediately, even if the query's loading updates are batched.
+  if (loading || (data && data.activityRevision !== activityRevision)) {
     return (
       <Screen title="Moderation" back>
         <LoadingList layout="summary" label="Loading administration dashboard" rows={2} />
@@ -245,7 +248,7 @@ export default function AdminScreen() {
         <Button label={activity === 'sessions' ? 'Close active sessions' : 'Manage active sessions'} variant="secondary"
           onPress={() => setActivity(activity === 'sessions' ? null : 'sessions')} />
         {activity && <AdminActivity key={activity} token={token} kind={activity}
-          onChange={message => { setNotice(message); reload(); }} />}
+          onChange={message => { setNotice(message); setActivityRevision(value => value + 1); }} />}
       </View>}
       {!section && data?.stats?.inventory && (
         <Card>
