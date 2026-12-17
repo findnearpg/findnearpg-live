@@ -263,10 +263,18 @@ export async function authRoutes(app: FastifyInstance, options: { photos: PhotoS
         throw error;
       }
     });
-    if (mail) await sendMail(mail);
+    if (mail) {
+      try {
+        await sendMail(mail);
+      } catch (error) {
+        // A delivery failure must not identify a registered recovery address.
+        // The mailer records the incident independently of this response.
+        if (purpose !== 'password_reset' || !(error instanceof ApiError) || error.code !== 'mail_unconfirmed') throw error;
+      }
+    }
     return {
       ok: true,
-      message: 'If that email has an account, a 6-digit code is on its way.',
+      message: 'If that email has an account, check your inbox for a 6-digit code. If it does not arrive, try again later.',
       ...timing,
     };
   });

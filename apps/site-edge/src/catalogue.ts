@@ -1,4 +1,5 @@
 import type { ListingDetail, ListingSummary } from "@findnearpg/shared";
+import { searchForm } from "../../../packages/shared/src/public-shell.mjs";
 
 type Api = { fetch(request: Request): Promise<Response> };
 type Catalogue = { status: number; html: string; detail?: ListingSummary; initial?: string; publicResults?: boolean };
@@ -14,7 +15,8 @@ async function readPublic<T>(api: Api, request: Request, path: string) {
 	if (ip) headers.set("cf-connecting-ip", ip);
 	const controller = new AbortController();
 	const abort = () => controller.abort();
-	const timer = setTimeout(abort, 3500);
+	// Include cold database verification within the 30 s site proxy budget.
+	const timer = setTimeout(abort, 12000);
 	request.signal.addEventListener("abort", abort, { once: true });
 	try {
 		if (request.signal.aborted) throw new Error("Request cancelled");
@@ -80,7 +82,9 @@ function card(item: ListingSummary, detail: boolean, first: boolean, single: boo
 	const facts = `<p>${item.isDemo ? "<strong>Demo listing</strong> · " : ""}<a href="/search?${escape(place.toString())}">${escape(item.area)}, ${escape(item.city)}</a></p>
 		<p>From ₹${item.minRent.toLocaleString("en-IN")} per month · ${item.availableBeds ? item.availableBeds + " beds free" : "Currently full"}</p>`;
 	if (!detail) return `<article>${image}<h2><a href="/listing/${item.id}">${title}</a></h2>${facts}</article>`;
-	return `<div class="catalogue-detail">${image}<article><h1>${title}</h1>${facts}${rooms}
+	return `<div class="catalogue-detail">${image}<article><h1>${title}</h1>${facts}
+		<a class="pg-primary" href="?interactive=visit">Request a visit</a>
+		<a href="?interactive=details">Photos, reviews, saving and owner contact</a>${rooms}
 		${item.amenities.length ? "<h2>Amenities</h2><p>" + item.amenities.map(escape).join(" · ") + "</p>" : ""}
 		<p>Check rent, deposit and the visit date with the owner. No payment is required to request a visit.</p>
 		<a href="/search">Compare other PGs</a></article></div>`;
@@ -112,16 +116,26 @@ export async function catalogue(api: Api, request: Request, route: string): Prom
 		if (!result) throw new Error("Catalogue unavailable");
 		const items = detail ? [summary(result.listing)] : result.items.map(summary);
 		if (detail && items[0].id !== id) throw new Error("Listing mismatch");
-		if (!detail && (!Number.isSafeInteger(result.total) || result.total < items.length ||
-			items.length > 10 || typeof result.hasMore !== "boolean")) throw new Error("Invalid search");
+		if (!detail && (!Number.isSafeInteger(result.total) || items.length !== Math.min(result.total, 10) ||
+			result.hasMore !== (result.total > items.length))) throw new Error("Invalid search");
 		const location = [query.get("area"), query.get("city")].filter(Boolean).join(", ") || "all cities";
 		const crumbs = '<a href="/">Home</a> / ' + (detail ? '<a href="/search">Search PGs</a> / ' + escape(items[0].title) : "Search PGs");
 		const heading = detail ? "" : `<h1>PGs in ${escape(location)}</h1><p>${result.total} results · Monthly rents exclude the deposit.</p>`;
 		const rooms = detail ? roomInformation(result.listing) : "";
 		const cards = items.map((item, i) => card(item, detail, i === 0, items.length === 1, rooms)).join("");
-		const html = `<div class="public-shell catalogue"><main><nav aria-label="Breadcrumb">${crumbs}</nav>${heading}
+		const advanced = new URLSearchParams(query);
+		advanced.delete("page");
+		advanced.delete("pageSize");
+		if (!advanced.has("city")) advanced.set("city", "");
+		advanced.set("interactive", "search");
+		const controls = detail ? "" : searchForm(query) +
+			'<div class="pg-links"><a href="/search">Reset search</a><a href="?' +
+			escape(advanced.toString()) + '">Save search and change view</a></div>';
+		const html = `<div class="public-shell catalogue"><main><nav aria-label="Breadcrumb">${crumbs}</nav>${controls}${heading}
 			<div class="${detail ? "" : "catalogue-grid"}">${cards || '<p>No matching PGs. <a href="/search?city=">Browse all cities</a></p>'}</div>
-			<a href="/support">Help and support</a></main></div>`;
+			${!detail && result.hasMore ? '<a href="?' + escape(advanced.toString()) + '">Show more results</a>' : ''}
+			<nav class="pg-links" aria-label="Renter links"><a href="/saved">Saved PGs</a><a href="/bookings">Visit requests</a>
+			<a href="/account">My account</a><a href="/support">Help and support</a></nav></main></div>`;
 		const initial = detail ? undefined : JSON.stringify({ query: query.toString(), items,
 			total: result.total, hasMore: result.hasMore, page: 1, pageSize: 10 }).replaceAll("<", "\\u003c");
 		return { status: 200, html, initial, detail: detail ? items[0] : undefined,

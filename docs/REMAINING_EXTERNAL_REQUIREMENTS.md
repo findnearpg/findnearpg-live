@@ -1,5 +1,24 @@
 # Evidence required for release
 
+## Current completion record • 17 December 2026
+
+[The sole owner action list](OWNER_ACTIONS_REQUIRED.md) identifies each authorization, access grant, business decision or equipment need. [The operator checklist](PRODUCTION_GO_LIVE_CHECKLIST.md) specifies the corresponding acceptance work. Each open checkbox below has evidence that must still be produced. The historical table is retained for traceability.
+
+| Requirement | Newly completed | Remaining proof and action |
+| --- | --- | --- |
+| Credential retirement | [x] Read accessible provider event and deletion summaries. No provider record establishes retirement of F-01 | [ ] Map every affected credential to its provider invalidation record and complete the independent incident decision, A1 |
+| API and database | [x] Verified active versions, routing, two separate Hyperdrive logins and five successful current GETs. Traced both 503 routes, database-check events and the POST OTP 500 | [ ] Protected origin logs, incident closure, staged cold and warm results, actual grants, monitor and PostGIS index, A2 |
+| Mail and recovery | [x] Local cooldown, invalidation, recovery, secure transport configuration and failure privacy checks | [ ] Controlled inbox delivery and recovery and failure receipt, A4 |
+| Publication and visits | [x] Classified three empty API responses. Prepared [private intake](OWNER_PROPERTY_ONBOARDING.md) and isolated workflows | [ ] Consent, approval, anonymous visibility, media, availability, withdrawal and both visit participants, A4–A5 |
+| Backups and monitoring | [x] Restored 19 tables and eight files locally. Rehearsed failover, checked R2 exposure and inspected two enabled billing alerts | [ ] Witness provider restore, later-write reconciliation, recovery objectives, service alert and acknowledgment, A3 |
+| Domain and discoverability | [x] Checked three excluded portal roots, robots, renter sitemap, CSP and bindings. No matching production zone identified | [ ] Domain approvals, DNS, certificates, human content and accessibility review and post-launch field telemetry, A6 and A10 |
+| Mobile | [x] Inspected both role configurations, exported four HTTPS Hermes bundles, built and hashed unsigned Android QA AABs for both roles | [ ] Approve endpoint and push decisions; authorize upload signing and Play internal testing; provide device and accessibility acceptance. Android A8; shared API choice A7; iOS signing/device A9 |
+| Release controls | [x] Reviewed the exact failed remote run and changed the CI restore tools to match the database service | [ ] Approved revision, remote rerun, protected environment review, signed decisions and target-specific change authority, A10 |
+
+Evidence is local to `var/qa/acceptance-20261217/`. The public endpoint uses production resources. No controlled failure, account write, seed, migration, credential rotation or deployment was attempted there.
+
+## Historical transfer register from 2037604, superseded by A1–A10
+
 **EXTERNALLY BLOCKED** · One consolidated handoff for the release owner. Keep secret values, user records, identification documents, precise locations, mail bodies and raw provider logs out of this repository and chat. Provide access through the appropriate protected environment. Return ticket IDs, redacted results, timestamps, version IDs and reviewer decisions.
 
 | Owner | Required input and authorization | Acceptance evidence |
@@ -13,4 +32,4 @@
 | Mobile release and accessibility leads | Approved production API, separate EAS projects, signing identities, push provider configuration, Android and iOS test devices or device lab, storefront and accessibility testers | Signed build identifiers and digests, approved app links, physical device session, upload, permissions, offline, notifications and deep link checks, keyboard, 200% browser zoom and screen-reader acceptance. |
 | Release manager | Protected main revision, signed release approval, confirmed GitHub environment reviewers and scoped deployment and reversal authority, owners for on-call and alerts | Clean remote CI, signed artifact list, evidence of rollback, host and mail checks, performance acceptance, and a release decision. Production changes require separate explicit authorization. |
 
-The lab performance shortfall is tracked in [the performance report](FINAL_PERFORMANCE_REPORT.md). A management exception, if granted, does not convert a missed score into a verified result. No external access can substitute for engineering retests.
+The latest local five-run medians meet the score and timing limits. Eleven of the latest 100 individual Lighthouse scores fell below 100, and a later retest recovered a home median that an earlier complete round missed. See [all rounds and individual samples](MOBILE_100_PERFORMANCE_REPORT.md). Hosted speed and field INP remain unknown. No external access can substitute for engineering retests.

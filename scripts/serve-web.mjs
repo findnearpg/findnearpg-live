@@ -81,6 +81,7 @@ const MIME = {
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
+  '.avif': 'image/avif',
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
   '.ttf': 'font/ttf',
@@ -125,7 +126,7 @@ function buildWeb() {
 // Opt in only for a dedicated development cluster. Never initialize or migrate it here.
 function startLocalPostgres() {
   const dir = process.env.LOCAL_POSTGRES_DIR;
-  if (!dir || process.env.APP_ENV !== 'local') return;
+  if (!dir || process.env.APP_ENV !== 'local' || (explicitDatabase && process.env.E2E_DISPOSABLE === '1')) return;
   const urls = [process.env.DATABASE_URL, process.env.APP_DATABASE_URL ?? process.env.DATABASE_URL];
   const isLocal = (url) => URL.canParse(url) &&
     ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(url).hostname);

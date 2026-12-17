@@ -26,6 +26,10 @@ export default tseslint.config(
     },
   },
   {
+    files: ['apps/mobile/public/**/*.js'],
+    languageOptions: { globals: globals.browser },
+  },
+  {
     files: ['**/*.{ts,tsx}'],
     languageOptions: {
       ecmaVersion: 2023,

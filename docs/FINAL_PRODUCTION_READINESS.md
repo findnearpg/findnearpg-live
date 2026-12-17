@@ -1,10 +1,34 @@
 # FindNearPG release decision
 
+## Acceptance decision for the working tree based on 2037604
+
+17 December 2026 • The authoritative [acceptance matrix](FINAL_ACCEPTANCE_MATRIX.md) identifies evidence and independent platform decisions. No release percentage is inferred. All 108 paths in the earlier verified release inventory are present and retained. This working tree adds local fixes and reports over `2037604`. No commit, push, deployment, DNS change, secret rotation or hosted migration occurred.
+
+| Target | Decision boundary |
+| --- | --- |
+| Local candidate | **Verified for local review only.** The automated total is 176/176, with 55 PostGIS checks separately. All 20 latest route and device medians meet the score and timing targets; eleven of the latest 100 individual samples scored below 100, with no slower run omitted. See [the test ledger](FINAL_TEST_RESULTS.md) and [full performance report](MOBILE_100_PERFORMANCE_REPORT.md) |
+| Hosted staging | **Not accepted.** The deployed workers.dev API identifies itself as production. Isolated staging, independent target database access and a controlled rehearsal remain outstanding |
+| Public website | **Hold.** Website-specific dependencies include genuine inventory, incident closure, F-01, tested recovery and alerts, sender and account flows, protected remote CI, authorized domains, human review and release authority. Native signing is independent |
+| Android | **Unsigned QA bundles built; release acceptance remains open.** The Android CMake compatibility plugin now pins CMake 3.31.6 and supplies the libc++ linker flags needed by the Windows native build. Renter and owner arm64 QA AABs were built and hashed in `var/qa/apps/`; they are unsigned. Clean Expo Android prebuilds completed for both roles in isolated copies and generated the expected IDs and CMake flags. Play upload signing, device installation, accessibility and store acceptance remain open; see [the test ledger](FINAL_TEST_RESULTS.md) for exact evidence and limits |
+| iOS | **Hold separately.** Renter and owner configuration and Hermes exports are verified. This Windows environment produced no signed archive, provisioning profile or TestFlight install |
+
+### What changed the decision evidence
+
+The earlier API errors have been narrowed to a deployed Worker version, two database-check events and a separate OTP POST failure. Current search responses succeeded with zero inventory. The represented host is production-backed, so no staged outage, mail or publication was simulated there. See [the timing and incident record](FINAL_PERFORMANCE_REPORT.md).
+
+Migration 013 and the API must move as a pair. The prior and current APIs rejected each other's ledger. Both worked with their own schemas. A transactional failure and return to the pre-cutover pair were exercised without production writes. [Deploy](DEPLOYMENT_RUNBOOK.md) and [rollback](ROLLBACK_RUNBOOK.md) describe the boundaries, including how to fence later writes.
+
+The remote job failed during restore before deployment. Matching dump and restore tools now run in the database service in the workflow. Its actual GitHub rerun requires an approved source revision. See [the consolidated owner actions](OWNER_ACTIONS_REQUIRED.md) and [operator checklist](PRODUCTION_GO_LIVE_CHECKLIST.md). Only the named target may advance when its dependencies are resolved.
+
+## Historical decision at 2037604, superseded for this working tree
+
 **NO-GO for production** · 17 December 2026 · Rajesh3655/build-findnearpg-from-scratch
 
 This is a local release candidate. Publication is blocked by an unresolved hosted outage, empty public inventory, missing credential retirement evidence, live mail and recovery acceptance, device evidence and unmet performance targets. The candidate includes a new database migration. Deploying an older API against ledger 013 can fail startup. No commit, push, hosted write, secret rotation, DNS change or public deployment was performed.
 
-## Evidence and checklist
+## Earlier evidence and checklist at 2037604
+
+The detailed counts, findings and scores below preserve the previous release decision. They are historical for this working tree; use the current acceptance summary above and the linked rerun reports for current status.
 
 | Phase | Status | Evidence |
 | --- | --- | --- |
@@ -20,7 +44,7 @@ This is a local release candidate. Publication is blocked by an unresolved hoste
 | 10. Automated QA | VERIFIED | Local 165/165 tests and 102/102 browser scenarios, type checks, lint, advisory review and local builds. Remote workflow approval remains outstanding. |
 | 11. Deployment | EXTERNALLY BLOCKED | [Deployment](DEPLOYMENT_RUNBOOK.md) and [rollback](ROLLBACK_RUNBOOK.md) instructions are ready. Production approval and provider-side exercises remain outstanding. |
 
-## Key measurements
+## Earlier key measurements at 2037604
 
 | Public route | Mobile before → after | Desktop before → after |
 | --- | ---: | ---: |
@@ -34,7 +58,7 @@ The final candidate has five cold samples for each of ten routes on each device.
 
 The primary API, repository and Worker total is 165/165. All 34 browser scenarios passed on each of Chromium, Firefox and WebKit. A separate run with PostGIS 3.6.2 passed 54 repeated API tests and confirmed the spatial index. Both Worker builds and 21 Worker tests passed again under Node 24.24.0. Four unsigned mobile exports contain the configured HTTPS URL. The URL still points at the preview API.
 
-## Changes since the handoff
+## Earlier changes since the handoff
 
 - Removed eager Worker probes while retaining the fail-closed identity and database gate. Improved timeout handling, connection disposal, safe 503 messaging, stage attribution and response redaction. Reduced round trips for search and detail without changing the measured API payloads.
 - Added non-demo inventory stage diagnostics, a paged review queue with hide and restore decisions and controlled single-session revocation. Migration 013 records decisions and restricts session access without granting direct session reads. Both supported schemas and the local upgrade were verified.
@@ -42,7 +66,7 @@ The primary API, repository and Worker total is 165/165. All 34 browser scenario
 - Preserved the simultaneous homepage edits, including the homepage-specific “Bookings” navigation and its explicit test. Other visit surfaces use “Visit requests”. Full wording consistency remains open. The existing `/bookings` route remains compatible.
 - Added five-run performance collection, report verification, duplicate render checks, Worker and API failure cases, extended role tests and CI regression budgets. All generated output stays under `var/qa/mission-20261216/`, separate from [the prior release record](PRODUCTION_CANDIDATE_2026-12-16.md).
 
-## All 18 findings
+## Earlier 18-findings review
 
 The scope column identifies what the status covers. A verified local test is not hosted acceptance.
 
@@ -67,7 +91,7 @@ The scope column identifies what the status covers. A verified local test is not
 | 17 Accessibility | IMPLEMENTED BUT UNVERIFIED | 320–1536 CSS pixel browser coverage, enlarged text, keyboard tests and automated audits. Screen readers and actual devices remain open. |
 | 18 Release automation | IMPLEMENTED BUT UNVERIFIED | Local checks and protected workflow configuration present. Remote run, protected reviewer settings, signed artifacts and hosted reversal remain open. |
 
-## Engineering scores out of ten
+## Earlier engineering scores out of ten
 
 These are judgments using the earlier five-check rubric. Each entry lists five components in order. Two points mean demonstrated in scope, one means partial, zero means missing or failed. The overall release decision uses independent gates. No category offsets missing external acceptance.
 
@@ -90,7 +114,11 @@ These are judgments using the earlier five-check rubric. Each entry lists five c
 
 [External evidence and accountable owners](REMAINING_EXTERNAL_REQUIREMENTS.md) lists the consolidated requirements. Maintain the hold until every critical gate is independently verified and the performance shortfall is resolved or explicitly accepted.
 
-## Working tree and complete path inventory
+## Current working tree record
+
+The current tree contains 41 tracked modifications and 13 untracked paths over `2037604`. It has no staged changes or deletions. The exact status and diff summary are preserved in `var/qa/acceptance-20261217/working-tree-record.txt`. `git diff --check` is clean. The 108-path source comparison from `2efe32ec` through `2037604` remains in `previous-108.txt`, with every path retained. QA logs, raw Lighthouse profiles and fixtures stay separate from signed release evidence. Nothing was committed, pushed or deployed.
+
+## Preserved inventory from 2efe32ec
 
 108 paths differ from revision `2efe32ec4d128196d450f0e49a4cdb8a9ac97842`, including 58 tracked modifications and 50 untracked files. Relative to the 79-path handoff, updated 22, added to scope 29, preserved 57. “Updated” includes edits from concurrent work. “Added to scope” includes tracked files newly modified during this pass. Generated QA evidence is outside Git. `baseline.sha256` and `working-tree.sha256` record bytes in the evidence folder.
 

@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { hasPublishedInventory, previewExcluded } from './release-checks.mjs';
+import { hasGuestSearch, hasPublishedInventory, previewExcluded } from './release-checks.mjs';
 
 const mode = process.argv[2];
 if (!['api', 'sites'].includes(mode)) throw new Error('Specify api or sites');
@@ -35,8 +35,13 @@ const healthy = async response => {
 if (mode === 'api') {
   await check('findnearpg-api', '/api/health', healthy);
   await check('findnearpg-api', '/', healthy);
-  await check('findnearpg-api', '/api/search?pageSize=1', async response =>
-    hasPublishedInventory(await response.json()));
+  await check('findnearpg-api', '/api/search?pageSize=1', async response => {
+    const body = await response.json();
+    if (body?.total === 0 && Array.isArray(body.items) && !body.items.length && body.hasMore === false) {
+      console.warn('Search succeeded with empty inventory. Publication remains blocked.');
+    }
+    return hasPublishedInventory(body);
+  });
 } else {
   for (const host of ['www', 'owner', 'admin']) {
     await check(host, '/', async response => previewExcluded(response.headers) &&
@@ -45,5 +50,5 @@ if (mode === 'api') {
     await check(host, '/api/health', healthy);
   }
   await check('www', '/search', async response => previewExcluded(response.headers) &&
-    (await response.text()).includes('id="initial-search"'));
+    hasGuestSearch(await response.text()));
 }

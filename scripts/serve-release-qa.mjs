@@ -13,7 +13,7 @@ if (!directory || !Number.isInteger(port) || port < 1024 || port > 65535 ||
   throw new Error('Usage: node scripts/serve-release-qa.mjs export-directory port http://127.0.0.1:api-port');
 }
 const root = path.resolve(directory);
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.woff2': 'font/woff2' };
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.avif': 'image/avif', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.woff2': 'font/woff2' };
 const bindings = {
   SITE_ROLE: 'tenant', WEB_DOMAIN: 'release-qa.invalid', INDEXING_ENABLED: 'true',
   API: { async fetch(request) {

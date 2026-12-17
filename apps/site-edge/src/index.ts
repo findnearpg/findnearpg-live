@@ -209,22 +209,29 @@ async function serveSite(request: Request, env: SiteEnv): Promise<Response> {
 	if (content?.status === 404) return textResponse(request.method === "HEAD" ? "" : notFoundPage(site.role), 404, "text/html; charset=utf-8");
 	const status = content?.status ?? page.status;
 	const unavailableSearch = route === "/search" && !content?.publicResults;
-	const noIndex = !indexable || status !== 200 || unavailableSearch || (content?.detail
+	const interactive = url.searchParams.has("interactive");
+	const noIndex = !indexable || status !== 200 || unavailableSearch || interactive || (content?.detail
 		? content.detail.isDemo || !!url.search
 		: !publicPages.has(route) || (route === "/search" && !!url.search));
-	const headers = new Headers({ "content-type": "text/html; charset=utf-8", "cache-control": content ? "no-store" : "no-cache" });
+	// A session always gets the account-aware app. Never share a guest document
+	// across the cookie boundary or fall back to a partial shell for invalid input.
+	const publicEntry = site.role === "tenant" && (route === "/" || route === "/support" ||
+		route === "/account-deletion" || content?.status === 200);
+	const guest = publicEntry && !interactive && !url.searchParams.has("cell") && !request.headers.has("authorization") &&
+		!/(?:^|;\s*)(?:__Host-)?fnpg_tenant=/.test(request.headers.get("cookie") ?? "");
+	const headers = new Headers({ "content-type": "text/html; charset=utf-8", "cache-control": content || publicEntry ? "no-store" : "no-cache" });
 	if (status === 503) headers.set("retry-after", "30");
 	if (request.method === "HEAD") {
 		return securityResponse(new Response(null, { status, headers }), noIndex);
 	}
 
-	const html = publicShell(await page.text(), site.role, route, site.origin)
+	const html = publicShell(await page.text(), site.role, route, site.origin, guest)
 		.replace(/<noscript>[\s\S]*?<\/noscript>/, fallback => content
 			? "<noscript>Sign-in, saving and visit requests require JavaScript.</noscript>" : fallback)
 		.replace("<html ", `<html data-indexing="${indexable && status === 200 && !unavailableSearch ? "public" : "off"}" `)
 		.replace(/<!--portal-meta-->[\s\S]*?<!--\/portal-meta-->/, () => portalHead(site.role, route, site.origin, !noIndex, url.searchParams.get("view"), url.search, content?.detail))
 		.replace('<div id="root"></div>', () => '<div id="root">' + (content?.html ?? "") + "</div>" +
-			(content?.initial ? '<script type="application/json" id="initial-search">' + content.initial + "</script>" : ""));
+			(!guest && content?.initial ? '<script type="application/json" id="initial-search">' + content.initial + "</script>" : ""));
 	return securityResponse(new Response(html, { status, headers }), noIndex);
 }
 

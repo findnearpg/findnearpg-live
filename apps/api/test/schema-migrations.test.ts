@@ -5,6 +5,16 @@ import { schemaInitializationError } from '../scripts/migrations.js';
 const files = ['001_schema.sql', '002_policies.sql', '003_functions.sql'];
 
 describe('schema migration safety preflight', () => {
+  it('blocks gaps and unknown later migrations before executing any DDL', () => {
+    for (const history of [files.filter((_, index) => index !== 1), [...files, '004_future.sql']]) {
+      expect(schemaInitializationError('findnearpg', files, {
+        targetTables: ['schema_migrations'], targetHistory: history, publicTables: [], publicHistory: [],
+      })).toContain('not a prefix');
+    }
+    expect(schemaInitializationError('public', files, {
+      targetTables: ['schema_migrations'], targetHistory: files.slice().reverse(), publicTables: [], publicHistory: [],
+    })).toBeNull();
+  });
   it('refuses to initialize the private schema when an existing public app has data or history', () => {
     expect(schemaInitializationError('findnearpg', files, {
       targetTables: [],

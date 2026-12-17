@@ -1,5 +1,17 @@
 # Public discovery, SEO and answer visibility
 
+## Latest discovery acceptance • 17 December 2026
+
+The current local [measurement table](MOBILE_100_PERFORMANCE_REPORT.md) separates eligible SEO from excluded pages. Home, help, terms, privacy and deletion instructions are eligible in the isolated custom-origin simulation. Demo searches and listings scored 66 on raw SEO and the empty search scored 63. The crawlability audit fails deliberately on these pages. The empty result has no image-alt audit weight. Keep these exclusions. There is no hosted proof for a genuine listing's search visibility.
+
+The anonymous site Worker builds a real GET form, first-page cards, public room information and crawlable links. The visitor can read listings before JavaScript and choose richer controls. Private contact, moderation notes and verification data are excluded. Only approved, real inventory can qualify for default-search indexing and listing structured data. Explicit app handoffs, query variants and inaccessible inventory stay excluded. A contradictory first page fails with HTTP 503 instead of an empty success. An unknown listing returns 404.
+
+The new release smoke check verifies rendered anonymous search markup. Inventory eligibility remains a separate API check. Worker tests exercise real-content eligibility using isolated responses, malicious text, empty results, demo exclusion, metadata and sitemap splitting. Current evidence includes `worker-site.log`, `guest.log` and `preview.jsonl` under `var/qa/acceptance-20261217/`.
+
+The three actual workers.dev portals returned noindex and global crawler disallow. The renter sitemap returned 404. No matching production zone was identified with current access. After domain approval verify TLS, redirects and canonical host, confirm only public routes appear in the sitemap, check a published URL anonymously and in Search Console and record sourced locality facts. Keep unsupported claims, fake reviews, availability promises and fabricated inventory out of content and schema.
+
+## Earlier evidence from the 2037604 release candidate
+
 **VERIFIED** for the isolated crawler and rendering checks below. **EXTERNALLY BLOCKED** for search-engine inclusion, field results and public inventory. Local proof is under `var/qa/mission-20261216/`. These controls improve what search and answer systems can read. They cannot guarantee rankings, AI citations or rich results.
 
 | Surface | Behavior and evidence |

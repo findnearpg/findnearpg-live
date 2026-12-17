@@ -30,4 +30,7 @@ for (const [width, kib] of [[640, 55], [960, 110], [1320, 210]]) {
   images[width] = (await read(src)).length;
   assert.ok(images[width] <= kib * 1024, 'Oversize skyline at ' + width);
 }
-console.log(JSON.stringify({ brotliJavaScriptBytes: scripts, preloadedFontBytes: fontBytes, webpBytes: images }));
+const phone = await read('/assets/discovery/bengaluru-640.avif');
+assert.equal(phone.toString('ascii', 4, 12), 'ftypavif');
+assert.ok(phone.length < 32 * 1024, 'Oversize phone skyline');
+console.log(JSON.stringify({ brotliJavaScriptBytes: scripts, preloadedFontBytes: fontBytes, webpBytes: images, avifBytes: phone.length }));

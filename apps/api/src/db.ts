@@ -110,6 +110,7 @@ export async function verifyDatabaseBoundaries(): Promise<void> {
   if (schema !== 'public' && schema !== 'findnearpg') throw new Error('Invalid database schema');
   const service = await pool.connect();
   let deployment;
+  let serviceVerified = false;
   try {
     // The catalog reader temporarily switches search_path to pg_catalog.
     // Check the service login's normal schema before entering that transaction.
@@ -127,10 +128,13 @@ export async function verifyDatabaseBoundaries(): Promise<void> {
       const owner = process.env.SECURITY_OWNER_ROLE || identity.login;
       return { identity, owner, ledger: await checkLedger(service, schema, owner) };
     });
+    serviceVerified = true;
   } finally {
-    service.release();
+    // A failed read-only snapshot can leave a session in a transaction.
+    service.release(!serviceVerified);
   }
   const client = await appPool.connect();
+  let runtimeVerified = false;
   try {
     const identity = (await client.query<{
       login: string; database: string; namespace: number; active_schema: string;
@@ -148,8 +152,9 @@ export async function verifyDatabaseBoundaries(): Promise<void> {
     });
     findings.push(...deployment.ledger);
     if (findings.length) throw new DatabaseGateError(findings);
+    runtimeVerified = true;
   } finally {
-    client.release();
+    client.release(!runtimeVerified);
   }
 }
 

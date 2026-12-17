@@ -18,7 +18,8 @@ type Mode = 'city' | 'area';
 
 export function LocationPicker({ inline = false, ...props }: Props & { cityOnly?: boolean; inline?: boolean }) {
   const { filters } = useSearch();
-  const [mode, setMode] = useState<Mode>();
+  const [mode, setMode] = useState<Mode | undefined>(() => web && typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('interactive') === 'location' ? 'city' : undefined);
   const cityRef = useRef<ComponentRef<typeof Pressable>>(null);
   const areaRef = useRef<ComponentRef<typeof Pressable>>(null);
   const close = () => {

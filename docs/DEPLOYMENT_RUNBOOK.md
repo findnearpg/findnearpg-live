@@ -1,5 +1,20 @@
 # Production deployment and monitoring
 
+## Coordinated release procedure • 17 December 2026
+
+The current operator checklist is [PRODUCTION_GO_LIVE_CHECKLIST.md](PRODUCTION_GO_LIVE_CHECKLIST.md). The following procedure is for an authorized change window. No command below grants access. Use the cf CLI for the configured Workers. Separate any staging bindings, Worker names, storage, login identities and schedules from the production configuration **before** deploying a staging build. The checked-in defaults use production resources.
+
+1. Pin the reviewed source and inspect the protected environment approval, exact deployment job and rollback versions. The [last remote job](https://github.com/Rajesh3655/build-findnearpg-from-scratch/actions/runs/49883297214/job/153724420047) failed at pg_restore with an unsupported `transaction_timeout`. Current CI runs the dump and restore programs inside the PostgreSQL service container, checks their majors against the server and streams a private archive. Validate the changed job on GitHub before promotion. Local tests used matching PG 15 programs. The [pg_dump documentation](https://www.postgresql.org/docs/15/app-pgdump.html) explains version compatibility.
+2. Verify a private schema, all expected migration names in order, actual database ID, verified TLS, separate cache-disabled service and runtime connections, read-only monitor identity and approved extension namespace. Freeze writers, schedulers, deletion and upload jobs. Drain in-flight work and checkpoint both the database and objects. Record the cut time, digests, in-flight operation register and a recoverable copy. Rehearse against that isolated copy first.
+3. If the ledger ends at 012, keep the old pair offline or read-only behind maintenance. Prepare the new pair off traffic. Run the project migrator exactly once against the approved copy. Check lock wait, table size, free space and maintenance budget before taking the constraint and nonconcurrent index locks. Never edit migration history to force a match. Stop for a gap, unexpected version, invalid index, changed data digest or role drift. If already on 013, independently confirm exact contents before proceeding.
+4. Verify the two new moderation constraints, valid and ready `reviews_moderation_idx` and `active_sessions_moderation_idx`, fixed search path and restricted execution of `fn_admin_action` and `fn_admin_sessions`. Confirm no direct session grants. Run `npm run db:security:verify` and `npm run db:security:monitor` through the independent protected reader. Verify startup, health, populated and empty searches, restricted sessions, concurrent moderation and photo access before switching traffic.
+5. Promote the matching API, both connection targets and compatible portals together. Verify the approved post-deploy version IDs and binding targets independently. The current production workflow deploys the API **before** its inventory check. A failed check can leave a changed API. It cannot substitute for the maintenance, backup and paired cutover steps. Confirm inventory beforehand. If checks fail, keep traffic closed and follow [paired rollback](ROLLBACK_RUNBOOK.md).
+6. After approval, reopen progressively, compare error and latency distributions, verify one job executor, reconcile uncertain writes and test paging. Keep preview noindex and change indexing only under the approved production domain plan.
+
+Local proof in `var/qa/acceptance-20261217/` includes `drill3.log`, `restore.log`, `clean-public.log`, `verify.log`, `monitor.log` and `spatial-proof.log`. The public-schema test covers compatibility in a disposable database only. Use the private production schema.
+
+## Existing deployment reference and configuration
+
 **EXTERNALLY BLOCKED** · Release approval, a verified target and the [external evidence](REMAINING_EXTERNAL_REQUIREMENTS.md) are required. No production deployment, DNS change, secret rotation or production write was performed.
 
 ## Release inputs

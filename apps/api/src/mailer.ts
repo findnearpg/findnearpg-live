@@ -8,6 +8,9 @@ type Mail = { to: string; subject: string; text: string };
 let transporter: ReturnType<typeof nodemailer.createTransport> | null = null;
 export const SMTP_TRANSPORT_OPTIONS = {
   requireTLS: true,
+  connectionTimeout: 5000,
+  greetingTimeout: 5000,
+  socketTimeout: 10000,
   tls: { minVersion: 'TLSv1.2' as const, rejectUnauthorized: true },
 };
 
@@ -22,18 +25,18 @@ function smtp() {
  * the dev endpoint only). Production requires SMTP_URL and never stores codes.
  */
 export async function sendMail(mail: Mail): Promise<void> {
-  const smtpTransport = smtp();
-  if (smtpTransport) {
-    await smtpTransport.sendMail({
-      from: config.mailFrom,
-      to: mail.to,
-      subject: mail.subject,
-      text: mail.text,
-    });
-    return;
-  }
-  if (config.isProduction) {
-    throw new ApiError(503, 'Email delivery is temporarily unavailable.');
+  if (config.smtpUrl || config.appEnv !== 'local') {
+    try {
+      const transport = smtp();
+      if (!transport) throw new Error('Mail disabled');
+      await transport.sendMail({ from: config.mailFrom, ...mail });
+      return;
+    } catch {
+      // Provider errors can contain recipient addresses and SMTP transcripts.
+      // The server may already have accepted the message. Do not replay it.
+      console.error(JSON.stringify({ event: 'mail_delivery_unconfirmed', stage: config.smtpUrl ? 'smtp' : 'configuration' }));
+      throw new ApiError(503, 'Email delivery could not be confirmed. Check your inbox before requesting another code.', 'mail_unconfirmed');
+    }
   }
   await adminQuery('insert into mail_outbox (to_email, subject, body) values ($1, $2, $3)', [
     mail.to,

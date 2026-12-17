@@ -76,3 +76,35 @@
   .public-benefits{flex-direction:column;gap:8px}
 }
 @media(max-width:379px){.public-home main{padding-inline:14px}.public-home header>a:last-child{padding:0 8px}}
+.public-shell .pg-search{display:grid;grid-template-columns:1fr 1.4fr 1fr 1fr auto;align-items:end;gap:8px 14px;box-shadow:0 5px 20px #4020090a}
+.pg-search label{min-width:0;font:14px/1.4 Inter_600SemiBold,system-ui,sans-serif}
+.pg-search :is(select,input){width:100%;min-width:0;border-radius:9px;border:1px solid #81847d;color:#292d2a;background:#fff;font:16px/1.4 Inter_400Regular,system-ui,sans-serif;padding:9px;min-height:44px}
+.public-shell .pg-tools,.public-shell .pg-links,#recent{display:flex;align-items:center;flex-wrap:wrap;gap:2px 20px;grid-column:1/-1}
+.public-shell .pg-tools button{background:none;padding:4px 0;color:#983315;width:auto;font-size:14px;text-decoration:underline;text-underline-offset:3px}
+.public-shell .pg-links{justify-content:space-between;margin:14px auto;min-height:44px}
+.public-shell .pg-primary{background:#bc4321;color:white;border-radius:10px;padding:10px 18px;text-decoration:none;margin-right:14px;font-family:Inter_600SemiBold,system-ui,sans-serif}
+.catalogue.featured{min-height:0}
+.catalogue.featured h3{margin:12px 15px;font-size:17px}
+.catalogue.featured .pg-links h2{margin:0}
+.public-home :is(header,footer){height:auto;min-height:72px;flex-wrap:wrap}
+.public-home header>a:first-child{margin-right:auto}
+.public-home header img{flex:none}
+.public-shell footer{flex-wrap:wrap}
+.catalogue-detail{margin-top:12px}
+.catalogue-detail article,.catalogue-grid article,.catalogue-grid h2 a{min-width:0;max-width:100%}
+.catalogue-grid img{height:auto}
+.public-shell h1,.public-shell h2,.public-shell h3{overflow-wrap:anywhere}
+.public-shell :is(a,button,input,select):focus-visible{outline:3px solid #312577;outline-offset:2px}
+@media(max-width:879px){
+  .public-shell .pg-search{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .pg-search>button{grid-column:1/-1}
+  .public-shell .pg-tools{justify-content:space-between;column-gap:10px}
+  .public-shell .pg-tools button{font-size:13px}
+  .public-home header nav{display:flex;order:1;justify-content:space-between;width:100%;gap:4px;flex-wrap:wrap;font-size:14px}
+  .public-home header{padding-top:6px;row-gap:0}
+  .public-home header>a:first-child{font-size:17px;gap:4px}
+  .public-home header>a{font-size:13px}
+  .public-shell .pg-links{column-gap:12px;font-size:14px}
+  .public-shell.catalogue h1{font-size:24px;line-height:1.25}
+  .public-home .pg-search{margin-top:8px}
+}

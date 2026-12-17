@@ -38,7 +38,8 @@ const GENDER_OPTIONS = [
 ] as const;
 
 function SearchContent() {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(() => !nativeRole && typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('interactive') === 'filters');
   const { wide, width } = useLayoutWidth();
   const compactActions = width < 360;
   const {

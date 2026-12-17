@@ -57,7 +57,12 @@ export function queryFor(current: SearchFilters, nextPage: number) {
 // Public filters only: no account data or exact coordinates are accepted.
 export function filtersFromQuery(query: string): SearchFilters {
   if (query.length > 2400) return { ...DEFAULT_FILTERS };
-  const parsed = searchParamsSchema.safeParse(Object.fromEntries(new URLSearchParams(query)));
+  const params = new URLSearchParams(query);
+  // Native HTML selects submit an empty value for "Everyone" and "Any budget".
+  for (const key of ['gender', 'maxRent']) {
+    if (params.getAll(key).length === 1 && params.get(key) === '') params.delete(key);
+  }
+  const parsed = searchParamsSchema.safeParse(Object.fromEntries(params));
   if (!parsed.success) return { ...DEFAULT_FILTERS };
   const p = parsed.data;
   return {

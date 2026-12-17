@@ -9,6 +9,8 @@ import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
 import { createNodePhotoServices } from '../src/node-photo-services.js';
 import { notifyDevice } from '../src/push.js';
+import * as mailer from '../src/mailer.js';
+import { ApiError } from '../src/errors.js';
 import { hashPassword, hashSecret } from '../src/auth.js';
 import { adminQuery, appPool, closePool, verifyDatabaseBoundaries, withUser } from '../src/db.js';
 import { config } from '../src/config.js';
@@ -1246,6 +1248,23 @@ describe('uploads and account recovery', () => {
     expect(all.status).toBe(200);
     const cleared = await call('/api/me/notifications', { token: tokens.ownerB });
     expect((cleared.body as { unread: number }).unread).toBe(0);
+  });
+
+  it('keeps unconfirmed recovery delivery indistinguishable from an unknown account without replay', async () => {
+    const send = vi.spyOn(mailer, 'sendMail').mockRejectedValue(new ApiError(503, 'private', 'mail_unconfirmed'));
+    try {
+      const request = (email: string) => call('/api/auth/otp/request', {
+        method: 'POST', body: { email, purpose: 'password_reset' },
+      });
+      const known = await request(EMAIL.ownerB);
+      const missing = await request('absent@example.test');
+      expect(known.status).toBe(200);
+      expect(missing.status).toBe(known.status);
+      expect(known.body).toEqual(missing.body);
+      expect(send).toHaveBeenCalledTimes(1);
+    } finally {
+      send.mockRestore();
+    }
   });
 
   it('recovers a password by email code and revokes old sessions', async () => {

@@ -21,7 +21,7 @@
     "db:seed:reset": "npm --workspace @findnearpg/api run db:seed:reset",
     "db:setup": "npm run db:migrate && npm run db:seed",
     "web:build": "npm --workspace @findnearpg/mobile run web:build",
-    "test": "node --test scripts/portal-pages.test.mjs scripts/app-downloads.test.mjs scripts/metrics.test.mjs && npm --workspace @findnearpg/api run test",
+    "test": "node --test scripts/portal-pages.test.mjs scripts/app-downloads.test.mjs scripts/metrics.test.mjs scripts/mobile-release.test.mjs && npm --workspace @findnearpg/api run test",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present && eslint scripts e2e packages/shared/src/web-portals.mjs",
     "mobile": "npm --workspace @findnearpg/mobile run start",

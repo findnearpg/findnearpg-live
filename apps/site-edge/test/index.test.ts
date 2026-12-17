@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { handleSiteRequest } from "../src/index.js";
 
 const domain = "rajesh-tv-163ff7a3.workers.dev";
@@ -202,6 +202,66 @@ function publicTestSite() {
 	state.bindings.WEB_DOMAIN = "example.org";
 	return state.bindings;
 }
+
+it("serves guest search without an app boot and preserves typed actions and the session boundary", async () => {
+	const bindings = publicTestSite();
+	bindings.ASSETS.fetch = async () => new Response(
+		'<html lang="en"><head></head><body><div id="root"></div><script src="/_expo/static/js/web/entry.js" defer></script></body></html>',
+	);
+	bindings.API.fetch = async () => Response.json({ items: [listing], total: 1, hasMore: false });
+	const url = 'https://www.example.org/search?area=%22%3E%3Cimg%20src=x%3E&sharing=2&gender=girls';
+	const response = await handleSiteRequest(new Request(url), bindings);
+	const page = await response.text();
+	expect(page).toContain('value="&quot;&gt;&lt;img src=x&gt;"');
+	expect(page).toContain('value="girls" selected');
+	expect(page).toContain('name="sharing" value="2"');
+	expect(page).not.toMatch(/<img src=x|_expo|initial-search|discovery\.js/);
+	expect(response.headers.get("cache-control")).toBe("no-store");
+	for (const request of [
+		new Request(url + "&interactive=filters"),
+		new Request(url, { headers: { cookie: "other=x; __Host-fnpg_tenant=present" } }),
+	]) {
+		const app = await (await handleSiteRequest(request, bindings)).text();
+		expect(app).toContain("/_expo/");
+		expect(app).toContain('id="initial-search"');
+	}
+});
+
+it("allows a cold start, then cancels a stalled public read without replay", async () => {
+	vi.useFakeTimers();
+	try {
+		const bindings = publicTestSite();
+		let calls = 0;
+		let cancelled = false;
+		bindings.API.fetch = request => new Promise<Response>((_, reject) => {
+			calls++;
+			request.signal.addEventListener("abort", () => {
+				cancelled = true;
+				reject(new Error("cancelled"));
+			}, { once: true });
+		});
+		const result = handleSiteRequest(new Request("https://www.example.org/search"), bindings);
+		await vi.advanceTimersByTimeAsync(11000);
+		expect(calls).toBe(1);
+		expect(cancelled).toBe(false);
+		await vi.advanceTimersByTimeAsync(1000);
+		const response = await result;
+		expect(cancelled).toBe(true);
+		expect(response.status).toBe(503);
+		expect(response.headers.get("retry-after")).toBe("30");
+		expect(calls).toBe(1);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+it("treats an inconsistent empty first page as an outage", async () => {
+	const bindings = publicTestSite();
+	bindings.API.fetch = async () => Response.json({ items: [], total: 2, hasMore: true });
+	const response = await handleSiteRequest(new Request("https://www.example.org/search"), bindings);
+	expect(response.status).toBe(503);
+	expect(await response.text()).not.toContain("No matching PGs");
+});
 
 it("uses an anonymous, escaped first page and keeps private fields out of the HTML and search data", async () => {
 	const bindings = publicTestSite();

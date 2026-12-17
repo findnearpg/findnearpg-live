@@ -34,11 +34,32 @@ try {
             const rect = el.getBoundingClientRect();
             return !rect.width || (rect.left >= -1 && rect.right <= globalThis.innerWidth + 1);
           })), path + ' overflows at ' + width);
-        return createHash('sha256').update(await page.screenshot({ animations: 'disabled' })).digest('hex');
+        const hash = createHash('sha256').update(await page.screenshot({ animations: 'disabled' })).digest('hex');
+        const form = page.locator('.pg-search');
+        const controls = width === 320 && await form.count() ? {
+          bounds: await form.boundingBox(),
+          hash: createHash('sha256').update(await form.screenshot({ animations: 'disabled' })).digest('hex'),
+        } : null;
+        return { hash, controls };
       };
-      const hash = await render();
-      assert.equal(await render(), hash, path + ' visual instability at ' + width);
-      console.log(path, width, hash);
+      const baseline = await render();
+      assert.deepEqual(await render(), baseline, path + ' visual instability at ' + width);
+      // Closed native selects must keep the same text metrics even when
+      // the web font arrives after first paint. This is a separate visual test.
+      if (width === 320 && (path === '/' || path.startsWith('/search'))) {
+        const slowFont = async route => {
+          await new Promise(resolve => setTimeout(resolve, 300));
+          await route.continue();
+        };
+        await page.route('**/*.woff2', slowFont);
+        try {
+          assert.ok(baseline.controls, 'Missing discovery form');
+          assert.deepEqual((await render()).controls, baseline.controls, path + ' form changed with delayed fonts');
+        } finally {
+          await page.unroute('**/*.woff2', slowFont);
+        }
+      }
+      console.log(path, width, baseline.hash);
     }
   }
   assert.deepEqual(errors, []);

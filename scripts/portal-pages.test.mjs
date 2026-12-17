@@ -4,7 +4,30 @@ import { publicPages, portalPage, webPortals } from '../packages/shared/src/web-
 import { discovery, renterHead, portalHead } from './portal-pages.mjs';
 import { publicShell } from '../packages/shared/src/public-shell.mjs';
 import { terms, privacy } from '../packages/shared/src/policies.mjs';
-import { hasPublishedInventory, previewExcluded } from './release-checks.mjs';
+import { hasGuestSearch, hasPublishedInventory, previewExcluded } from './release-checks.mjs';
+
+test('hosted search smoke check requires rendered results or a valid empty state', () => {
+  const form = '<form action="/search" method="get"></form><h1>PGs in Bengaluru</h1><div class="catalogue-grid">';
+  const link = '<a href="/listing/aaaaaaa1-0000-4000-8000-000000000001">View PG</a>';
+  assert.ok(hasGuestSearch(form + link));
+  assert.ok(hasGuestSearch(form + 'No matching PGs.'));
+  for (const fragment of [form, form + 'Temporarily unavailable', form + link + 'Demo listing',
+    '<script id="initial-search"></script>', form + link + '<script id="initial-search"></script>']) {
+    assert.equal(hasGuestSearch(fragment), false);
+  }
+});
+
+test('only guest discovery gets the compact image and can reach the full application', () => {
+  const html = '<html><head><style data-app-only>.private{}</style><link rel="preload" as="image" imagesrcset="/assets/a.webp 640w, /assets/b.webp 1320w" imagesizes="100vw"></head><div id="root"></div><script src="/_expo/static/js/web/entry.js" defer></script></html>';
+  const page = publicShell(html, 'tenant', '/', renter.origin, true);
+  assert.doesNotMatch(page, /_expo|\.private/);
+  assert.match(page, /<source media="\(max-width: 480px\)" srcset="\/assets\/a.webp"/);
+  assert.match(page, /discovery\.js/);
+  assert.match(page, /name="interactive" value="filters"/);
+  assert.match(publicShell(html, 'tenant', '/', renter.origin), /_expo/);
+  assert.match(publicShell(html, 'tenant', '/support', renter.origin, true), /interactive=contact/);
+  assert.match(publicShell(html, 'tenant', '/account-deletion', renter.origin, true), /next=%2Faccount-deletion/);
+});
 
 test('public legal pages carry all current policy sections even before JavaScript runs', () => {
   for (const [route, policy] of [['/legal/terms', terms], ['/legal/privacy', privacy]]) {
@@ -84,6 +107,11 @@ test('public HTML provides real discovery navigation and a responsive skyline be
   assert.match(rendered, /href="https:\/\/owner.rooms.example\/auth\/sign-up"/);
   assert.equal((rendered.match(/<img class="skyline"/g) || []).length, 1);
   assert.match(rendered, /fetchpriority="high"/);
+  const phone = publicShell(html, 'tenant', '/', renter.origin, true);
+  assert.match(publicShell('<head></head>' + html, 'tenant', '/', renter.origin, true), /font-display:swap;unicode-range/);
+  assert.equal(phone.split('/assets/discovery/bengaluru-640.avif').length, 3);
+  assert.match(phone, /<source media="\(max-width: 480px\)" srcset="\/assets\/a.webp">/);
+  assert.ok(phone.indexOf('interactive=library') < phone.indexOf('id="featured"'));
   assert.doesNotMatch(publicShell(html, 'tenant', '/search', renter.origin), /preload/);
   assert.equal(publicShell(html, 'admin', '/', renter.origin), html);
 });
@@ -93,6 +121,14 @@ test('public information pages include readable summaries before JavaScript with
   for (const path of ['/support', '/legal/privacy', '/legal/terms', '/account-deletion']) {
     const rendered = publicShell(html, 'tenant', path, renter.origin);
     assert.ok(rendered.includes('<h1>' + publicPages.get(path).title + '</h1>'));
+    if (path === '/support') {
+      const template = '<head><style data-app-only>application</style></head>' + html;
+      const guest = publicShell(template, 'tenant', path, renter.origin, true);
+      assert.match(guest, /discovery\/Inter_700Bold.woff2/);
+      assert.doesNotMatch(guest, /data-app-only/);
+      assert.match(guest, /interactive=contact/);
+      assert.match(publicShell(template, 'tenant', path, renter.origin), /data-app-only/);
+    }
     assert.ok(rendered.includes('href="/search"'));
     assert.equal(publicShell(html, 'owner', path, renter.origin), html);
   }

@@ -1,5 +1,22 @@
 # FindNearPG rollback and incident recovery
 
+## Rehearsed recovery boundary • 17 December 2026
+
+Restore a **matching API and database pair**. The archived 012 application passed on 012 and refused 013. The current application refused 012 and passed on 013. The behavior was tested by running each version's startup gate against both disposable databases. An API-only rollback across that boundary can produce an outage.
+
+| Failure point | Recovery action | Evidence before traffic |
+| --- | --- | --- |
+| Migration transaction still open or failed | Keep writers stopped. Wait for rollback, confirm old constraints, no partial index or 013 row, and verify the previous application against 012 | A deliberate conflict after the first index rolled back the DDL. Compare pre-change digests and ledger before using the old pair |
+| Cutover complete, no later writes | Fence the new API and schedulers. Route back to the frozen old pair, original object checkpoint and compatible assets. Recheck the two bindings and restricted login | The old application passed health and four-result search after switching back. A return to the new pair passed again |
+| Changes accepted after the checkpoint | Preserve the new database and objects. Do not overwrite them with a stale restore. Prefer a compatible forward repair. Otherwise recover into a new isolated target, reconcile later writes, revocations, visits, jobs, deletions and files with independent review | Require approved loss and recovery limits, replay results, two-party hash and access verification and a new cutover authorization. This branch has no provider rehearsal |
+| Asset or portal defect only | Pin the compatible site version and exact asset digest. Check the new phone AVIF and WebP fallback, fonts, form handoff and API bindings | Anonymous and authenticated reads, role isolation, no-store and preview exclusions pass on all affected portals |
+
+See `var/qa/acceptance-20261217/drill3.log`. A restored 012 copy matched all 19 tables and eight object files in 1,445 ms. After migration, the ledger changed and the other 18 hashes matched. A separate fresh paired exercise took 2,227 ms in `restore.log`. Earlier attempts exposed a missing historical dependency and rate-bucket activity between snapshots. The completed run used the historical source with installed compatible dependencies and no API requests during the comparison. These fixture durations do not measure provider RPO or RTO.
+
+For every incident, retain a restricted UTC timeline, decisions, version IDs, aggregate status counts, alert acknowledgments and before/after digests. Record no secrets, message contents, verification documents or user data.
+
+## Operational recovery reference
+
 **VERIFIED** for an isolated migration reversal and a separate paired restore. **EXTERNALLY BLOCKED** for provider, mail, production data, deployment reversal and device acceptance. This procedure grants no production permission.
 
 ## Stop conditions and response

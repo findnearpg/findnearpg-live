@@ -28,6 +28,8 @@ export async function writeSessionValue(value: string): Promise<void> {
     await SecureStore.setItemAsync(SESSION_KEY, value);
     return;
   }
+  // Do not carry this tab's anonymous viewing history into an account.
+  try { window.sessionStorage.removeItem('fnpg.guest.viewed'); } catch { /* Storage disabled. */ }
   await AsyncStorage.setItem(SESSION_KEY, 'cookie');
 }
 

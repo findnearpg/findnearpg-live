@@ -3,6 +3,10 @@ import { DEFAULT_FILTERS, filtersFromQuery, queryFor, searchUrlQuery } from '../
 import { z } from 'zod';
 
 describe('shareable public search filters', () => {
+  it('keeps city, locality and active filters after an HTML form opens the full app', () => {
+    expect(filtersFromQuery('city=&area=Central&gender=&maxRent=&sharing=2&interactive=filters'))
+      .toEqual({ ...DEFAULT_FILTERS, city: '', area: 'Central', sharing: 2 });
+  });
   it('round-trips all public filters without serializing account data or exact coordinates', () => {
     const filters = { ...DEFAULT_FILTERS, city: '', area: 'Whitefield', sharing: 2,
       maxRent: 15000, available: true, food: 'veg' as const, amenities: ['WiFi', 'Laundry'], sort: 'price_asc' as const };

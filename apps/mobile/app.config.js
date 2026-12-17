@@ -1,3 +1,27 @@
+// Autolinked expo-notifications, Firebase Messaging and ShortcutBadger add
+// these through library manifests even when notification setup is disabled.
+const notificationPermissions = [
+  'android.permission.RECEIVE_BOOT_COMPLETED',
+  'android.permission.WAKE_LOCK',
+  'com.google.android.c2dm.permission.RECEIVE',
+  'com.sec.android.provider.badge.permission.READ',
+  'com.sec.android.provider.badge.permission.WRITE',
+  'com.htc.launcher.permission.READ_SETTINGS',
+  'com.htc.launcher.permission.UPDATE_SHORTCUT',
+  'com.sonyericsson.home.permission.BROADCAST_BADGE',
+  'com.sonymobile.home.permission.PROVIDER_INSERT_BADGE',
+  'com.anddoes.launcher.permission.UPDATE_COUNT',
+  'com.majeur.launcher.permission.UPDATE_BADGE',
+  'com.huawei.android.launcher.permission.CHANGE_BADGE',
+  'com.huawei.android.launcher.permission.READ_SETTINGS',
+  'com.huawei.android.launcher.permission.WRITE_SETTINGS',
+  'android.permission.READ_APP_BADGE',
+  'com.oppo.launcher.permission.READ_SETTINGS',
+  'com.oppo.launcher.permission.WRITE_SETTINGS',
+  'me.everything.badger.permission.BADGE_COUNT_READ',
+  'me.everything.badger.permission.BADGE_COUNT_WRITE',
+];
+
 // EAS release builds must never silently fall back to an emulator address.
 module.exports = ({ config }) => {
   const profile = process.env.EAS_BUILD_PROFILE;
@@ -50,16 +74,20 @@ module.exports = ({ config }) => {
       }],
       ...(push ? [['expo-notifications', { color: '#BC4321', defaultChannel: 'updates' }]] : []),
       ...(localUsb ? ['./plugins/usb-api'] : []),
+      './plugins/with-android-native-build-compatibility',
     ],
   };
   const distributed = profile && /^(production|preview)(-|$)/.test(profile);
   if (distributed) {
     if (profile.endsWith('-owner') !== owner) throw new Error('Mismatched EAS profile and app.');
+    if (profile.startsWith('production') && process.env.EXPO_PUBLIC_APP_ENV !== 'production') {
+      throw new Error('A production profile requires EXPO_PUBLIC_APP_ENV=production.');
+    }
     const origin = process.env.EXPO_PUBLIC_API_URL?.trim().replace(/\/+$/, '');
     if (
       !origin?.startsWith('https://') ||
       new URL(origin).origin !== origin ||
-      /^(localhost|127\.|\[::1\]|10\.0\.2\.2$)/i.test(new URL(origin).hostname)
+      /(^|\.)localhost\.?$|^127\.|^\[::1\]$|^10\.0\.2\.2$|^0\.0\.0\.0$/i.test(new URL(origin).hostname)
     ) {
       throw new Error(
         'Set EXPO_PUBLIC_API_URL to the HTTPS API origin without /api for this EAS environment.',
@@ -77,15 +105,15 @@ module.exports = ({ config }) => {
       ...config,
       android: {
         ...android,
+        allowBackup: false,
         blockedPermissions: [
           ...(android.blockedPermissions ?? []),
+          ...(!push ? notificationPermissions : []),
           'android.permission.SYSTEM_ALERT_WINDOW',
           'android.permission.ACCESS_LOCAL_NETWORK',
           'android.permission.VIBRATE',
           'android.permission.USE_BIOMETRIC',
           'android.permission.USE_FINGERPRINT',
-          'android.permission.READ_EXTERNAL_STORAGE',
-          'android.permission.WRITE_EXTERNAL_STORAGE',
         ],
       },
     };

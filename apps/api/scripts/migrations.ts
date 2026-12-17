@@ -26,6 +26,13 @@ export function schemaInitializationError(
   if ((targetHasAppTables || inventory.targetHistory.length > 0) && !targetHasHistory) {
     return `Schema ${targetSchema} contains FindNearPG tables without recognized migration history; inspect and back up it before continuing`;
   }
+  // Never fill a gap under a newer schema or run an older release over an
+  // unknown ledger. Rows may be returned in any order by PostgreSQL.
+  const applied = new Set(inventory.targetHistory);
+  if (applied.size > migrationFiles.length ||
+      migrationFiles.slice(0, applied.size).some(file => !applied.has(file))) {
+    return `Schema ${targetSchema} migration history is not a prefix of this release; check the target and API version`;
+  }
 
   if (targetSchema === 'findnearpg') {
     const publicHasAppTables = inventory.publicTables.some((name) => name !== 'schema_migrations');

@@ -1,5 +1,40 @@
 # Lighthouse and API performance
 
+## Latest evidence • 17 December 2026
+
+Use the [cold-run medians, individual scores and scope](MOBILE_100_PERFORMANCE_REPORT.md) for the current release. The earlier 84, 76 and 80 results below describe the pre-change build. Guest discovery no longer pays the full application startup cost. Session-aware and native flows retain the shared app. Cold navigation, first interaction and field responsiveness are separate tests.
+
+### Deployment investigation
+
+Read-only observations under `var/qa/acceptance-20261217/` reflect the deployed API **26d93802-9fb3-4374-b57d-78b73d5a4770** at 100% traffic, created 16 December 08:20:10 UTC. Cloudflare reported 262 ms Worker startup. That number excludes the full request path. `active-versions.json` and `attached.json` show the API bound to all three portals, environment production, schema findnearpg, distinct login identities on the same database origin, caching off, port 5432, eight upstream connections per attached configuration. No isolated staging deployment was identified.
+
+| Bounded GET, 17 December 04:05:34–53 UTC | Status | Wall time | Response classification |
+| --- | --- | ---: | --- |
+| API health | 200 | 6,116 ms | Valid production health |
+| API search across cities | 200 | 1,703 ms | Valid, total 0 |
+| API search Bengaluru | 200 | 1,602 ms | Valid, total 0 |
+| Renter portal API health | 200 | 5,601 ms | Valid production health |
+| Renter portal API search across cities | 200 | 1,404 ms | Valid, total 0 |
+
+Five valid API responses, zero observed errors. Each endpoint has a single observation. These are neither a latency distribution nor evidence of sustained stability. The 13 records in `preview.jsonl` include separate HTML, robots and sitemap checks. The expected preview sitemap 404 is outside the API sample. No reliability loop, mail send or simulated outage was run on production.
+
+From 16 December 12:20 to 17 December 04:10 UTC, the Worker status aggregation contained 64 HTTP 200, two 401, two 503 and one 500. Three of 69 nonzero status events were 5xx (4.35%). Exclude 973 zero-status events from that denominator. This is a diagnostic sample, not an SLA. Both 503s were application responses on health and search. Two database-check events clustered at 12:26:51 UTC and a separate maintenance event occurred at 12:30:49 UTC. A targeted follow-up identified the previously unclassified 500 as POST `/api/auth/otp/request`. The Worker outcome was ok for the error responses. Neither the precise database rejection nor a mail-provider exception is established. Correlate protected database connection, permission, saturation and SMTP evidence with that version. See `provider-status.json`, `provider-stages.json`, `correlated.json`, `endpoints.json` and `confirmed-500.jsonl`.
+
+### Changes and local measurements
+
+Connection checks retain per-request isolation and only completed success is reused. Database verification now batches static transaction settings and catalog projections. Checked-out clients are discarded after failed verification. On the isolated fixture, a first verification went from 22 driver calls and 284 ms to 17 calls and 217 ms. A single run per build cannot establish speedup magnitude. Hashes matched on all four response comparisons.
+
+| Warm Fastify injection, median of 11 after one warmup | Before | After | Final SQL calls |
+| --- | ---: | ---: | ---: |
+| Health | 3.13 ms | 2.60 ms | 5 |
+| Populated search | 9.46 ms | 9.23 ms | 6 |
+| Empty search | 7.98 ms | 6.85 ms | 6 |
+| Detail | 9.37 ms | 7.34 ms | 6 |
+
+These measurements in `db-before.log` and `db-after.log` exclude the network and hosted database. The public catalogue's former 3.5-second deadline was shorter than some measured cold requests. It now cancels at 12 seconds within the site proxy budget, retains client abort propagation through body consumption and rejects inconsistent successes. This covers a site timeout risk. It does not explain the direct API's earlier 503s. Retest the approved staging host under the [go-live procedure](PRODUCTION_GO_LIVE_CHECKLIST.md).
+
+## Earlier evidence from the 2037604 release candidate
+
 **FAILED** for the requested all-100 performance target. **VERIFIED** for the local measurements below. **EXTERNALLY BLOCKED** for deployed performance and field INP. The user-facing site and customer data were not changed.
 
 [Mobile reports](../var/qa/mission-20261216/lighthouse-release/mobile.html) · [Desktop reports](../var/qa/mission-20261216/lighthouse-release/desktop.html) · [All samples](../var/qa/mission-20261216/lighthouse-release/summary.json) · [Trace and report checksums](../var/qa/mission-20261216/lighthouse-release/reports.sha256)

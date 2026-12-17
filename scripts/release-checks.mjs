@@ -13,3 +13,12 @@ export function previewExcluded(headers) {
   return rules.includes('noindex') && rules.includes('nofollow') &&
     !rules.includes('index') && !rules.includes('follow');
 }
+
+// Anonymous search renders its first page directly. Only a handoff to the
+// account-aware application needs the initial-search JSON payload.
+export function hasGuestSearch(html) {
+  return html.includes('<form action="/search" method="get"') &&
+    html.includes('<h1>PGs in ') && html.includes('class="catalogue-grid"') &&
+    !html.includes('id="initial-search"') && !html.includes('Demo listing') &&
+    (/<a href="\/listing\/[a-f0-9-]{36}">/.test(html) || html.includes('No matching PGs.'));
+}
