@@ -1,5 +1,5 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useRef, useState, type ComponentRef } from 'react';
+import { useCallback, useRef, useState, type ComponentRef } from 'react';
 import { View, useWindowDimensions, type TextInput } from 'react-native';
 import { ApiError, errorMessage } from '../../src/api';
 import { nativeRole, audience, openOwnerSite, portal, workspace } from '../../src/portal';
@@ -26,6 +26,7 @@ export default function SignInScreen() {
   const [ownerLink, setOwnerLink] = useState(false);
   const [busy, setBusy] = useState(false);
   const [googleBusy, setGoogleBusy] = useState(false);
+  const [googleChallenge, setGoogleChallenge] = useState<string | null>(null);
   const [focusedField, setFocusedField] = useState<string | null>(null);
 
   const clearError = () => {
@@ -35,6 +36,12 @@ export default function SignInScreen() {
       setOwnerLink(false);
     }
   };
+  const acceptGoogleAdmin = useCallback((verifiedEmail: string, challenge: string) => {
+    setEmail(verifiedEmail);
+    setGoogleChallenge(challenge);
+    setPassword('');
+    setError(null);
+  }, []);
 
   const submit = async () => {
     if (busy || googleBusy) return;
@@ -51,7 +58,7 @@ export default function SignInScreen() {
     }
     setBusy(true);
     try {
-      const user = await signIn(email.trim(), password);
+      const user = await signIn(admin ? 'findnearpg@gmail.com' : email.trim(), password, googleChallenge ?? undefined);
       const destination =
         next ?? (user.role === 'owner' ? '/owner' : user.role === 'admin' ? '/admin' : '/account');
       router.replace(destination as never);
@@ -64,7 +71,7 @@ export default function SignInScreen() {
   };
 
   const signUpPath = next ? `/auth/sign-up?next=${encodeURIComponent(next)}` : '/auth/sign-up';
-  const recoverPath = `/auth/recover?email=${encodeURIComponent(email.trim())}${next ? '&next=' + encodeURIComponent(next) : ''}`;
+  const recoverPath = `/auth/recover?email=${encodeURIComponent(admin ? 'findnearpg@gmail.com' : email.trim())}${next ? '&next=' + encodeURIComponent(next) : ''}${googleChallenge ? '&googleChallenge=' + encodeURIComponent(googleChallenge) : ''}`;
 
   return (
     <Screen title={workspace ? undefined : 'Sign in'} back={audience === 'tenant'} testID="sign-in-screen">
@@ -81,7 +88,7 @@ export default function SignInScreen() {
             {admin ? 'Admin sign in' : audience === 'owner' ? 'Owner sign in' : 'Welcome back.'}
           </AppText>
           <AppText muted variant="small">
-            {admin ? 'Use your assigned administrator account.'
+            {admin ? 'Continue with the authorized Google account, then confirm your administrator password.'
               : audience === 'owner' ? 'Sign in to manage your PGs and visit requests.'
               : 'Sign in to save PGs, arrange visits and track bookings.'}
             {next ? ' You will return to where you left off.' : ''}
@@ -92,8 +99,12 @@ export default function SignInScreen() {
             Your session ended after a long break. Sign in to carry on with what you were doing.
           </Notice>
         ) : null}
+        {admin && <GoogleSignIn next={next} disabled={busy} busy={googleBusy} setBusy={setGoogleBusy}
+          onAdminChallenge={acceptGoogleAdmin} />}
         {!admin && <GoogleSignIn next={next} disabled={busy} busy={googleBusy} setBusy={setGoogleBusy} />}
-        <Field
+        {admin && !googleChallenge ? <Notice tone="info">Sign in with Google to continue.</Notice> : null}
+        {admin && googleChallenge ? <Notice tone="success" title="Google account verified">{email}</Notice> : null}
+        {!admin && <Field
           label="Email"
           value={email}
           onChangeText={text => { setEmail(text); clearError(); }}
@@ -104,8 +115,8 @@ export default function SignInScreen() {
           textContentType="emailAddress"
           returnKeyType="next"
           error={focusedField === 'email' ? error : null}
-        />
-        <Field
+        />}
+        {(!admin || googleChallenge) && <Field
           label="Password"
           value={password}
           inputRef={passwordInput}
@@ -116,12 +127,12 @@ export default function SignInScreen() {
           returnKeyType="go"
           onSubmitEditing={submit}
           error={focusedField === 'password' ? error : null}
-        />
+        />}
         {error && !focusedField ? <Notice tone="danger">{error}</Notice> : null}
         {ownerLink && portal === 'tenant' && <Button label="Open owner portal" variant="secondary" onPress={openOwnerSite} />}
-        <Button label={busy ? 'Signing in…' : 'Sign in'} onPress={submit} loading={busy} disabled={googleBusy} />
+        {(!admin || googleChallenge) && <Button label={busy ? 'Verifying…' : 'Verify password and sign in'} onPress={submit} loading={busy} disabled={googleBusy} />}
         <View style={{ alignItems: 'center', marginTop: -space.xs }}>
-          <Button label="Forgot password?" variant="ghost" size="small" onPress={() => router.push(recoverPath as never)} />
+          {(!admin || googleChallenge) && <Button label="Forgot password? Get a code by email" variant="ghost" size="small" onPress={() => router.push(recoverPath as never)} />}
         </View>
         {!admin && (
           <View style={{ borderTopWidth: 1, borderTopColor: colors.border, paddingTop: space.sm,

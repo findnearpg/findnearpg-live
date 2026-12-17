@@ -11,7 +11,7 @@ import { AppText, BrandMark, Button, Card, Field, Notice, Screen } from '../../s
 
 export default function RecoverScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ email?: string; next?: string }>();
+  const params = useLocalSearchParams<{ email?: string; next?: string; googleChallenge?: string }>();
   const next = returnPath(params.next);
   const { recover } = useAuth();
 
@@ -68,7 +68,7 @@ export default function RecoverScreen() {
     }
     setBusy(true);
     try {
-      const user = await recover(parsed.data.email, parsed.data.code, parsed.data.password);
+      const user = await recover(parsed.data.email, parsed.data.code, parsed.data.password, params.googleChallenge);
       const destination = next ?? (user.role === 'owner' ? '/owner' : user.role === 'admin' ? '/admin' : '/account');
       router.replace(destination as never);
     } catch (caught) {

@@ -255,12 +255,12 @@ export const endpoints = {
     api<{ items: { city: string; listings: number }[] }>('/cities', { signal }),
   listing: (id: string, signal?: AbortSignal, token?: string | null) =>
     api<{ listing: ListingDetail }>(`/listings/${encodeURIComponent(id)}`, { signal, token }),
-  signIn: (email: string, password: string) =>
-    api<SessionPayload>('/auth/signin', { method: 'POST', body: { email, password } }),
+  signIn: (email: string, password: string, googleChallenge?: string) =>
+    api<SessionPayload>('/auth/signin', { method: 'POST', body: { email, password, ...(googleChallenge ? { googleChallenge } : {}) } }),
   googleStatus: (signal: AbortSignal) => api<{ enabled: boolean }>('/auth/google', { signal }),
   googleStart: (signal: AbortSignal) => api<GoogleStart>('/auth/google/start', { method: 'POST', signal }),
   googleFinish: (body: { verifier: string; state: string; code: string }, signal: AbortSignal) =>
-    api<SessionPayload>('/auth/google/finish', { method: 'POST', body, signal }),
+    api<SessionPayload | { stepUpRequired: true; email: string; challenge: string }>('/auth/google/finish', { method: 'POST', body, signal }),
   signUp: (input: { email: string; fullName: string; password: string; role: 'tenant' | 'owner' }) =>
     api<{ ok: boolean; email: string; next: string }>('/auth/signup', { method: 'POST', body: input }),
   requestOtp: (email: string, purpose: 'signup_verify' | 'password_reset') =>
@@ -270,8 +270,8 @@ export const endpoints = {
     }),
   verifyOtp: (email: string, code: string) =>
     api<SessionPayload>('/auth/otp/verify', { method: 'POST', body: { email, code } }),
-  recover: (email: string, code: string, password: string) =>
-    api<SessionPayload>('/auth/recover', { method: 'POST', body: { email, code, password } }),
+  recover: (email: string, code: string, password: string, googleChallenge?: string) =>
+    api<SessionPayload>('/auth/recover', { method: 'POST', body: { email, code, password, ...(googleChallenge ? { googleChallenge } : {}) } }),
   me: (token: string, signal?: AbortSignal) => api<{ user: AuthUser }>('/auth/me', { token, signal }),
   updateProfile: (token: string, fullName: string, phone: string) =>
     api<{ user: AuthUser }>('/auth/me', { token, method: 'PATCH', body: { fullName, phone } }),

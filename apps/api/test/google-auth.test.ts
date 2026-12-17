@@ -2,8 +2,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.js';
+import { hashPassword } from '../src/auth.js';
 import { config } from '../src/config.js';
 import { adminQuery, closePool, withUser } from '../src/db.js';
+import { adminGoogleChallenge, verifyAdminGoogleChallenge } from '../src/google-auth.js';
 import { createNodePhotoServices } from '../src/node-photo-services.js';
 import { resetTestDatabase } from './reset-db.js';
 
@@ -75,8 +77,8 @@ async function authorize(headers: Headers, claims: Record<string, unknown> = {})
   return { code, verifier, state };
 }
 
-it('keeps administrators, unscoped clients and foreign origins out, and fails closed without configuration', async () => {
-  expect((await start(admin)).statusCode).toBe(403);
+it('allows the admin portal to begin Google sign-in while rejecting unscoped clients and foreign origins', async () => {
+  expect((await start(admin)).statusCode).toBe(200);
   expect((await start({})).statusCode).toBe(403);
   expect((await start({ ...owner, origin: renter.origin })).statusCode).toBe(403);
   config.googleClientId = '';
@@ -85,6 +87,44 @@ it('keeps administrators, unscoped clients and foreign origins out, and fails cl
     expect((await start(owner)).statusCode).toBe(503);
   } finally {
     config.googleClientId = clientId;
+  }
+});
+
+it('issues a short-lived Google challenge before administrator password sign-in or recovery', async () => {
+  const email = 'findnearpg@gmail.com';
+  const password = 'AdminStepUp!2026';
+  await adminQuery(`insert into app_users(email, full_name, role, password_hash, email_verified_at)
+    values ($1, 'FindNearPG Administrator', 'admin', $2, now())`, [email, await hashPassword(password)]);
+
+  const response = await finish(admin, await authorize(admin, { sub: 'admin-google', email, hd: undefined }));
+  expect(response.statusCode).toBe(200);
+  const stepUp = response.json<{ stepUpRequired: boolean; email: string; challenge: string }>();
+  expect(stepUp).toMatchObject({ stepUpRequired: true, email });
+  expect(response.headers['set-cookie']).toBeUndefined();
+  expect(verifyAdminGoogleChallenge(stepUp.challenge, email)).toBe(true);
+  expect(verifyAdminGoogleChallenge(stepUp.challenge, 'other@example.com')).toBe(false);
+  expect(verifyAdminGoogleChallenge(stepUp.challenge + 'x', email)).toBe(false);
+
+  const signIn = (googleChallenge?: string) => post('signin', admin, {
+    email, password, ...(googleChallenge ? { googleChallenge } : {}),
+  });
+  expect((await signIn()).statusCode).toBe(401);
+  expect((await post('recover', admin, { email, code: '123456', password })).statusCode).toBe(401);
+  const accepted = await signIn(stepUp.challenge);
+  expect(accepted.statusCode).toBe(200);
+  expect(accepted.json()).toMatchObject({ user: { email, role: 'admin' } });
+  expect(accepted.headers['set-cookie']).toMatch(/^fnpg_admin=/);
+});
+
+it('expires administrator Google challenges after ten minutes', () => {
+  const email = 'findnearpg@gmail.com';
+  const issuedAt = Date.now();
+  const challenge = adminGoogleChallenge(email);
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(issuedAt + 600_001);
+  try {
+    expect(verifyAdminGoogleChallenge(challenge, email)).toBe(false);
+  } finally {
+    clock.mockRestore();
   }
 });
 

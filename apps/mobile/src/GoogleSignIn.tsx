@@ -59,9 +59,10 @@ function webReturn(params: URLSearchParams): Callback {
   } };
 }
 
-type Props = { next: string | null; disabled: boolean; busy: boolean; setBusy: (busy: boolean) => void };
+type Props = { next: string | null; disabled: boolean; busy: boolean; setBusy: (busy: boolean) => void;
+  onAdminChallenge?: (email: string, challenge: string) => void };
 
-export function GoogleSignIn({ next, disabled, busy, setBusy }: Props) {
+export function GoogleSignIn({ next, disabled, busy, setBusy, onAdminChallenge }: Props) {
   const { acceptSession, ready } = useAuth();
   const router = useRouter();
   const status = useQuery(endpoints.googleStatus, []);
@@ -83,6 +84,12 @@ export function GoogleSignIn({ next, disabled, busy, setBusy }: Props) {
       if (params.has('error') || !code) throw new ApiError('Google sign-in was cancelled. You can try again.', 400);
       const session = await endpoints.googleFinish({ state: pending.state, verifier: pending.verifier, code }, signal);
       if (signal.aborted) return;
+      if ('stepUpRequired' in session && audience === 'admin' && session.stepUpRequired &&
+          session.email === 'findnearpg@gmail.com' && typeof session.challenge === 'string' && session.challenge.length > 20) {
+        onAdminChallenge?.(session.email, session.challenge);
+        return;
+      }
+      if (!('user' in session)) throw restart();
       if (session.user?.role !== audience || session.user.emailVerified !== true ||
           typeof session.user.id !== 'string' || typeof session.user.email !== 'string' ||
           typeof session.user.fullName !== 'string' || !(Date.parse(session.expiresAt) > Date.now()) ||
@@ -95,7 +102,7 @@ export function GoogleSignIn({ next, disabled, busy, setBusy }: Props) {
       active.current = null;
       if (!signal.aborted) setBusy(false);
     }
-  }, [acceptSession, next, router, setBusy]);
+  }, [acceptSession, next, router, setBusy, onAdminChallenge]);
 
   useEffect(() => () => active.current?.abort(), []);
   useEffect(() => {
@@ -112,11 +119,11 @@ export function GoogleSignIn({ next, disabled, busy, setBusy }: Props) {
           variant="secondary" loading={busy} disabled={disabled || !ready} onPress={() => void run()} />
       ) : null}
       {error ? <Notice tone="danger">{error}</Notice> : null}
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
+      {audience !== 'admin' && <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
         <View style={{ flex: 1, height: 1, backgroundColor: colors.border }} />
         <AppText muted variant="caption">or use email</AppText>
         <View style={{ flex: 1, height: 1, backgroundColor: colors.border }} />
-      </View>
+      </View>}
     </View>
   );
 }

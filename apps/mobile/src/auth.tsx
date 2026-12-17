@@ -14,7 +14,7 @@ type AuthContextValue = {
   user: AuthUser | null;
   token: string | null;
   ready: boolean;
-  signIn: (email: string, password: string) => Promise<AuthUser>;
+  signIn: (email: string, password: string, googleChallenge?: string) => Promise<AuthUser>;
   signUp: (input: {
     email: string;
     fullName: string;
@@ -22,7 +22,7 @@ type AuthContextValue = {
     role: 'tenant' | 'owner';
   }) => Promise<{ email: string; next: string }>;
   verify: (email: string, code: string) => Promise<AuthUser>;
-  recover: (email: string, code: string, password: string) => Promise<AuthUser>;
+  recover: (email: string, code: string, password: string, googleChallenge?: string) => Promise<AuthUser>;
   acceptSession: (session: SessionPayload) => Promise<void>;
   signOut: () => Promise<void>;
   deleteAccount: (password: string) => Promise<AccountDeletionResult>;
@@ -105,8 +105,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signIn = useCallback(
-    async (email: string, password: string) => {
-      const session = await endpoints.signIn(email, password);
+    async (email: string, password: string, googleChallenge?: string) => {
+      const session = await endpoints.signIn(email, password, googleChallenge);
       await persist(session);
       return session.user;
     },
@@ -131,8 +131,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const recover = useCallback(
-    async (email: string, code: string, password: string) => {
-      const session = await endpoints.recover(email, code, password);
+    async (email: string, code: string, password: string, googleChallenge?: string) => {
+      const session = await endpoints.recover(email, code, password, googleChallenge);
       await persist(session);
       return session.user;
     },

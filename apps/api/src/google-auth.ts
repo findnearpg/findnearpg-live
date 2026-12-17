@@ -33,7 +33,7 @@ export function googleEnabled() {
 function settings(request: FastifyRequest) {
   const role = request.portal;
   const origin = portalOrigin(request);
-  if (!origin || !role || role === 'admin') throw forbidden('Google sign-in is unavailable here.');
+  if (!origin || !role) throw forbidden('Google sign-in is unavailable here.');
   if (!googleEnabled()) throw new ApiError(503, 'Use email to sign in for now.', 'google_disabled');
   const redirect = origin + (request.nativeApp ? '/api/auth/google/native' : '/auth/sign-in');
   return { role, redirect };
@@ -114,7 +114,10 @@ export async function finishGoogle(request: FastifyRequest, input: z.infer<typeo
       throw forbidden('Use a verified Gmail or Google Workspace account, or sign in with email.');
     }
     const { sub, email, name } = parsed.data;
-    return { role, sub, email, fullName: (name || email.split('@')[0]!).slice(0, 80) };
+    if (role === 'admin' && email.toLowerCase() !== 'findnearpg@gmail.com') {
+      throw forbidden('Use the authorized administrator Google account.');
+    }
+    return { role, sub, email: email.toLowerCase(), fullName: (name || email.split('@')[0]!).slice(0, 80) };
   } catch (error) {
     if (error instanceof ApiError) throw error;
     if (error instanceof errors.JWTClaimValidationFailed || error instanceof errors.JWTExpired ||
@@ -124,4 +127,23 @@ export async function finishGoogle(request: FastifyRequest, input: z.infer<typeo
     // Provider responses and library exceptions may contain credentials or claims.
     throw new ApiError(503, 'Google sign-in could not be completed. Try again or use email.', 'google_unavailable');
   }
+}
+
+export function adminGoogleChallenge(email: string) {
+  const payload = Buffer.from(JSON.stringify({ email, issued: Date.now() })).toString('base64url');
+  const signature = createHmac('sha256', config.authSecret).update('admin-google:' + payload).digest('base64url');
+  return payload + '.' + signature;
+}
+
+export function verifyAdminGoogleChallenge(token: unknown, email: string) {
+  if (typeof token !== 'string' || token.length > 512) return false;
+  const [payload, signature, extra] = token.split('.');
+  if (!payload || !signature || extra) return false;
+  const expected = createHmac('sha256', config.authSecret).update('admin-google:' + payload).digest('base64url');
+  if (signature.length !== expected.length || !timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) return false;
+  try {
+    const value = JSON.parse(Buffer.from(payload, 'base64url').toString()) as { email?: string; issued?: number };
+    const age = Date.now() - Number(value.issued);
+    return value.email === email && Number.isFinite(age) && age >= 0 && age <= 600_000;
+  } catch { return false; }
 }

@@ -22,7 +22,7 @@ import {
   verifyPassword,
 } from '../auth.js';
 import { config } from '../config.js';
-import { finishGoogle, googleEnabled, googleFinishSchema, nativeGoogleReturn, startGoogle } from '../google-auth.js';
+import { adminGoogleChallenge, finishGoogle, googleEnabled, googleFinishSchema, nativeGoogleReturn, startGoogle, verifyAdminGoogleChallenge } from '../google-auth.js';
 import type { PoolClient } from 'pg';
 import { pool, adminQuery, withUser } from '../db.js';
 import { ApiError, badRequest, conflict, forbidden, notFound, tooMany, unauthorized } from '../errors.js';
@@ -263,7 +263,7 @@ export async function authRoutes(app: FastifyInstance, options: { photos: PhotoS
   const timing = { expiresInMinutes: config.otpTtlMinutes, resendAfterSeconds: OTP_COOLDOWN_SECONDS };
 
   app.get('/auth/google', async (request) => ({
-    enabled: (request.portal === 'tenant' || request.portal === 'owner') && googleEnabled(),
+    enabled: (request.portal === 'tenant' || request.portal === 'owner' || request.portal === 'admin') && googleEnabled(),
   }));
 
   app.post('/auth/google/start', limited, async (request) => startGoogle(request));
@@ -273,6 +273,13 @@ export async function authRoutes(app: FastifyInstance, options: { photos: PhotoS
 
   app.post('/auth/google/finish', limited, async (request, reply) => {
     const identity = await finishGoogle(request, parse(googleFinishSchema, request.body));
+    if (identity.role === 'admin') {
+      const [account] = await adminQuery<{ id: string }>(
+        "select id from app_users where lower(email) = 'findnearpg@gmail.com' and role = 'admin' and email_verified_at is not null",
+      );
+      if (!account) throw unauthorized('The administrator account is not available.');
+      return { stepUpRequired: true, email: identity.email, challenge: adminGoogleChallenge(identity.email) };
+    }
     const result = await withAccount(identity.email, async (client) => {
       const userId = await googleAccount(client, identity);
       const session = await createSession(userId, request.headers['user-agent'] ?? null, client, identity.role, request.nativeApp);
@@ -351,6 +358,10 @@ export async function authRoutes(app: FastifyInstance, options: { photos: PhotoS
 
   app.post('/auth/signin', limited, async (request, reply) => {
     const { email, password } = parse(signInSchema, request.body);
+    if (request.portal === 'admin' && (email.toLowerCase() !== 'findnearpg@gmail.com' ||
+        !verifyAdminGoogleChallenge((request.body as { googleChallenge?: unknown } | null)?.googleChallenge, email.toLowerCase()))) {
+      throw unauthorized('Verify the authorized Google account before signing in.');
+    }
     const result = await withAccount(email, async (client) => {
       const {
         rows: [user],
@@ -388,6 +399,10 @@ export async function authRoutes(app: FastifyInstance, options: { photos: PhotoS
 
   app.post('/auth/recover', limited, async (request, reply) => {
     const { email, code, password } = parse(passwordRecoverySchema, request.body);
+    if (request.portal === 'admin' && (email.toLowerCase() !== 'findnearpg@gmail.com' ||
+        !verifyAdminGoogleChallenge((request.body as { googleChallenge?: unknown } | null)?.googleChallenge, email.toLowerCase()))) {
+      throw unauthorized('Verify the authorized Google account before resetting this password.');
+    }
     return sessionResponse(request, reply, await redeem(request, email, code, password));
   });
 
