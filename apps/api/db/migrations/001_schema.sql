@@ -1,11 +1,11 @@
--- FindNearPG schema. Portable to Supabase PostgreSQL: no extensions required,
--- no database-level roles beyond the API role created below.
+-- FindNearPG PostgreSQL schema. No extensions or database-level roles beyond
+-- the API role created below are required.
 
 do $$
 begin
   if not exists (select 1 from pg_roles where rolname = 'findnearpg_api') then
     create role findnearpg_api nologin;
-    -- Supabase's postgres login is not a superuser. Allow SET LOCAL ROLE.
+    -- The database administration login may not be a superuser. Allow SET LOCAL ROLE.
     grant findnearpg_api to current_user;
   elsif exists (select 1 from pg_roles where rolname = 'findnearpg_api'
       and (rolcanlogin or rolsuper or rolbypassrls or rolcreaterole or rolcreatedb)) then

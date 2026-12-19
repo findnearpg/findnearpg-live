@@ -6,15 +6,17 @@ import { emailSchema } from '@findnearpg/shared';
 import { config } from './config.js';
 import { ApiError, badRequest, forbidden, unauthorized } from './errors.js';
 import { portalOrigin } from './web-portal.js';
+import { signAdminChallenge } from './admin-challenge.js';
 
 const googleKeys = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'), {
   timeoutDuration: 5000,
 });
 const stateSchema = z.string().regex(/^\d{13}\.[A-Za-z0-9_-]{43}$/);
+const webStateSchema = z.string().regex(/^\d{13}\.[A-Za-z0-9_-]{43}(?:\.(?:owner|admin|loopback))?$/);
 const codeSchema = z.string().min(1).max(2048).regex(/^[\x21-\x7e]+$/);
 export const googleFinishSchema = z.object({
   code: codeSchema,
-  state: stateSchema,
+  state: webStateSchema,
   verifier: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
 }).strict();
 
@@ -35,8 +37,14 @@ function settings(request: FastifyRequest) {
   const origin = portalOrigin(request);
   if (!origin || !role) throw forbidden('Google sign-in is unavailable here.');
   if (!googleEnabled()) throw new ApiError(503, 'Use email to sign in for now.', 'google_disabled');
-  const redirect = origin + (request.nativeApp ? '/api/auth/google/native' : '/auth/sign-in');
-  return { role, redirect };
+  const localWeb = config.appEnv === 'local' && !request.nativeApp;
+  const callback = new URL(request.nativeApp ? '/api/auth/google/native' : '/auth/sign-in', origin);
+  // Google accepts localhost but rejects its subdomains. Keep the initiating
+  // origin bound to the state even when several sites share a callback.
+  const relay = localWeb && callback.hostname !== 'localhost'
+    ? (role === 'tenant' ? 'loopback' : role) : null;
+  if (localWeb) callback.hostname = 'localhost';
+  return { role, redirect: callback.href, relay, origin };
 }
 
 function digest(value: string) {
@@ -45,19 +53,21 @@ function digest(value: string) {
 
 // Bind Google's single-use authorization code to the initiating app/tab and portal.
 // The verifier stays out of the browser redirect and is required again at exchange.
-function makeState(issued: number, verifier: string, redirect: string) {
+function makeState(issued: number, verifier: string, { redirect, relay, origin }: ReturnType<typeof settings>) {
+  const binding = ['google', config.googleClientId, redirect, issued, verifier];
+  if (relay) binding.push(origin, relay);
   const tag = createHmac('sha256', config.authSecret)
-    .update(JSON.stringify(['google', config.googleClientId, redirect, issued, verifier])).digest('base64url');
-  return issued + '.' + tag;
+    .update(JSON.stringify(binding)).digest('base64url');
+  return issued + '.' + tag + (relay ? '.' + relay : '');
 }
 
 export function startGoogle(request: FastifyRequest) {
-  const { redirect } = settings(request);
+  const flow = settings(request);
   const verifier = randomBytes(32).toString('base64url');
-  const state = makeState(Date.now(), verifier, redirect);
+  const state = makeState(Date.now(), verifier, flow);
   const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
   url.search = new URLSearchParams({
-    client_id: config.googleClientId, redirect_uri: redirect, response_type: 'code',
+    client_id: config.googleClientId, redirect_uri: flow.redirect, response_type: 'code',
     scope: 'openid email profile', prompt: 'select_account', state,
     nonce: digest('nonce:' + verifier), code_challenge: digest(verifier), code_challenge_method: 'S256',
   }).toString();
@@ -78,11 +88,12 @@ export function nativeGoogleReturn(request: FastifyRequest) {
 }
 
 export async function finishGoogle(request: FastifyRequest, input: z.infer<typeof googleFinishSchema>) {
-  const { role, redirect } = settings(request);
+  const flow = settings(request);
+  const { role, redirect } = flow;
   const { code, verifier, state } = input;
   const issued = Number(state.split('.')[0]);
   const age = Date.now() - issued;
-  const expected = makeState(issued, verifier, redirect);
+  const expected = makeState(issued, verifier, flow);
   if (age < 0 || age > 600_000 || expected.length !== state.length ||
       !timingSafeEqual(Buffer.from(expected), Buffer.from(state))) {
     throw unauthorized('Google sign-in expired. Start again.');
@@ -114,7 +125,7 @@ export async function finishGoogle(request: FastifyRequest, input: z.infer<typeo
       throw forbidden('Use a verified Gmail or Google Workspace account, or sign in with email.');
     }
     const { sub, email, name } = parsed.data;
-    if (role === 'admin' && email.toLowerCase() !== 'findnearpg@gmail.com') {
+    if (role === 'admin' && email.toLowerCase() !== config.adminGoogleEmail) {
       throw forbidden('Use the authorized administrator Google account.');
     }
     return { role, sub, email: email.toLowerCase(), fullName: (name || email.split('@')[0]!).slice(0, 80) };
@@ -130,15 +141,14 @@ export async function finishGoogle(request: FastifyRequest, input: z.infer<typeo
 }
 
 export function adminGoogleChallenge(email: string) {
-  const payload = Buffer.from(JSON.stringify({ email, issued: Date.now() })).toString('base64url');
-  const signature = createHmac('sha256', config.authSecret).update('admin-google:' + payload).digest('base64url');
-  return payload + '.' + signature;
+  return signAdminChallenge(email, config.authSecret);
 }
 
 export function verifyAdminGoogleChallenge(token: unknown, email: string) {
   if (typeof token !== 'string' || token.length > 512) return false;
-  const [payload, signature, extra] = token.split('.');
-  if (!payload || !signature || extra) return false;
+  if (!/^[\w-]+\.[\w-]{43}$/.test(token)) return false;
+  const [payload, signature] = token.split('.');
+  if (!payload || !signature) return false;
   const expected = createHmac('sha256', config.authSecret).update('admin-google:' + payload).digest('base64url');
   if (signature.length !== expected.length || !timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) return false;
   try {

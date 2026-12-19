@@ -6,17 +6,19 @@ import { endpoints, errorMessage, retryAfterSeconds } from '../../src/api';
 import { returnPath, useAuth } from '../../src/auth';
 import { codeFailure, useCooldown } from '../../src/hooks';
 import { space } from '../../src/theme';
-import { nativeRole, workspace } from '../../src/portal';
+import { nativeRole, portal, workspace } from '../../src/portal';
+import { adminRecovery, clearAdminRecovery } from '../../src/admin-recovery';
 import { AppText, BrandMark, Button, Card, Field, Notice, Screen } from '../../src/ui';
 
 export default function RecoverScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ email?: string; next?: string; googleChallenge?: string }>();
+  const params = useLocalSearchParams<{ email?: string; next?: string }>();
+  const proof = portal === 'admin' ? adminRecovery() : undefined;
   const next = returnPath(params.next);
   const { recover } = useAuth();
 
   const [step, setStep] = useState<'request' | 'reset'>('request');
-  const [email, setEmail] = useState(typeof params.email === 'string' ? params.email : '');
+  const [email, setEmail] = useState(proof?.email ?? (typeof params.email === 'string' ? params.email : ''));
   const [code, setCode] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -68,7 +70,8 @@ export default function RecoverScreen() {
     }
     setBusy(true);
     try {
-      const user = await recover(parsed.data.email, parsed.data.code, parsed.data.password, params.googleChallenge);
+      const user = await recover(parsed.data.email, parsed.data.code, parsed.data.password, proof?.challenge);
+      clearAdminRecovery();
       const destination = next ?? (user.role === 'owner' ? '/owner' : user.role === 'admin' ? '/admin' : '/account');
       router.replace(destination as never);
     } catch (caught) {
@@ -80,6 +83,13 @@ export default function RecoverScreen() {
       setBusy(false);
     }
   };
+
+  if (portal === 'admin' && !proof) return (
+    <Screen title="Reset password" back>
+      <Notice tone="info">Verify your Google account before resetting the administrator password.</Notice>
+      <Button label="Return to sign in" onPress={() => router.replace('/auth/sign-in')} />
+    </Screen>
+  );
 
   const resendLabel =
     cooldown.seconds > 0 ? `Send a new code in ${cooldown.seconds}s` : 'Send a new code';

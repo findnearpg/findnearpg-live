@@ -16,8 +16,7 @@
       },
       "environment": "preview",
       "env": {
-        "EXPO_PUBLIC_APP_VARIANT": "renter",
-        "EXPO_PUBLIC_API_URL": "https://findnearpg-api.rajesh-tv-163ff7a3.workers.dev"
+        "EXPO_PUBLIC_APP_VARIANT": "renter"
       }
     },
     "production": {
@@ -28,8 +27,7 @@
       "environment": "production",
       "env": {
         "EXPO_PUBLIC_APP_ENV": "production",
-        "EXPO_PUBLIC_APP_VARIANT": "renter",
-        "EXPO_PUBLIC_API_URL": "https://findnearpg-api.rajesh-tv-163ff7a3.workers.dev"
+        "EXPO_PUBLIC_APP_VARIANT": "renter"
       }
     },
     "production-apk": {

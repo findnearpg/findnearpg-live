@@ -1,4 +1,5 @@
 import { PropertyPin, parsePin, pinText } from '../../../src/PropertyPin';
+import { resolvePropertyAddress } from '../../../src/property-address';
 import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
@@ -612,7 +613,13 @@ export default function EditListingScreen() {
           error={errors.address}
           required
         />
-        <PropertyPin value={pin} change={setPin} error={errors.pin} />
+        <PropertyPin value={pin} change={setPin} error={errors.pin} onLocation={async (coords, signal) => {
+          const suggestion = await resolvePropertyAddress(coords, signal);
+          if (signal.aborted) return;
+          if (suggestion.address) setAddress(suggestion.address);
+          if (suggestion.city) setCity(suggestion.city);
+          if (suggestion.area) setArea(suggestion.area);
+        }} />
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
           <View style={{ flexGrow: 1, minWidth: 180 }}>
             <Field label="City" value={city} onChangeText={setCity} error={errors.city} required />

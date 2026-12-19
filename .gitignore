@@ -44,7 +44,7 @@ play-service-account.json
 playwright-report/
 test-results/
 var/qa/
-/.cloudflare/
+.cloudflare/
 /.cxx/
 var/d1/
 *.sqlite

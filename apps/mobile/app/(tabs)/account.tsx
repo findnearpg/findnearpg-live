@@ -2,42 +2,71 @@ import { SignOutButton } from '../../src/SignOutButton';
 import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
 import { profileUpdateSchema } from '@findnearpg/shared';
-import { useState } from 'react';
-import { Bell, CalendarDays, ChevronRight, CircleUserRound, Heart, Info, ShieldCheck } from '../../src/icons';
-import { Pressable, View } from 'react-native';
+import { useState, type ReactNode } from 'react';
+import { Bell, Building2, CalendarDays, ChevronDown, ChevronRight, CircleUserRound, Heart, Info, ShieldCheck } from '../../src/icons';
+import FileText from 'lucide-react-native/icons/file-text';
+import Pencil from 'lucide-react-native/icons/pencil';
+import CircleHelp from 'lucide-react-native/icons/circle-question-mark';
+import Trash2 from 'lucide-react-native/icons/trash-2';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { ROLE_LABELS, endpoints, errorMessage, type AccountDeletionResult } from '../../src/api';
 import { useAuth } from '../../src/auth';
 import { initials } from '../../src/owner/OwnerFrame';
 import { audience, nativeRole, openOwnerSite, portal, workspace } from '../../src/portal';
 import { ownerLabel } from '../../src/format';
-import { colors, space } from '../../src/theme';
+import { useLayoutWidth } from '../../src/hooks';
+import { colors, radii, space } from '../../src/theme';
 import { TabGate } from '../../src/tab-gate';
-import { AppText, Badge, BrandMark, Button, Card, Divider, Field, LoadingList, Notice, Screen } from '../../src/ui';
+import { AppText, Badge, BrandMark, Button, Card, Divider, Field, LoadingList, Notice, Screen, focusRing } from '../../src/ui';
 
 const mobile = nativeRole === 'tenant';
+const renterWeb = portal === 'tenant';
+const rentalPolicies = 'Rents shown are monthly and exclude the deposit. A visit request is not a confirmed booking. ' +
+  'Owner contact details are shared only after verification, and both owners and renters agree to keep them private.';
 
 function Row({
   label,
   icon: Icon,
   value,
   onPress,
-  hint,
+  expanded,
+  activity,
 }: {
   label: string;
   icon?: typeof Heart;
   value?: string;
   onPress: () => void;
-  hint?: string;
+  expanded?: boolean;
+  activity?: boolean;
 }) {
+  const [focused, setFocused] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const decorated = renterWeb && !!Icon;
+  const Arrow = expanded === undefined ? ChevronRight : ChevronDown;
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityHint={hint}
+      aria-expanded={expanded}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+      onHoverIn={() => setHovered(true)}
+      onHoverOut={() => setHovered(false)}
       onPress={onPress}
-      style={{ minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 12 }}
+      style={({ pressed }) => [
+        styles.row,
+        decorated && styles.webRow,
+        decorated && activity && { minHeight: 75 },
+        decorated && (pressed || hovered) && { backgroundColor: colors.surfaceAlt },
+        focusRing(focused),
+      ]}
     >
       {mobile && Icon && <Icon size={20} color={colors.accent} />}
-      <View style={{ flex: 1, gap: 2 }}>
+      {decorated && (
+        <View style={activity ? styles.activityIcon : styles.supportIcon}>
+          <Icon size={20} color={activity ? colors.accent : colors.muted} />
+        </View>
+      )}
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <AppText bold>{label}</AppText>
         {value && !mobile ? (
           <AppText muted variant="caption">
@@ -45,9 +74,22 @@ function Row({
           </AppText>
         ) : null}
       </View>
-      <ChevronRight size={18} color={colors.muted} />
+      <Arrow size={18} color={colors.muted} style={expanded ? { transform: [{ rotate: '180deg' }] } : undefined} />
     </Pressable>
   );
+}
+
+function LinkGroup({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <Card style={styles.group}>
+      <AppText variant="subtitle" accessibilityRole="header" style={styles.groupTitle}>{title}</AppText>
+      {children}
+    </Card>
+  );
+}
+
+function RowDivider() {
+  return renterWeb ? <View style={styles.rule} /> : <Divider />;
 }
 
 function ProfileEditor() {
@@ -81,19 +123,20 @@ function ProfileEditor() {
   if (!editing)
     return (
       <>
-      {saved && <Notice tone="success">Profile updated.</Notice>}
-      <Button
-        label="Edit profile"
-        size="small"
-        variant="secondary"
-        onPress={() => {
-          setSaved(false);
-          setName(user.fullName);
-          setPhone(user.phone ?? '');
-          setEditing(true);
-          setError('');
-        }}
-      />
+        {saved && <Notice tone="success">Profile updated.</Notice>}
+        <Button
+          label="Edit profile"
+          icon={renterWeb ? <Pencil size={16} color={colors.onAccent} /> : undefined}
+          size="small"
+          variant={renterWeb ? 'primary' : 'secondary'}
+          onPress={() => {
+            setSaved(false);
+            setName(user.fullName);
+            setPhone(user.phone ?? '');
+            setEditing(true);
+            setError('');
+          }}
+        />
       </>
     );
   return (
@@ -115,6 +158,8 @@ function ProfileEditor() {
 
 function AccountContent() {
   const router = useRouter();
+  const { wide, narrow } = useLayoutWidth();
+  const [policiesOpen, setPoliciesOpen] = useState(false);
   const { user, ready, deleteAccount, checkAccountDeletion } = useAuth();
   const [deletionOpen, setDeletionOpen] = useState(false);
   const [deletionPassword, setDeletionPassword] = useState('');
@@ -123,6 +168,11 @@ function AccountContent() {
   const [deletionStatusBusy, setDeletionStatusBusy] = useState(false);
   const [deletionError, setDeletionError] = useState('');
   const [deletionResult, setDeletionResult] = useState<AccountDeletionResult | null>(null);
+
+  const openDeletion = () => {
+    setDeletionOpen(true);
+    setDeletionError('');
+  };
 
   const submitDeletion = async () => {
     if (deletionPhrase !== 'DELETE MY ACCOUNT' || !deletionPassword) return;
@@ -167,7 +217,7 @@ function AccountContent() {
   if (!ready) {
     return (
       <Screen title="Account">
-        {mobile ? <LoadingList label="Loading account" layout="rows" rows={2} />
+        {mobile || renterWeb ? <LoadingList label="Loading account" layout="rows" rows={2} />
           : <AppText muted>Restoring your session…</AppText>}
       </Screen>
     );
@@ -262,6 +312,193 @@ function AccountContent() {
     </Screen>
   );
 
+  const badges = (
+    <View style={[styles.badges, renterWeb && wide && { justifyContent: 'center' }]}>
+      <Badge label={ROLE_LABELS[user.role]} tone="accent" />
+      <Badge
+        label={user.emailVerified ? 'Email confirmed' : 'Email not confirmed'}
+        tone={user.emailVerified ? 'success' : 'warning'}
+      />
+      {user.ownerStatus ? (
+        <Badge
+          label={ownerLabel(user.ownerStatus)}
+          tone={user.ownerStatus === 'approved' ? 'success' : user.ownerStatus === 'rejected' ? 'danger' : 'warning'}
+        />
+      ) : null}
+    </View>
+  );
+
+  const activity = (
+    <>
+      {audience === 'tenant' && (
+        <>
+          <Row
+            activity
+            icon={Heart}
+            label="Saved PGs"
+            value="Compare saved rooms"
+            onPress={() => router.push('/(tabs)/saved')}
+          />
+          <RowDivider />
+        </>
+      )}
+      <Row
+        activity
+        icon={Bell}
+        label="Notifications"
+        value={renterWeb ? 'Visit and review updates' : 'Moderation decisions, visit requests and reviews'}
+        onPress={() => router.push('/notifications')}
+      />
+      {audience === 'tenant' && (
+        <>
+          <RowDivider />
+          <Row
+            activity
+            icon={CalendarDays}
+            label="Visit requests"
+            value="Status and owner notes"
+            onPress={() => router.push('/(tabs)/bookings')}
+          />
+        </>
+      )}
+    </>
+  );
+
+  const support = (
+    <>
+      <Row
+        icon={renterWeb ? CircleHelp : Info}
+        label="Help and support"
+        value="Common questions, contact form, policies"
+        onPress={() => router.push('/support')}
+      />
+      <RowDivider />
+      <Row icon={renterWeb ? FileText : Info} label="Terms of use" onPress={() => router.push('/legal/terms')} />
+      <RowDivider />
+      <Row icon={ShieldCheck} label="Privacy policy" onPress={() => router.push('/legal/privacy')} />
+    </>
+  );
+
+  const deletion = renterWeb && !deletionOpen ? (
+    <View style={{ alignSelf: 'flex-start' }}>
+      <Button label="Delete my account" size="small" variant="ghost"
+        icon={<Trash2 size={16} color={colors.accent} />} onPress={openDeletion} />
+    </View>
+  ) : (
+    <Card tone="alt" style={{ gap: space.sm }}>
+      <AppText variant="subtitle" accessibilityRole="header">Delete account</AppText>
+      <AppText muted>
+        Deletion revokes your sessions, removes personal profile and upload data, and cancels active visit requests. Past visit receipts remain anonymized for the other participant.
+      </AppText>
+      {!deletionOpen ? (
+        <Button label="Delete my account" variant="danger" onPress={openDeletion} />
+      ) : (
+        <>
+          <Button label="Set or reset password by email" variant="ghost" size="small"
+            onPress={() => router.push({ pathname: '/auth/recover', params: { email: user.email, next: '/account' } })} />
+          <Field
+            label="Current password"
+            value={deletionPassword}
+            onChangeText={setDeletionPassword}
+            secureTextEntry
+            autoCapitalize="none"
+            autoComplete="current-password"
+            textContentType="password"
+            editable={!deletionBusy}
+          />
+          <Field
+            label="Type DELETE MY ACCOUNT to confirm"
+            value={deletionPhrase}
+            onChangeText={setDeletionPhrase}
+            autoCapitalize="characters"
+            autoCorrect={false}
+            editable={!deletionBusy}
+          />
+          {deletionError ? <Notice tone="danger">{deletionError}</Notice> : null}
+          <Button
+            label="Permanently delete account"
+            variant="danger"
+            loading={deletionBusy}
+            disabled={deletionPhrase !== 'DELETE MY ACCOUNT' || !deletionPassword}
+            onPress={submitDeletion}
+          />
+          <Button
+            label="Keep account"
+            variant="ghost"
+            disabled={deletionBusy}
+            onPress={() => {
+              setDeletionOpen(false);
+              setDeletionPassword('');
+              setDeletionPhrase('');
+              setDeletionError('');
+            }}
+          />
+        </>
+      )}
+    </Card>
+  );
+
+  if (renterWeb) {
+    const ownerInvite = user.role === 'tenant' && (
+      <Card style={styles.invite}>
+        <View style={styles.inviteTitle}>
+          <Building2 size={20} color={colors.accent} />
+          <AppText variant="subtitle" accessibilityRole="header">Run a PG?</AppText>
+        </View>
+        <AppText muted variant="small">
+          Create a separate owner account with a different email to list your property.
+        </AppText>
+        <Button label="List your PG" size="small" variant="secondary" onPress={openOwnerSite} />
+      </Card>
+    );
+
+    return (
+      <Screen wide testID="account-screen">
+        <View style={[styles.page, wide && styles.widePage]}>
+          <View style={styles.heading}>
+            <AppText variant={narrow ? 'title' : 'display'} accessibilityRole="header" headingLevel={1}>
+              My account
+            </AppText>
+            <SignOutButton variant="ghost" size="small" />
+          </View>
+          <View style={wide ? styles.columns : styles.stack}>
+            <View style={[styles.stack, wide && styles.sidebar]}>
+              <Card style={[styles.profile, wide && { padding: space.xl }]}>
+                <View style={wide ? styles.stack : styles.compactIdentity}>
+                  <View aria-hidden style={[styles.avatar, !wide && styles.compactAvatar]}>
+                    <AppText variant={wide ? 'title' : 'subtitle'} accent>{initials(user.fullName)}</AppText>
+                  </View>
+                  <View style={[{ gap: space.xxs }, !wide && { flex: 1, minWidth: 0 }]}>
+                    <AppText center={wide} variant={wide ? 'title' : 'subtitle'} accessibilityRole="header">
+                      {user.fullName}
+                    </AppText>
+                    <AppText center={wide} muted variant="small">{user.email}</AppText>
+                    {!wide && badges}
+                  </View>
+                </View>
+                {wide && badges}
+                <ProfileEditor />
+              </Card>
+              {wide && ownerInvite}
+            </View>
+            <View style={[styles.stack, wide && { flex: 1, minWidth: 0 }]}>
+              <LinkGroup title="My activity">{activity}</LinkGroup>
+              <LinkGroup title="Help and policies">
+                {support}
+                <RowDivider />
+                <Row icon={Info} label="Rental policies" expanded={policiesOpen}
+                  onPress={() => setPoliciesOpen(open => !open)} />
+                {policiesOpen && <AppText muted variant="small" style={styles.policyText}>{rentalPolicies}</AppText>}
+              </LinkGroup>
+              {!wide && ownerInvite}
+              {deletion}
+            </View>
+          </View>
+        </View>
+      </Screen>
+    );
+  }
+
   return (
     <Screen title="Account" testID="account-screen">
       {mobile ? (
@@ -284,60 +521,13 @@ function AccountContent() {
       </View>}
 
       <Card style={{ gap: space.sm }}>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-          <Badge label={ROLE_LABELS[user.role]} tone="accent" />
-          <Badge
-            label={user.emailVerified ? 'Email confirmed' : 'Email not confirmed'}
-            tone={user.emailVerified ? 'success' : 'warning'}
-          />
-          {user.ownerStatus ? (
-            <Badge
-              label={ownerLabel(user.ownerStatus)}
-              tone={
-                user.ownerStatus === 'approved'
-                  ? 'success'
-                  : user.ownerStatus === 'rejected'
-                    ? 'danger'
-                    : 'warning'
-              }
-            />
-          ) : null}
-        </View>
+        {badges}
         <ProfileEditor />
       </Card>
-
       <Card style={{ gap: 2 }}>
-        {audience === 'tenant' && <><Row
-          icon={Heart}
-          label="Saved PGs"
-          value="Your shortlist, stored on your account"
-          onPress={() => router.push('/(tabs)/saved')}
-        />
-        <Divider /></>}
-        <Row
-          icon={Bell}
-          label="Notifications"
-          value="Moderation decisions, visit requests and reviews"
-          onPress={() => router.push('/notifications')}
-        />
+        {activity}
         <Divider />
-        {audience === 'tenant' && <><Row
-          icon={CalendarDays}
-          label="Visit requests"
-          value="Visit requests, owner notes and reviews"
-          onPress={() => router.push('/(tabs)/bookings')}
-        />
-        <Divider /></>}
-        <Row
-          icon={Info}
-          label="Help and support"
-          value="Common questions, contact form, policies"
-          onPress={() => router.push('/support')}
-        />
-        <Divider />
-        <Row icon={Info} label="Terms of use" onPress={() => router.push('/legal/terms')} />
-        <Divider />
-        <Row icon={ShieldCheck} label="Privacy policy" onPress={() => router.push('/legal/privacy')} />
+        {support}
         {user.role === 'owner' ? (
           <>
             <Divider />
@@ -347,87 +537,9 @@ function AccountContent() {
           </>
         ) : null}
       </Card>
-
-      {portal === 'tenant' && user.role === 'tenant' ? (
-        <Card style={{ gap: space.sm }}>
-          <AppText variant="subtitle">Run a PG?</AppText>
-          <AppText muted>
-            Owner accounts need their own signup so listings and verification stay with the owner
-            profile. Create one with a different email if you also rent out rooms.
-          </AppText>
-          <Button
-            label="List your PG"
-            variant="secondary"
-            onPress={openOwnerSite}
-          />
-        </Card>
-      ) : null}
-
-      {audience === 'tenant' && <Notice tone="info" title="Policies">
-        Rents shown are monthly and exclude the deposit. A visit request is not a confirmed booking.
-        Owner contact details are shared only after verification, and both owners and renters agree to
-        keep them private.
-      </Notice>}
-
+      {audience === 'tenant' && <Notice tone="info" title="Policies">{rentalPolicies}</Notice>}
       {!workspace && <SignOutButton variant="danger" />}
-      <Card tone="alt" style={{ gap: space.sm }}>
-        <AppText variant="subtitle">Delete account</AppText>
-        <AppText muted>
-          Deletion revokes your sessions, removes personal profile and upload data, and cancels active visit requests. Past visit receipts remain anonymized for the other participant.
-        </AppText>
-        {!deletionOpen ? (
-          <Button
-            label="Delete my account"
-            variant="danger"
-            onPress={() => {
-              setDeletionOpen(true);
-              setDeletionError('');
-            }}
-          />
-        ) : (
-          <View style={{ gap: space.sm }}>
-            <Button label="Set or reset password by email" variant="ghost" size="small"
-              onPress={() => router.push({ pathname: '/auth/recover', params: { email: user.email, next: '/account' } })} />
-            <Field
-              label="Current password"
-              value={deletionPassword}
-              onChangeText={setDeletionPassword}
-              secureTextEntry
-              autoCapitalize="none"
-              autoComplete="current-password"
-              textContentType="password"
-              editable={!deletionBusy}
-            />
-            <Field
-              label="Type DELETE MY ACCOUNT to confirm"
-              value={deletionPhrase}
-              onChangeText={setDeletionPhrase}
-              autoCapitalize="characters"
-              autoCorrect={false}
-              editable={!deletionBusy}
-            />
-            {deletionError ? <Notice tone="danger">{deletionError}</Notice> : null}
-            <Button
-              label="Permanently delete account"
-              variant="danger"
-              loading={deletionBusy}
-              disabled={deletionPhrase !== 'DELETE MY ACCOUNT' || !deletionPassword}
-              onPress={submitDeletion}
-            />
-            <Button
-              label="Keep account"
-              variant="ghost"
-              disabled={deletionBusy}
-              onPress={() => {
-                setDeletionOpen(false);
-                setDeletionPassword('');
-                setDeletionPhrase('');
-                setDeletionError('');
-              }}
-            />
-          </View>
-        )}
-      </Card>
+      {deletion}
       <AppText muted center style={{ fontSize: 12.5 }}>
         FindNearPG · Bengaluru · App version {Constants.expoConfig?.version}
       </AppText>
@@ -435,6 +547,36 @@ function AccountContent() {
     </Screen>
   );
 }
+
+const styles = StyleSheet.create({
+  page: { width: '100%', maxWidth: 600, alignSelf: 'center', gap: space.md },
+  widePage: { maxWidth: 1000, paddingTop: space.sm, gap: space.xl },
+  heading: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center' },
+  columns: { flexDirection: 'row', alignItems: 'flex-start', gap: space.xl },
+  stack: { gap: space.md },
+  sidebar: { width: '34%', minWidth: 280 },
+  profile: { gap: space.md, borderRadius: radii.lg },
+  compactIdentity: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  compactAvatar: { minWidth: 52, minHeight: 52 },
+  avatar: {
+    minWidth: 72, minHeight: 72, padding: space.xxs, borderRadius: radii.pill, backgroundColor: colors.accentSoft,
+    alignSelf: 'center', alignItems: 'center', justifyContent: 'center',
+  },
+  badges: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs },
+  invite: { padding: space.lg, borderRadius: radii.lg, backgroundColor: colors.sand },
+  inviteTitle: { flexDirection: 'row', alignItems: 'center', gap: space.xs, flexWrap: 'wrap' },
+  group: { gap: 0, borderRadius: radii.lg, padding: space.xs },
+  groupTitle: { padding: space.sm, paddingBottom: space.xs },
+  row: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  webRow: { minHeight: 54, padding: space.sm, borderRadius: radii.md },
+  activityIcon: {
+    width: 40, height: 40, borderRadius: radii.md, backgroundColor: colors.accentSoft,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  supportIcon: { width: 24, alignItems: 'center' },
+  rule: { height: 1, backgroundColor: colors.border, marginHorizontal: space.sm },
+  policyText: { paddingHorizontal: space.sm, paddingBottom: space.sm },
+});
 
 export default function AccountScreen() {
   return (

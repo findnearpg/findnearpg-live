@@ -1,6 +1,6 @@
 // No import of config.ts: this job must never load app environments or either app pool.
 import { Client } from 'pg';
-import { databaseConfig } from '../src/database-config.js';
+import { databaseConfig, isLocalDatabase } from '../src/database-config.js';
 import { inspectSecurity, inventory, violation, type Finding } from '../src/database-security.js';
 
 function required(key: string): string {
@@ -15,15 +15,12 @@ async function run() {
   const schema = required('DATABASE_SCHEMA');
   const database = required('SECURITY_EXPECTED_DATABASE');
   const host = required('SECURITY_EXPECTED_HOST');
+  const disposable = process.env.APP_ENV === 'local' && database === 'findnearpg_test' && isLocalDatabase(raw);
   if ((schema !== 'findnearpg' && schema !== 'public') ||
-      url.hostname !== host || !url.username || !url.password || url.search || url.hash ||
+      url.hostname !== host || !url.username || !url.password || url.hash ||
+      (!disposable && url.searchParams.get('sslmode') !== 'verify-full') ||
       decodeURIComponent(url.pathname.slice(1)) !== database) throw new Error('Invalid target');
-  const { connection } = databaseConfig(raw, undefined, schema);
-  // Outside loopback, only the certificate-validating direct/session configuration is supported.
-  if (!['127.0.0.1', '[::1]'].includes(host) &&
-      (!connection.ssl || typeof connection.ssl !== 'object' || !connection.ssl.rejectUnauthorized)) {
-    throw new Error('No verified TLS configuration');
-  }
+  const { connection } = databaseConfig(raw, schema, !disposable);
   const target = {
     runtime: required('SECURITY_RUNTIME_ROLE'), owner: required('SECURITY_OWNER_ROLE'),
     reader: required('SECURITY_READER_ROLE'), database,

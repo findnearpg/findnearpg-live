@@ -2,6 +2,7 @@ import { test, expect, type Locator, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { randomUUID } from 'node:crypto';
 import apps from '../apps/mobile/store-apps.json';
+import { signAdminChallenge } from '../apps/api/src/admin-challenge';
 
 const button = (p: Page, name: string) => p.getByRole('button', { name, exact: true }).last();
 const field = (p: Page, name: string) => p.getByLabel(name, { exact: true }).last();
@@ -221,12 +222,29 @@ test('search describes loading, recovers from disconnection and retries against 
 });
 
 async function login(p: Page, name: 'tenant' | 'priya' | 'admin', account: string = name) {
-  await p.goto(hosts[name] + '/auth/sign-in');
-  await field(p, 'Email').fill(account + '@findnearpg.test');
-  await field(p, 'Password').fill(
-    { tenant: 'Tenant', priya: 'Owner', admin: 'Admin' }[name] + 'Demo123!',
-  );
-  await button(p, 'Sign in').click();
+  if (name === 'admin') {
+    // Only the external identity proof is a test fixture. Fastify checks the
+    // password and issues the real portal cookie. No server-side test bypass.
+    const secret = process.env.AUTH_SECRET;
+    const email = 'admin@findnearpg.test';
+    if (!secret || process.env.E2E_DISPOSABLE !== '1' || process.env.ADMIN_GOOGLE_EMAIL !== email) {
+      throw new Error('Use the disposable preview’s test-only secret and administrator address');
+    }
+    const response = await p.request.post(hosts.admin + '/api/auth/signin', {
+      headers: { origin: hosts.admin, 'x-findnearpg-client': 'web' },
+      data: { email, password: 'AdminDemo123!', googleChallenge: signAdminChallenge(email, secret) },
+      maxRedirects: 0,
+    });
+    expect(response.status()).toBe(200);
+    await p.goto(hosts.admin + '/auth/sign-in');
+    await p.evaluate(() => localStorage.setItem('findnearpg.session.v1', 'cookie'));
+    await p.goto(hosts.admin + '/admin');
+  } else {
+    await p.goto(hosts[name] + '/auth/sign-in');
+    await field(p, 'Email').fill(account + '@findnearpg.test');
+    await field(p, 'Password').fill((name === 'tenant' ? 'Tenant' : 'Owner') + 'Demo123!');
+    await button(p, 'Sign in').click();
+  }
   await expect(p).toHaveURL(
     new RegExp('/' + { tenant: 'account', priya: 'owner', admin: 'admin' }[name] + '$'),
   );
@@ -310,8 +328,27 @@ test('three portal sessions survive refresh and sign out independently', async (
   expect((await context.cookies()).map(c => c.name)).toEqual(['fnpg_tenant']);
 });
 
-test('Google sign-in handles cancellation, rejects mismatched state and stays off the admin portal', async ({ page }) => {
-  const state = randomUUID();
+test('local Google callback forwards only to a fixed portal and strips unrelated parameters', async ({ request }) => {
+  const callback = hosts.tenant + '/auth/sign-in';
+  const base = Date.now() + '.' + 'a'.repeat(43);
+  for (const [hint, origin] of [['owner', hosts.priya], ['admin', hosts.admin], ['loopback', 'http://127.0.0.1:' + port]]) {
+    const state = base + '.' + hint;
+    const response = await request.get(callback, {
+      params: { state, code: 'test/code+1', next: 'https://invalid.test/', verifier: 'ignored' }, maxRedirects: 0,
+    });
+    expect(response.status()).toBe(303);
+    expect(response.headers().location).toBe(origin + '/auth/sign-in?state=' + state + '&code=test%2Fcode%2B1');
+    expect(response.headers()['cache-control']).toBe('no-store');
+    expect(response.headers()['referrer-policy']).toBe('no-referrer');
+  }
+  for (const tail of ['', '.unknown', '.admin&state=' + base, '.owner&code=duplicate']) {
+    const response = await request.get(callback + '?code=test&state=' + base + tail, { maxRedirects: 0 });
+    expect(response.headers().location).toBeUndefined();
+  }
+});
+
+test('Google sign-in handles cancellation, rejects mismatched state and gates the admin password', async ({ page }) => {
+  const state = Date.now() + '.' + 'a'.repeat(43) + '.owner';
   const target = new URL('https://accounts.google.com/o/oauth2/v2/auth');
   target.searchParams.set('state', state);
   await page.route('**/api/auth/google', route => route.fulfill({ json: { enabled: true } }));
@@ -323,8 +360,10 @@ test('Google sign-in handles cancellation, rejects mismatched state and stays of
     if (request.url().endsWith('/api/auth/google/finish')) exchanged = true;
   });
   const signIn = hosts.priya + '/auth/sign-in';
+  // WebKit cannot fulfill intercepted requests with a redirect status.
   await page.route('https://accounts.google.com/**', route => route.fulfill({
-    status: 302, headers: { location: signIn + '?error=access_denied&state=' + state },
+    contentType: 'text/html',
+    body: `<script>location.replace(${JSON.stringify(hosts.tenant + '/auth/sign-in?error=access_denied&state=' + state)})</script>`,
   }));
   await page.goto(hosts.priya + '/auth/sign-up');
   const google = button(page, 'Continue with Google');
@@ -337,8 +376,9 @@ test('Google sign-in handles cancellation, rejects mismatched state and stays of
   await expect(page.getByText(/Google sign-in expired/)).toBeVisible();
   expect(exchanged).toBe(false);
   await page.goto(hosts.admin + '/auth/sign-in');
-  await expect(field(page, 'Email')).toBeVisible();
-  await expect(google).toHaveCount(0);
+  await expect(google).toBeVisible();
+  await expect(field(page, 'Email')).toHaveCount(0);
+  await expect(field(page, 'Password')).toHaveCount(0);
 });
 
 test('owner can finish signup after an unconfirmed email without repeating registration', async ({ page }) => {
@@ -399,10 +439,12 @@ test('portal entry points, wrong-role login, guarded links and owner signup', as
   await page.goto(hosts.admin + '/auth/sign-up');
   await expect(page.getByText('Admin sign in', { exact: true })).toBeVisible();
   await expect(button(page, 'Create an account')).toHaveCount(0);
-  await field(page, 'Email').fill('tenant@findnearpg.test');
-  await field(page, 'Password').fill('TenantDemo123!');
-  await button(page, 'Sign in').click();
-  await expect(page.getByText(/cannot sign in here/)).toBeVisible();
+  await expect(field(page, 'Password')).toHaveCount(0);
+  const denied = await page.request.post(hosts.admin + '/api/auth/signin', {
+    headers: { origin: hosts.admin, 'x-findnearpg-client': 'web' },
+    data: { email: 'tenant@findnearpg.test', password: 'TenantDemo123!' },
+  });
+  expect(denied.status()).toBe(401);
   expect(await page.context().cookies()).toHaveLength(0);
   await page.goto('/');
   await button(page, 'List your PG').first().click();
@@ -432,7 +474,7 @@ test('portal entry points, wrong-role login, guarded links and owner signup', as
   await button(page, 'Sign out').click();
   await expect(page.getByTestId('sign-in-screen')).toBeVisible();
   await field(page, 'Email').fill(email);
-  await button(page, 'Forgot password?').click();
+  await button(page, 'Forgot password? Get a code by email').click();
   await button(page, 'Send reset code').click();
   await expect(field(page, '6-digit reset code')).toBeVisible();
   await field(page, '6-digit reset code').fill(await code(page, email));
@@ -848,8 +890,35 @@ test('account actions keep their visible text in accessible names', async ({ pag
   await login(page, 'tenant');
   await checkAccount();
   await expect(
-    page.getByRole('button', { name: /Saved PGs.*Your shortlist, stored on your account/ }),
+    page.getByRole('button', { name: /Saved PGs.*Compare saved rooms/ }),
   ).toBeVisible();
+});
+
+test('renter account actions adapt to screen width and keep deletion guarded', async ({ page }) => {
+  await login(page, 'tenant');
+  const profile = button(page, 'Edit profile');
+  const activity = page.getByRole('heading', { name: 'My activity' });
+  for (const width of [320, 768, 1302]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(profile).toBeInViewport();
+    await expect(activity).toBeInViewport();
+    await expect.poll(async () => {
+      const edit = await profile.boundingBox();
+      const group = await activity.boundingBox();
+      if (!edit || !group) return false;
+      return width < 768 ? group.y >= edit.y + edit.height : group.x >= edit.x + edit.width;
+    }).toBe(true);
+  }
+  const policies = button(page, 'Rental policies');
+  await policies.press('Enter');
+  await expect(policies).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByText(/Rents shown are monthly/)).toBeVisible();
+  await policies.press('Space');
+  await expect(policies).toHaveAttribute('aria-expanded', 'false');
+  await button(page, 'Delete my account').click();
+  await expect(button(page, 'Permanently delete account')).toBeDisabled();
+  await button(page, 'Keep account').click();
+  await expect(button(page, 'Permanently delete account')).toHaveCount(0);
 });
 
 test('account deletion can be requested from the standalone web page', async ({ page }) => {
@@ -979,6 +1048,29 @@ test('Saved search restores meal, amenity and room choices after reload', async 
   await expect(button(page, 'When can I visit?')).toBeVisible();
   await button(page, 'More PGs in Koramangala').click();
   await expect(page.getByText(/Koramangala.*Beds available/).last()).toBeVisible();
+});
+
+test('shortlist checks finish before changes and failed reads can be retried', async ({ page }) => {
+  await login(page, 'tenant');
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  let writes = 0;
+  page.on('request', request => {
+    if (request.url().includes('/api/me/shortlist') && request.method() !== 'GET') writes++;
+  });
+  await page.route('**/api/me/shortlist', async route => {
+    await pending;
+    await route.abort('failed');
+  }, { times: 1 });
+  await page.goto('/listing/' + seedId);
+  try {
+    await expect(button(page, 'Checking shortlist…')).toBeDisabled();
+  } finally {
+    release();
+  }
+  await button(page, 'Retry shortlist check').click();
+  await expect(page.getByRole('button', { name: /^(Save this PG|Saved to shortlist)$/ })).toBeEnabled();
+  expect(writes).toBe(0);
 });
 
 test('Renter can compare two saved PGs and return to the listing', async ({ page }) => {

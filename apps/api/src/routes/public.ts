@@ -76,7 +76,7 @@ export async function publicRoutes(app: FastifyInstance) {
 
   // Local only: lets QA read the OTP that was written to the mail sink.
   app.get('/dev/outbox', async (request) => {
-    if (config.appEnv !== 'local') throw notFound('Not found');
+    if (!config.localDiagnostics) throw notFound('Not found');
     const { to } = request.query as { to?: string };
     if (typeof to !== 'string' || !to.trim()) throw notFound('Not found');
     const rows = await adminQuery<{ to_email: string; subject: string; body: string; created_at: Date }>(

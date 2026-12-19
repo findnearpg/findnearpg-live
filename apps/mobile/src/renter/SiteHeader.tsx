@@ -14,6 +14,10 @@ const destinations = [
   ['Visit requests', '/bookings', CalendarDays, 'Bookings'],
 ] as const;
 
+function initials(name: string) {
+  return name.trim().split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0]?.toLocaleUpperCase()).join('');
+}
+
 export function SiteHeader() {
   const pathname = usePathname();
   const { user } = useAuth();
@@ -81,9 +85,9 @@ export function SiteHeader() {
             aria-controls={navId} onClick={() => setExpanded(value => !value)}>
             {expanded ? <X size={22} /> : <Menu size={22} />}
           </button>
-          <Link href={account} className="renter-account" aria-label={accountLabel} aria-current={pathname === account ? 'page' : undefined}
+          <Link href={account} className={`renter-account${user ? ' renter-account-avatar' : ''}`} aria-label={accountLabel} aria-current={pathname === account ? 'page' : undefined}
             onPress={() => setExpanded(false)}>
-            <CircleUserRound size={18} /><span>{accountLabel}</span>
+            {user ? <span aria-hidden="true">{initials(user.fullName) || <CircleUserRound size={20} />}</span> : <><CircleUserRound size={18} /><span>{accountLabel}</span></>}
           </Link>
         </div>
       </div>

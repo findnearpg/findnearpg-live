@@ -436,14 +436,20 @@ export const endpoints = {
       token,
       body: { action, reason },
     }),
+  adminRestoreListing: (token: string, id: string) =>
+    api<{ listing: ListingSummary }>(`/admin/listings/${id}/restore`, {
+      method: 'POST',
+      token,
+      body: {},
+    }),
   adminOwnerDecision: (token: string, id: string, action: 'approve' | 'reject', reason?: string) =>
     api<{ profile: OwnerProfile }>(`/admin/owners/${id}/decision`, {
       method: 'POST',
       token,
       body: { action, reason },
     }),
-  adminListings: (token: string, signal?: AbortSignal, cursor?: string) => {
-    const query = new URLSearchParams({ status: 'approved' });
+  adminListings: (token: string, signal?: AbortSignal, cursor?: string, status: 'approved' | 'archived' = 'approved') => {
+    const query = new URLSearchParams({ status });
     if (cursor) query.set('cursor', cursor);
     return api<{ items: ListingSummary[]; nextCursor: string | null }>(`/admin/listings?${query}`, { token, signal });
   },

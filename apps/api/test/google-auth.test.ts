@@ -6,10 +6,11 @@ import { hashPassword } from '../src/auth.js';
 import { config } from '../src/config.js';
 import { adminQuery, closePool, withUser } from '../src/db.js';
 import { adminGoogleChallenge, verifyAdminGoogleChallenge } from '../src/google-auth.js';
-import { createNodePhotoServices } from '../src/node-photo-services.js';
+import { createNodePhotoServices } from '../src/node-image-processing.js';
+import { TestPhotoStorage } from './support/photo-storage.js';
 import { resetTestDatabase } from './reset-db.js';
 
-const app = buildApp(createNodePhotoServices(config.uploadDir));
+const app = buildApp(createNodePhotoServices(new TestPhotoStorage()));
 const owner = { host: 'owner.localhost:3000', origin: 'http://owner.localhost:3000', 'x-findnearpg-client': 'web' };
 const renter = { ...owner, host: 'localhost:3000', origin: 'http://localhost:3000' };
 const admin = { ...owner, host: 'admin.localhost:3000', origin: 'http://admin.localhost:3000' };
@@ -104,6 +105,12 @@ it('issues a short-lived Google challenge before administrator password sign-in 
   expect(verifyAdminGoogleChallenge(stepUp.challenge, email)).toBe(true);
   expect(verifyAdminGoogleChallenge(stepUp.challenge, 'other@example.com')).toBe(false);
   expect(verifyAdminGoogleChallenge(stepUp.challenge + 'x', email)).toBe(false);
+  expect(verifyAdminGoogleChallenge(stepUp.challenge + '.', email)).toBe(false);
+  expect(verifyAdminGoogleChallenge(stepUp.challenge.slice(0, -1) + '€', email)).toBe(false);
+  expect((await post('signin', {}, { email, password, googleChallenge: stepUp.challenge })).statusCode).toBe(403);
+  expect((await post('recover', {}, { email, code: '123456', password })).statusCode).toBe(400);
+  expect((await post('otp/request', {}, { email, purpose: 'password_reset' })).statusCode).toBe(200);
+  expect(await adminQuery('select 1 from email_tokens where email=$1', [email])).toHaveLength(0);
 
   const signIn = (googleChallenge?: string) => post('signin', admin, {
     email, password, ...(googleChallenge ? { googleChallenge } : {}),
@@ -128,6 +135,22 @@ it('expires administrator Google challenges after ten minutes', () => {
   }
 });
 
+it('shares one localhost web callback while binding the portal hint to the signed state', async () => {
+  const count = exchanges;
+  for (const [headers, suffix] of [[renter, ''], [owner, '.owner'], [admin, '.admin']] as const) {
+    const input = await authorize(headers);
+    expect(codes.get(input.code)?.redirect).toBe('http://localhost:3000/auth/sign-in');
+    const base = input.state.split('.').slice(0, 2).join('.');
+    expect(input.state).toBe(base + suffix);
+    if (suffix) {
+      expect((await finish(renter, { ...input, state: base })).statusCode).toBe(401);
+      const other = headers === owner ? admin : owner;
+      expect((await finish(other, { ...input, state: base + (other === admin ? '.admin' : '.owner') })).statusCode).toBe(401);
+    }
+  }
+  expect(exchanges).toBe(count);
+});
+
 it('binds the code to the right portal, channel and verifier before contacting Google', async () => {
   const input = await authorize(owner);
   const count = exchanges;
@@ -142,10 +165,13 @@ it.each([
   { aud: 'wrong' }, { iss: 'https://invalid.test' }, { exp: 1 }, { nonce: 'wrong' },
   { email_verified: false }, { hd: undefined }, { azp: 'other-client' },
 ])('rejects invalid identity claim %j without creating a session', async (claims) => {
+  const before = await adminQuery('select id from app_users order by id');
+  const sessions = await adminQuery('select id from auth_sessions order by id');
   const response = await finish(owner, await authorize(owner, claims));
   expect([401, 403]).toContain(response.statusCode);
   expect(response.headers['set-cookie']).toBeUndefined();
-  expect(await adminQuery('select id from app_users')).toHaveLength(0);
+  expect(await adminQuery('select id from app_users order by id')).toEqual(before);
+  expect(await adminQuery('select id from auth_sessions order by id')).toEqual(sessions);
 });
 
 it('rejects a changed signature and never grants a session using a client-supplied ID token', async () => {

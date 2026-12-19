@@ -1,11 +1,12 @@
-import { mkdir } from 'node:fs/promises';
 import { buildApp } from './app.js';
 import { config } from './config.js';
-import { createNodePhotoServices } from './node-photo-services.js';
+import { createNodePhotoServices } from './node-image-processing.js';
 import { adminQuery, closePool, verifyDatabaseBoundaries } from './db.js';
 import { cleanupRateLimitBuckets } from './rate-limit-store.js';
 import { retryPendingAccountDeletions } from './account-deletion.js';
 import { DatabaseGateError } from './database-security.js';
+import type { PhotoStorage } from './photo-services.js';
+import { localPhotoStorage } from './local-photo-storage.js';
 
 // Complete the mandatory gate before initializing the server or background jobs.
 try {
@@ -17,8 +18,23 @@ try {
   console.error('[database-security] startup blocked', reason);
   process.exit(1);
 }
-await mkdir(config.uploadDir, { recursive: true });
-const services = createNodePhotoServices(config.uploadDir);
+async function photoStorageForServer(): Promise<PhotoStorage | undefined> {
+  if (config.appEnv === 'local' && process.env.LOCAL_UPLOAD_DIR) {
+    return localPhotoStorage(process.env.LOCAL_UPLOAD_DIR);
+  }
+  if (config.appEnv !== 'local' || process.env.E2E_DISPOSABLE !== '1') return undefined;
+  const urls = [process.env.DATABASE_URL, process.env.APP_DATABASE_URL ?? process.env.DATABASE_URL];
+  if (urls.some((value) => {
+    if (!value || !URL.canParse(value)) return true;
+    return !['127.0.0.1', 'localhost', '[::1]'].includes(new URL(value).hostname);
+  })) {
+    throw new Error('E2E_DISPOSABLE requires loopback PostgreSQL databases');
+  }
+  const fixtures = await import('../test/support/photo-storage.js');
+  return fixtures.createSeededPhotoStorage();
+}
+
+const services = createNodePhotoServices(await photoStorageForServer());
 const app = buildApp(services);
 
 const rateLimitCleanup = setInterval(() => {
@@ -26,14 +42,16 @@ const rateLimitCleanup = setInterval(() => {
     console.error('[rate-limit] shared bucket cleanup failed', error.name);
   });
 }, 10 * 60 * 1000).unref();
-const accountDeletionWorker = setInterval(() => {
-  void retryPendingAccountDeletions(services.photos).catch((error: Error) => {
-    console.error('[account-deletion] cleanup retry failed', error.name);
-  });
-}, 60 * 1000).unref();
+const accountDeletionWorker = services.photos.configured
+  ? setInterval(() => {
+    void retryPendingAccountDeletions(services.photos).catch((error: Error) => {
+      console.error('[account-deletion] cleanup retry failed', error.name);
+    });
+  }, 60 * 1000).unref()
+  : undefined;
 
 try {
-  if (config.isProduction) {
+  if (config.isProduction || (config.appEnv === 'local' && !config.localDiagnostics)) {
     const demo = await adminQuery(`select 1 from properties where is_demo
       union all select 1 from app_users where lower(email) like '%@findnearpg.test' limit 1`);
     if (demo.length) throw new Error('Refusing to serve demo accounts or listings in production');
@@ -48,7 +66,7 @@ try {
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, async () => {
     clearInterval(rateLimitCleanup);
-    clearInterval(accountDeletionWorker);
+    if (accountDeletionWorker) clearInterval(accountDeletionWorker);
     await app.close();
     await closePool();
     process.exit(0);

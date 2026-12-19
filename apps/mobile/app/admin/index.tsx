@@ -43,6 +43,8 @@ export default function AdminScreen() {
   const [pendingCursor, setPendingCursor] = useState<string | null>(null);
   const [live, setLive] = useState<ListingSummary[]>([]);
   const [liveCursor, setLiveCursor] = useState<string | null>(null);
+  const [archived, setArchived] = useState<ListingSummary[]>([]);
+  const [archivedCursor, setArchivedCursor] = useState<string | null>(null);
   const [tickets, setTickets] = useState<AdminTicket[]>([]);
   const [ticketsCursor, setTicketsCursor] = useState<string | null>(null);
   const [supportFilter, setSupportFilter] = useState<'all' | 'open' | 'closed'>('all');
@@ -51,9 +53,10 @@ export default function AdminScreen() {
   const { data, loading, error, reload } = useQuery(
     async (signal) => {
       if (!token || user?.role !== 'admin') return { queue: null, live: [], stats: null, activityRevision };
-      const [queue, listings, support, stats] = await Promise.all([
+      const [queue, listings, archivedListings, support, stats] = await Promise.all([
         endpoints.adminQueue(token, signal),
         endpoints.adminListings(token, signal),
+        endpoints.adminListings(token, signal, undefined, 'archived'),
         endpoints.adminSupport(token, signal, undefined, supportFilter),
         endpoints.adminStats(token, signal),
       ]);
@@ -62,6 +65,8 @@ export default function AdminScreen() {
         queue,
         live: listings.items,
         liveCursor: listings.nextCursor,
+        archived: archivedListings.items,
+        archivedCursor: archivedListings.nextCursor,
         tickets: support.items,
         ticketsCursor: support.nextCursor,
         stats,
@@ -77,13 +82,15 @@ export default function AdminScreen() {
     setPendingCursor(data?.queue?.propertiesNextCursor ?? null);
     setLive(data?.live ?? []);
     setLiveCursor(data?.liveCursor ?? null);
+    setArchived(data?.archived ?? []);
+    setArchivedCursor(data?.archivedCursor ?? null);
     setTickets(data?.tickets ?? []);
     setTicketsCursor(data?.ticketsCursor ?? null);
   }, [data]);
 
-  const loadMore = async (kind: 'owners' | 'pending' | 'live' | 'tickets') => {
+  const loadMore = async (kind: 'owners' | 'pending' | 'live' | 'archived' | 'tickets') => {
     if (!token || paging) return;
-    const cursor = { owners: ownersCursor, pending: pendingCursor, live: liveCursor, tickets: ticketsCursor }[kind];
+    const cursor = { owners: ownersCursor, pending: pendingCursor, live: liveCursor, archived: archivedCursor, tickets: ticketsCursor }[kind];
     if (!cursor) return;
     setPaging(kind);
     try {
@@ -99,6 +106,10 @@ export default function AdminScreen() {
         const page = await endpoints.adminListings(token, undefined, cursor);
         setLive((current) => [...current, ...page.items]);
         setLiveCursor(page.nextCursor);
+      } else if (kind === 'archived') {
+        const page = await endpoints.adminListings(token, undefined, cursor, 'archived');
+        setArchived((current) => [...current, ...page.items]);
+        setArchivedCursor(page.nextCursor);
       } else {
         const page = await endpoints.adminSupport(token, undefined, cursor, supportFilter);
         setTickets((current) => [...current, ...page.items]);
@@ -153,6 +164,21 @@ export default function AdminScreen() {
       setRejectFor(null);
       setArchiveFor(null);
       setReason('');
+      reload();
+    } catch (caught) {
+      setNotice(errorMessage(caught));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const restoreListing = async (id: string) => {
+    if (!token) return;
+    setBusy(id);
+    setNotice(null);
+    try {
+      await endpoints.adminRestoreListing(token, id);
+      setNotice('Listing restored and published to search.');
       reload();
     } catch (caught) {
       setNotice(errorMessage(caught));
@@ -490,6 +516,42 @@ export default function AdminScreen() {
         )}
         {liveCursor ? (
           <Button label="Load older published listings" variant="secondary" loading={paging === 'live'} disabled={!!paging} onPress={() => void loadMore('live')} />
+        ) : null}
+      </View>}
+
+      {(!section || section === 'published') && <View style={{ gap: space.sm }}>
+        <SectionHeading
+          title="Archived listings"
+          description="Restore an archived listing to public search. The owner must still be approved."
+        />
+        {archived.length === 0 ? (
+          <EmptyState title="No archived listings" body="Listings archived by an admin or owner appear here." />
+        ) : (
+          archived.map((listing) => (
+            <Card key={listing.id} style={{ gap: space.sm }}>
+              <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
+                <PropertyThumb listing={listing} />
+                <View style={{ flex: 1, gap: 2 }}>
+                  <AppText bold>{listing.title}</AppText>
+                  <AppText muted style={{ fontSize: 13.5 }}>
+                    {listing.area}, {listing.city} · {listing.availableBeds} beds free
+                  </AppText>
+                </View>
+                <Badge label="Archived" tone="warning" />
+              </View>
+              <Button
+                label="Restore listing"
+                size="small"
+                variant="secondary"
+                loading={busy === listing.id}
+                disabled={!!busy}
+                onPress={() => restoreListing(listing.id)}
+              />
+            </Card>
+          ))
+        )}
+        {archivedCursor ? (
+          <Button label="Load older archived listings" variant="secondary" loading={paging === 'archived'} disabled={!!paging} onPress={() => void loadMore('archived')} />
         ) : null}
       </View>}
 

@@ -1,0 +1,112 @@
+name: Verify FindNearPG
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: findnearpg-verification
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      EXPO_PUBLIC_APP_ENV: production
+      EXPO_NO_DOTENV: '1'
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --no-fund
+      - run: npm audit --audit-level=high
+      - run: npm run lint
+      - run: npm run typecheck
+      - name: Run API and website tests on disposable PostgreSQL
+        env:
+          TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/findnearpg_test
+          TEST_APP_DATABASE_URL: postgresql://ci_runtime@127.0.0.1:5432/findnearpg_test
+        run: |
+          psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'create role findnearpg_runtime nologin inherit; create role ci_runtime login in role findnearpg_runtime;'
+          npm test
+      - run: npm run web:build
+        env:
+          EXPO_PUBLIC_SUPPORT_EMAIL: ${{ vars.EXPO_PUBLIC_SUPPORT_EMAIL }}
+          EXPO_PUBLIC_SUPPORT_PHONE: ${{ vars.EXPO_PUBLIC_SUPPORT_PHONE }}
+      - run: node scripts/check-web-budget.mjs
+      - name: Browser regression on disposable PostgreSQL
+        env:
+          APP_ENV: local
+          DATABASE_URL: postgresql://postgres@127.0.0.1:5432/findnearpg_browser
+          APP_DATABASE_URL: postgresql://ci_runtime@127.0.0.1:5432/findnearpg_browser
+          DATABASE_SCHEMA: findnearpg
+          AUTH_SECRET: isolated-ci-auth-secret-not-for-hosted-use
+          ADMIN_GOOGLE_EMAIL: admin@findnearpg.test
+          LOCAL_UPLOAD_DIR: ${{ runner.temp }}/findnearpg_browser-uploads
+          PORT: '3312'
+          API_PORT: '4312'
+          CORS_ORIGINS: http://localhost:3312,http://owner.localhost:3312,http://admin.localhost:3312
+          E2E_DISPOSABLE: '1'
+        run: |
+          npx playwright install --with-deps chromium firefox webkit
+          createdb -h 127.0.0.1 -U postgres findnearpg_browser
+          psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'revoke temporary on database findnearpg_browser from public;'
+          npm run db:migrate
+          npm run db:seed
+          FIXTURE_PG_CONTAINER="${{ job.services.postgres.id }}" node scripts/rehearse-restore.mjs
+          processes=()
+          stop_previews() {
+            for pid in "${processes[@]}"; do kill -- "-$pid" 2>/dev/null || true; done
+          }
+          trap stop_previews EXIT
+          start_preview() {
+            setsid npm run dev > "$RUNNER_TEMP/preview-$PORT.log" 2>&1 &
+            processes+=("$!")
+            curl --retry 60 --retry-connrefused --retry-delay 1 --max-time 10 --fail --silent "http://localhost:$PORT/api/health"
+          }
+          start_preview
+          setsid node scripts/serve-release-qa.mjs apps/mobile/dist 3318 http://127.0.0.1:4312 > /tmp/findnearpg-catalogue.log 2>&1 &
+          processes+=("$!")
+          curl --retry 8 --retry-connrefused --retry-delay 1 --fail --silent http://localhost:3318/api/health
+          node scripts/check-public-catalogue.mjs 3318
+          node scripts/check-public-render.mjs 3318
+          node scripts/check-public-interactions.mjs 3318
+          export CHROME_PATH="$(command -v google-chrome)"
+          measurement="$RUNNER_TEMP/findnearpg-lighthouse"
+          node scripts/lighthouse-audit.mjs scripts/ci-lighthouse.json "$measurement" 3
+          node scripts/check-lighthouse.mjs "$measurement/summary.json"
+          PW_BROWSER=chromium npm run test:e2e
+          for browser in firefox webkit; do
+            export PORT=$((PORT + 1)) API_PORT=$((API_PORT + 1))
+            export E2E_PORT="$PORT"
+            export CORS_ORIGINS="http://localhost:$PORT,http://owner.localhost:$PORT,http://admin.localhost:$PORT"
+            database="findnearpg_browser_$browser"
+            export DATABASE_URL="postgresql://postgres@127.0.0.1:5432/$database"
+            export APP_DATABASE_URL="postgresql://ci_runtime@127.0.0.1:5432/$database"
+            export LOCAL_UPLOAD_DIR="$RUNNER_TEMP/$database-uploads"
+            createdb -h 127.0.0.1 -U postgres "$database"
+            psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -c "revoke temporary on database $database from public"
+            npm run db:migrate
+            npm run db:seed
+            start_preview
+            PW_BROWSER="$browser" npm run test:e2e
+          done

@@ -4,6 +4,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { listingMetadata } from '@findnearpg/shared/src/portal-pages.mjs';
 import { audience, nativeRole, portal } from '../../src/portal';
 import { PhotoPager } from '../../src/renter/PhotoPager';
+import { ApproximatePropertyMap } from '../../src/GoogleMapPreview';
 import * as Linking from 'expo-linking';
 import { useEffect, useState } from 'react';
 import { Pressable, View } from 'react-native';
@@ -48,7 +49,8 @@ export default function ListingScreen() {
   const { user, token } = useAuth();
   const returnPath = `/listing/${id}`;
 
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState<boolean | 'checking' | 'failed'>('checking');
+  const [shortlistRetry, setShortlistRetry] = useState(0);
   const [saveBusy, setSaveBusy] = useState(false);
   const [saveNotice, setSaveNotice] = useState<{ tone: 'success' | 'danger'; message: string } | null>(null);
   const [contactError, setContactError] = useState<string | null>(null);
@@ -101,21 +103,23 @@ export default function ListingScreen() {
   }, [id, listing, remember]);
 
   useEffect(() => {
+    setSaveNotice(null);
     if (!token || audience !== 'tenant') {
       setSaved(false);
       return;
     }
-    let active = true;
+    const controller = new AbortController();
+    setSaved('checking');
     endpoints
-      .shortlist(token)
+      .shortlist(token, controller.signal)
       .then((result) => {
-        if (active) setSaved(result.items.some((item) => item.id === id));
+        if (!controller.signal.aborted) setSaved(result.items.some((item) => item.id === id));
       })
-      .catch(() => undefined);
-    return () => {
-      active = false;
-    };
-  }, [id, token, refreshing]);
+      .catch(() => {
+        if (!controller.signal.aborted) setSaved('failed');
+      });
+    return () => controller.abort();
+  }, [id, token, shortlistRetry]);
 
   useEffect(() => {
     if (!listing) return;
@@ -129,6 +133,11 @@ export default function ListingScreen() {
   }, [listing, sharing, budget]);
 
   const toggleSave = async () => {
+    if (saveBusy || saved === 'checking') return;
+    if (saved === 'failed') {
+      setShortlistRetry(value => value + 1);
+      return;
+    }
     if (!user || !token) {
       router.push(signInPath(returnPath));
       return;
@@ -146,6 +155,7 @@ export default function ListingScreen() {
         setSaveNotice({ tone: 'success', message: 'Saved. Find it under Saved any time.' });
       }
     } catch (caught) {
+      setSaved('failed');
       setSaveNotice({ tone: 'danger', message: errorMessage(caught) });
     } finally {
       setSaveBusy(false);
@@ -391,10 +401,11 @@ export default function ListingScreen() {
 
           {audience === 'tenant' && <View style={{ flexDirection: wide ? 'row' : 'column', gap: space.sm }}>
             <Button
-              icon={<Heart size={18} color={saved ? colors.accent : colors.white} />}
-              label={saved ? 'Saved to shortlist' : 'Save this PG'}
-              variant={saved ? 'secondary' : 'primary'}
-              loading={saveBusy}
+              icon={<Heart size={18} color={saved === true ? colors.accent : colors.white} />}
+              label={saved === 'checking' ? 'Checking shortlist…' : saved === 'failed' ? 'Retry shortlist check'
+                : saved ? 'Saved to shortlist' : 'Save this PG'}
+              variant={saved === true ? 'secondary' : 'primary'}
+              loading={saveBusy || saved === 'checking'}
               onPress={toggleSave}
             />
             {owner && ownerVerified ? (
@@ -431,6 +442,8 @@ export default function ListingScreen() {
               Exact contact details are shared with renters after the owner is verified.
             </AppText>
           </Card>
+
+          {audience === 'tenant' ? <ApproximatePropertyMap cell={listing.cell} /> : null}
 
           <View style={{ gap: space.sm }}>
             <SectionHeading

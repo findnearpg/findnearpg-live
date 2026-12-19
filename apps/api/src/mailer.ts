@@ -9,7 +9,7 @@ let transporter: ReturnType<typeof createSmtpTransport> | null = null;
 
 function smtp() {
   if (!config.smtpUrl) return null;
-  transporter ??= createSmtpTransport(config.smtpUrl, process.env.FINDNEARPG_WORKER === '1');
+  transporter ??= createSmtpTransport(config.smtpUrl);
   return transporter;
 }
 
@@ -18,7 +18,7 @@ function smtp() {
  * the dev endpoint only). Production requires SMTP and never stores plaintext codes.
  */
 export async function sendMail(mail: Mail): Promise<void> {
-  if (config.smtpUrl || config.appEnv !== 'local') {
+  if (config.smtpUrl || config.appEnv !== 'local' || !config.localDiagnostics) {
     try {
       const transport = smtp();
       if (!transport) throw new Error('Mail disabled');

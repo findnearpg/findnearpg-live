@@ -76,16 +76,18 @@ export async function migrate(options: { allowPublicSource?: boolean } = {}) {
         publicHistory: legacy.history,
       }, options);
       if (blocked) throw new Error(blocked);
-      await client.query('create schema if not exists findnearpg');
+      // An existing schema owner need not hold database-wide CREATE.
+      const namespace = await client.query("select 1 from pg_namespace where nspname = 'findnearpg'");
+      if (!namespace.rowCount) await client.query('create schema findnearpg');
       await client.query('revoke all on schema findnearpg from public');
       const access = await client.query<{ isolated: boolean }>(`
         select current_schema() = 'findnearpg' and not exists (
-          select 1 from pg_roles where rolname in ('anon', 'authenticated')
+          select 1 from pg_roles where rolname in ('anon', 'authenticated', 'service_role')
             and has_schema_privilege(oid, 'findnearpg', 'USAGE')
         ) as isolated
       `);
       if (!access.rows[0]?.isolated) {
-        throw new Error('Expected a private findnearpg schema inaccessible to Supabase clients');
+        throw new Error('Expected a private findnearpg schema inaccessible to public-facing database roles');
       }
     }
     await client.query(`

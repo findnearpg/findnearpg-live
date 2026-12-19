@@ -1,9 +1,5 @@
-import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
-import { constants as fsConstants } from 'node:fs';
-import { copyFile, lstat, mkdir, realpath, rm } from 'node:fs/promises';
-import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import path from 'node:path';
 import type { PoolClient } from 'pg';
 import { config } from '../src/config.js';
 import { closePool, pool } from '../src/db.js';
@@ -53,99 +49,6 @@ export function orderTables(parentNames: string[], edges: Edge[]): string[] {
     throw new Error('Foreign-key cycle found; copy plan requires an explicit constraint strategy');
   }
   return ordered;
-}
-
-async function digest(file: string): Promise<string> {
-  const hash = createHash('sha256');
-  for await (const chunk of createReadStream(file)) hash.update(chunk);
-  return hash.digest('hex');
-}
-
-function safeUploadPath(root: string, relative: string): string {
-  if (!relative || relative.includes('\\') || relative.startsWith('/')) {
-    throw new Error('Unsafe upload reference encountered; copy stopped');
-  }
-  const segments = relative.split('/');
-  if (segments.some((segment) => !segment || segment === '.' || segment === '..')) {
-    throw new Error('Unsafe upload reference encountered; copy stopped');
-  }
-  const absolute = path.resolve(root, ...segments);
-  const rel = path.relative(root, absolute);
-  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
-    throw new Error('Upload reference escapes its configured directory; copy stopped');
-  }
-  return absolute;
-}
-
-async function referencedUploads(sourceSchema: string): Promise<string[]> {
-  const rows = await pool.query<{ storage_path: string }>(
-    `select storage_path from ${qualified(sourceSchema, 'property_photos')}
-     union select storage_path from ${qualified(sourceSchema, 'owner_documents')}
-       where storage_path is not null`,
-  );
-  return [...new Set(rows.rows.map((row) => row.storage_path))].sort();
-}
-
-async function copyAndVerifyUploads(
-  keys: string[],
-  sourceRoot: string,
-  targetRoot: string,
-): Promise<{ copied: string[]; hashes: Map<string, string> }> {
-  const copied: string[] = [];
-  const hashes = new Map<string, string>();
-  if (!keys.length) return { copied, hashes };
-  const sourceReal = await realpath(sourceRoot);
-  await mkdir(targetRoot, { recursive: true });
-  const targetReal = await realpath(targetRoot);
-  try {
-    for (const key of keys) {
-      const source = safeUploadPath(sourceReal, key);
-      const target = safeUploadPath(targetReal, key);
-      const sourceInfo = await lstat(source);
-      if (!sourceInfo.isFile() || sourceInfo.isSymbolicLink()) {
-        throw new Error('Upload reference is not a regular file; copy stopped');
-      }
-      const sourceActual = await realpath(source);
-      if (!sourceActual.startsWith(`${sourceReal}${path.sep}`)) {
-        throw new Error('Upload reference resolves outside the source directory; copy stopped');
-      }
-      const sourceHash = await digest(sourceActual);
-      const targetDirectory = path.dirname(target);
-      await mkdir(targetDirectory, { recursive: true });
-      const actualTargetDirectory = await realpath(targetDirectory);
-      if (!actualTargetDirectory.startsWith(`${targetReal}${path.sep}`)) {
-        throw new Error('Target upload directory resolves outside its configured directory; copy stopped');
-      }
-      if (!target.startsWith(`${targetReal}${path.sep}`)) {
-        throw new Error('Upload reference resolves outside the target directory; copy stopped');
-      }
-      try {
-        const targetActual = await realpath(target);
-        if (!targetActual.startsWith(`${targetReal}${path.sep}`)) {
-          throw new Error('Target upload resolves outside its configured directory; copy stopped');
-        }
-        if ((await digest(targetActual)) !== sourceHash) {
-          throw new Error('Target upload already exists with different content; copy stopped');
-        }
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-        await copyFile(sourceActual, target, fsConstants.COPYFILE_EXCL);
-        copied.push(target);
-        const copiedReal = await realpath(target);
-        if (!copiedReal.startsWith(`${targetReal}${path.sep}`)) {
-          throw new Error('Copied upload resolves outside its configured directory; copy stopped');
-        }
-        if ((await digest(copiedReal)) !== sourceHash) {
-          throw new Error('Copied upload hash does not match its source; copy stopped');
-        }
-      }
-      hashes.set(key, sourceHash);
-    }
-  } catch (error) {
-    await Promise.all(copied.map((file) => rm(file, { force: true })));
-    throw error;
-  }
-  return { copied, hashes };
 }
 
 async function listTables(schema: string): Promise<string[]> {
@@ -260,28 +163,9 @@ async function removeOnlyFreshPlanSeeds(schema: string): Promise<void> {
   await pool.query(`delete from ${qualified(schema, 'plan_definitions')}`);
 }
 
-async function sourceUploadsExist(schema: string, root: string): Promise<string[]> {
-  const keys = await referencedUploads(schema);
-  if (keys.length) await realpath(root);
-  const rootReal = keys.length ? await realpath(root) : root;
-  for (const key of keys) {
-    const file = safeUploadPath(root, key);
-    const info = await lstat(file);
-    if (!info.isFile() || info.isSymbolicLink()) {
-      throw new Error('Upload reference is not a regular file; copy stopped');
-    }
-    const actual = await realpath(file);
-    if (!actual.startsWith(`${rootReal}${path.sep}`)) {
-      throw new Error('Upload reference resolves outside the source directory; copy stopped');
-    }
-  }
-  return keys;
-}
-
 async function copyRows(
   sourceSchema: string,
   targetSchema: string,
-  verifyFiles: () => Promise<void>,
 ): Promise<string[]> {
   const sourceTables = await listTables(sourceSchema);
   const targetTables = new Set(await listTables(targetSchema));
@@ -367,7 +251,6 @@ async function copyRows(
       [targetSchema],
     );
     if (invalid.rows[0]!.count !== '0') throw new Error('Target contains an unvalidated foreign key');
-    await verifyFiles();
     await client.query('commit');
     return copied;
   } catch (error) {
@@ -390,29 +273,20 @@ async function main() {
   if (process.env.DATABASE_SCHEMA_COPY_CONFIRM !== `${source}->${target}`) {
     throw new Error(`Set DATABASE_SCHEMA_COPY_CONFIRM=${source}->${target} only after backup and review`);
   }
-  const sourceRoot = path.resolve(process.env.SOURCE_UPLOAD_DIR ?? config.uploadDir);
-  const targetRoot = path.resolve(process.env.TARGET_UPLOAD_DIR ?? config.uploadDir);
   const sourceTables = await listTables(source);
   if (!sourceTables.length) throw new Error(`Source schema ${source} has no application tables`);
   if (!apply) {
-    console.log(`Plan only: ${source} -> empty ${target}; ${sourceTables.length} tables; no rows or files copied. Add --apply after backup.`);
+    console.log(`Plan only: ${source} -> empty ${target}; ${sourceTables.length} tables; no rows copied. Add --apply after backup.`);
     return;
   }
 
   await emptyTarget(target);
-  const uploadKeys = await sourceUploadsExist(source, sourceRoot);
   await migrate({ allowPublicSource: source === 'public' && target === 'findnearpg' });
   await removeOnlyFreshPlanSeeds(target);
   await emptyTarget(target);
-  const { hashes } = await copyAndVerifyUploads(uploadKeys, sourceRoot, targetRoot);
-  const tables = await copyRows(source, target, async () => {
-    for (const [key, expected] of hashes) {
-      const targetFile = safeUploadPath(targetRoot, key);
-      if ((await digest(targetFile)) !== expected) throw new Error(`Upload hash mismatch after copy for ${key}`);
-    }
-  });
+  const tables = await copyRows(source, target);
   console.log(`Verified ${tables.length} tables: ${tables.join(', ')}`);
-  console.log(`Verified ${uploadKeys.length} referenced uploads by SHA-256.`);
+  console.log('Image objects are separate and are not included in this database copy.');
   console.log('Source schema and rows were left unchanged. Keep the source as the rollback target until cutover is approved.');
 }
 

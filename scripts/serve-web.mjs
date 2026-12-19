@@ -7,8 +7,8 @@
  * not already running, then serves dist/ on PORT (default 3000).
  */
 import { createServer, request as httpRequest } from 'node:http';
-import { createReadStream, existsSync, readFileSync } from 'node:fs';
-import { parseEnv } from 'node:util';
+import { randomBytes } from 'node:crypto';
+import { createReadStream, existsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -20,11 +20,25 @@ import { publicShell } from '../packages/shared/src/public-shell.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
 const mobileDir = path.join(root, 'apps', 'mobile');
-const explicitDatabase = process.env.DATABASE_URL || process.env.APP_DATABASE_URL;
 const hosted = ['staging', 'production'].includes(process.env.APP_ENV);
+if (process.argv.includes('--supabase') && !hosted && process.env.SUPABASE_PREVIEW_ENV) {
+  if (!path.isAbsolute(process.env.SUPABASE_PREVIEW_ENV)) throw new Error('Use an absolute preview environment path');
+  process.loadEnvFile(process.env.SUPABASE_PREVIEW_ENV);
+}
 for (const name of hosted ? [] : ['.env.local', '.env']) {
   const file = path.join(root, name);
   if (existsSync(file)) process.loadEnvFile(file);
+}
+const explicitDatabase = process.env.DATABASE_URL || process.env.APP_DATABASE_URL;
+const supabasePreview = process.argv.includes('--supabase') || Boolean(process.env.LOCAL_SUPABASE_PROJECT_REF);
+if (supabasePreview) {
+  const ref = process.env.LOCAL_SUPABASE_PROJECT_REF ?? '';
+  const matches = [process.env.DATABASE_URL, process.env.APP_DATABASE_URL].every(value =>
+    value && URL.canParse(value) && new URL(value).hostname === 'db.' + ref + '.supabase.co');
+  if (!/^[a-z]{20}$/.test(ref) || !matches || process.env.APP_ENV !== 'local' ||
+      (process.env.WEB_HOST ?? '127.0.0.1') !== '127.0.0.1') {
+    throw new Error('Check the Supabase preview profile and loopback host.');
+  }
 }
 const qaExport = process.env.LOCAL_WEB_EXPORT_DIR;
 if (qaExport && (process.env.APP_ENV !== 'local' || !path.isAbsolute(qaExport))) {
@@ -33,26 +47,6 @@ if (qaExport && (process.env.APP_ENV !== 'local' || !path.isAbsolute(qaExport)))
 const distDir = qaExport || path.join(mobileDir, 'dist');
 if (!['local', 'staging', 'production'].includes(process.env.APP_ENV)) {
   throw new Error('Set APP_ENV for this web server.');
-}
-
-// A preview may use a migrated local copy without modifying either app login,
-// the shared dotenv files or the original uploads. Explicit test environments win.
-const localPreview = path.join(root, '.env.web.local');
-if (!explicitDatabase && process.env.APP_ENV === 'local' && existsSync(localPreview)) {
-  const { DATABASE_NAME, UPLOAD_DIR } = parseEnv(readFileSync(localPreview, 'utf8'));
-  if (!/^findnearpg_[a-z0-9_]+$/.test(DATABASE_NAME ?? '') || !UPLOAD_DIR || !path.isAbsolute(UPLOAD_DIR)) {
-    throw new Error('Check DATABASE_NAME and UPLOAD_DIR in .env.web.local');
-  }
-  for (const key of ['DATABASE_URL', 'APP_DATABASE_URL']) {
-    const url = new URL(process.env[key]);
-    if (!['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) || url.search || url.hash) {
-      throw new Error('A web preview copy requires two local Postgres URLs');
-    }
-    url.pathname = '/' + DATABASE_NAME;
-    process.env[key] = url.href;
-  }
-  process.env.UPLOAD_DIR = UPLOAD_DIR;
-  console.log('[web] selected local database copy ' + DATABASE_NAME);
 }
 
 function npmCliArgs(args) {
@@ -66,7 +60,7 @@ const PORT = Number(process.env.PORT ?? 3000);
 const API_PORT = Number(process.env.API_PORT ?? 4000);
 const sites = webPortals(process.env.APP_ENV === 'local', PORT, process.env.WEB_DOMAIN);
 const only = process.env.WEB_PORTAL;
-const production = process.env.APP_ENV === 'production' && !process.env.WEB_DOMAIN?.endsWith('.workers.dev');
+const production = process.env.APP_ENV === 'production';
 if (only && !['tenant', 'owner', 'admin'].includes(only)) throw new Error('Invalid WEB_PORTAL');
 
 const MIME = {
@@ -96,8 +90,6 @@ function buildWeb() {
   for (const key of [
     'DATABASE_URL',
     'APP_DATABASE_URL',
-    'APP_DATABASE_PASSWORD',
-    'SUPABASE_DB_PASSWORD',
     'LOCAL_POSTGRES_DIR',
     'TEST_DATABASE_URL',
     'TEST_APP_DATABASE_URL',
@@ -175,6 +167,9 @@ function apiIsUp() {
 
 async function ensureApi() {
   if (await apiIsUp()) {
+    if (supabasePreview || process.env.E2E_DISPOSABLE === '1') {
+      throw new Error('The isolated preview requires its own API port. Stop the existing API first.');
+    }
     console.log(`[api] already running on ${API_PORT}`);
     return null;
   }
@@ -230,7 +225,25 @@ function sendText(req, res, status, type, body) {
   res.end(req.method === 'HEAD' ? undefined : body);
 }
 
-async function handleStatic(req, res, site) {
+// The hint selects only a known loopback portal. Its sign-in page checks the
+// original tab state and Fastify verifies the signature and PKCE before login.
+function localGoogleReturn(params) {
+  const state = params.get('state');
+  const hint = /^\d{13}\.[A-Za-z0-9_-]{43}\.(owner|admin|loopback)$/.exec(state ?? '')?.[1];
+  if (!hint || params.getAll('state').length !== 1) return;
+  const host = hint === 'loopback' ? '127.0.0.1' : hint + '.localhost';
+  const target = sites.get(host + ':' + PORT);
+  if (!target) return;
+  const callback = new URL('/auth/sign-in', target.origin);
+  callback.searchParams.set('state', state);
+  const code = params.get('code');
+  if (params.has('error')) callback.searchParams.set('error', 'cancelled');
+  else if (code && code.length <= 2048 && params.getAll('code').length === 1) callback.searchParams.set('code', code);
+  else return;
+  return callback.href;
+}
+
+async function handleStatic(req, res, site, nonce) {
   const { role, origin } = site;
   if (!['GET', 'HEAD'].includes(req.method)) {
     res.writeHead(405, { Allow: 'GET, HEAD' }).end();
@@ -274,6 +287,10 @@ async function handleStatic(req, res, site) {
   if (route.startsWith('/auth/')) {
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Cache-Control', 'no-store');
+    if (process.env.APP_ENV === 'local' && route === '/auth/sign-in' && origin === 'http://localhost:' + PORT) {
+      const location = localGoogleReturn(url.searchParams);
+      if (location) return res.writeHead(303, { location, 'X-Robots-Tag': 'noindex, nofollow' }).end();
+    }
   }
   const resource = discovery(route, site, production);
   if (resource) return sendText(req, res, resource.status, resource.type, resource.body);
@@ -294,6 +311,7 @@ async function handleStatic(req, res, site) {
     return;
   }
   const html = publicShell(await readFile(index, 'utf8'), role, route, origin)
+    .replace(/<script\b(?![^>]*\bnonce=)/gi, '<script nonce="' + nonce + '"')
     .replace('<html ', '<html data-indexing="' + (production && role === 'tenant' ? 'public' : 'off') + '" ')
     .replace(/<!--portal-meta-->[\s\S]*?<!--\/portal-meta-->/, () => portalHead(role, route, origin, production, url.searchParams.get('view'), url.search));
   return sendText(req, res, 200, 'text/html', html);
@@ -348,9 +366,10 @@ const server = createServer((req, res) => {
   if (site.role !== 'tenant') res.setHeader('X-Robots-Tag', 'noindex, nofollow');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  const nonce = randomBytes(18).toString('base64');
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' blob: data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+    `default-src 'self'; script-src 'nonce-${nonce}' 'strict-dynamic' 'unsafe-eval' https: blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.googleapis.com https://*.gstatic.com *.google.com; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' blob: data: https://*.googleapis.com *.google.com https://*.gstatic.com; frame-src https://www.google.com; worker-src blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'`,
   );
   const pathname = req.url?.split('?')[0] || '/';
   if (pathname === '/api' || pathname.startsWith('/api/')) {
@@ -358,7 +377,7 @@ const server = createServer((req, res) => {
     proxyApi(req, res);
     return;
   }
-  handleStatic(req, res, site).catch((error) => {
+  handleStatic(req, res, site, nonce).catch((error) => {
     console.error('[web] static error', error);
     if (res.headersSent) res.destroy();
     else res.writeHead(500).end('Server error');

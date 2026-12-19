@@ -1,6 +1,6 @@
 # FindNearPG web portals
 
-The three websites share the Fastify service, PostgreSQL database, uploaded photos and design components. Each browser origin has its own navigation, login and session. The domain names below are configuration examples. No DNS records, certificates or hosted services are created by the build.
+The three websites share the Fastify service, PostgreSQL database and design components. The [local profiles](LOCAL_SETUP.md) serve private images through the API. Each browser origin has its own navigation, login and session. The domain names below are examples only.
 
 | Website | Local entry | Example HTTPS host | Signed-in destination |
 | --- | --- | --- | --- |
@@ -36,7 +36,7 @@ The Node web server resolves canonical and Open Graph URLs from the validated po
 
 The owner and admin sites, private renter routes, APIs and non-production pages use noindex directives. Every site serves `/robots.txt`. Non-production and private sites return 404 for `/sitemap.xml`. A known route for another portal redirects home. An unknown route returns 404. Authentication and data access are enforced separately by Fastify. See [Google's indexing guidance](https://developers.google.com/search/docs/crawling-indexing/block-indexing) and the [OWASP HTTP headers guidance](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html).
 
-Deploy the server and matching web export together after approval. For rollback restore the preceding server and export together, restart the web process and check all three origins. These web changes require no schema changes.
+No hosting provider is currently connected. When one is selected, deploy the server and matching web export together. For rollback restore the preceding server and export together, restart the web process and check all three origins. These web changes require no schema changes.
 
 ## Local development
 
@@ -47,7 +47,18 @@ Use Node 22 or newer with the repository dependencies installed. Follow the [dat
 3. Use one browser profile with three tabs. Local development uses the browser's loopback handling for localhost and its subdomains. If local DNS needs explicit mapping, map the exact three names to 127.0.0.1. Using three different ports on localhost would not isolate cookies.
 4. Use the [demo accounts](../README.md#demo-accounts-for-isolated-local-testing) only on a seeded disposable copy. Each email belongs to one role, including pending signups. The admin site has no signup. The renter site's **List your PG** link opens the owner site without carrying credentials.
 
-An optional, ignored `.env.web.local` file selects a separate migrated database and uploads directory when the launcher starts the local API. It takes only `DATABASE_NAME` (a name starting with `findnearpg_`) and `UPLOAD_DIR` (the absolute path to the matching copy). It reuses both loopback logins from the local environment. Explicit database URLs supplied by the caller take precedence. This setting does not change the target of standalone API, migration, seed or test commands. Stop any existing API before switching copies.
+## Local Google sign-in
+
+In Google Auth Platform, open the web client used by the API. Register
+`http://localhost:3000/auth/sign-in` once under authorized redirect URIs.
+The optional JavaScript origin is `http://localhost:3000`. Use the same port
+as the website. Keep the existing separate portal URLs for normal browsing.
+The local server routes the result to a fixed portal using a hint in state,
+discards unrelated query parameters, prevents caching and suppresses referrers.
+The original tab checks its pending state. Fastify verifies the signature,
+initiating origin, ten-minute lifetime and proof key. Administrator sign-in
+also requires a provisioned account and password. No callback is handled by
+Supabase Auth. Hosted websites retain their own HTTPS callbacks.
 
 ## Browser and mobile sessions
 
@@ -55,17 +66,12 @@ Each HTML entry identifies its portal. The web server checks the Host and select
 
 Web traffic uses relative `/api` paths. The browser stores a marker and a separate HttpOnly cookie per host. HTTPS deployments use Secure, SameSite=Strict and the `__Host-` cookie prefix, with Path=/ and no Domain attribute. Keep the cookies host-only as described in [MDN's cookie reference](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie). The database stores a token hash scoped to the portal. Old single-site cookies are ignored, so users must sign in again on the new sites. Normal logout revokes the current session. Password reset revokes that account's existing sessions, including other devices.
 
-The [two installed apps](MOBILE_APPS.md) have separate, role-specific bearer sessions and secure storage. Give native builds their own API authority, such as `api.findnearpg.com`, routed to Fastify. Preserve the mobile client header. The three web hosts accept cookie authentication. Keep the mobile API separate from those web ingress routes and never forward a web request under the internal API hostname.
+The [two installed apps](MOBILE_APPS.md) have separate, role-specific bearer sessions and secure storage. Set `EXPO_PUBLIC_API_URL` to the new HTTPS API origin before building distributed apps. Preserve the mobile client header. The three web hosts accept cookie authentication. Keep the mobile API separate from web ingress routes and never forward a web request under the internal API hostname.
 
-## Deployment preparation
+## Hosting setup after provider selection
 
-1. After deployment approval, point the apex, owner and admin DNS records at the HTTPS ingress. Provision a certificate covering the apex and both subdomains. Configure the mobile API hostname separately. Use separate domains and credentials for staging.
-2. Build once with `npm ci` and `npm run web:build` in a clean build job without local dotenv files. Leave the local development inbox disabled. Package the complete `apps/mobile/dist` directory, `scripts/serve-web.mjs`, `scripts/portal-pages.mjs`, `scripts/app-downloads.mjs` and `packages/shared/src/web-portals.mjs` in their original relative locations. The export contains the three HTML entry points, shared assets and a generated `app-downloads.json`. Restart the web process after replacing the export so the active download list matches the pages. Route downloads through this server to preserve the portal restrictions.
-3. For a same-machine deployment, set `API_HOST=127.0.0.1` and `API_PORT=4000` and run Fastify separately with `npm run api:start`. Follow [the release runbook](RELEASE.md) for protected configuration, database checks, mail and durable storage. Set the same `WEB_DOMAIN=findnearpg.com` and `APP_ENV` on the API and web processes. Configure the API's `CORS_ORIGINS` with the three exact HTTPS origins. Trust only the actual proxy addresses. Keep API credentials out of the web process.
-4. Start `node scripts/serve-web.mjs` with explicit environment settings `APP_ENV=staging` or `APP_ENV=production`, `WEB_DOMAIN`, `WEB_HOST=127.0.0.1`, `PORT=3000` and `API_PORT=4000`. Hosted web processes require a built export and never start the API. To deploy separately on the same machine, run three processes with `WEB_PORTAL=tenant`, `WEB_PORTAL=owner` and `WEB_PORTAL=admin` on different internal ports. Point each ingress host to its corresponding port. Unrecognized hosts return HTTP 421.
-5. Adapt the [NGINX example](operations/portals.nginx.conf.example) to the installation. Preserve the external Host, overwrite forwarding headers at the trusted edge, and disable caching of authenticated responses. See the [NGINX proxy header reference](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_set_header). Validate the configuration and certificates on the target before routing traffic. Never rewrite cookies to a parent domain.
-6. Verify all three login and logout journeys, wrong-site attempts, recovery, protected photos and direct links on staging. Confirm the public listing flow still works after moderation. Keep a matching last-known-good API, static export and proxy configuration for rollback. Switch them together and recheck sessions.
+No hosting configuration or deployment workflow is currently included. After choosing a provider, configure HTTPS origins for the three web portals and a separate native API origin, set exact `CORS_ORIGINS` and `WEB_DOMAIN` values, and keep provider credentials out of web builds. Configure the PostgreSQL connection and the independent image provider separately. Verify authenticated routes, photo privacy, redirects, caching and rollback behavior on isolated staging before production.
 
 ## Automated checks
 
-Run `npm run typecheck` and `npm run lint`. Run `npm test` only against the dedicated disposable loopback `findnearpg_test` database as documented in the README. Use a different seeded disposable database and uploads directory for the [browser tests](../README.md#browser-regression-tests). The browser suite uses all three hostnames on the same port. It exercises simultaneous login, independent logout, role-specific signup, password reset, owner and admin navigation, approval, visits and reviews. It changes fixture data. Never run it against a shared environment.
+Run `npm run typecheck` and `npm run lint`. Run `npm test` only against the dedicated disposable loopback `findnearpg_test` database as documented in the README. Use a different seeded disposable database and a private image directory for the [browser tests](../README.md#browser-regression-tests). They change fixture data. Never run them against a shared environment.

@@ -1,25 +1,5 @@
-import path from 'node:path';
 import { adminQuery } from './db.js';
 import { assertSafePhotoKey, type PhotoStorage } from './photo-services.js';
-
-export function resolveAccountUpload(root: string, storagePath: string): string {
-  if (storagePath.includes('\\') || storagePath.startsWith('/')) {
-    throw new Error('Unsafe account upload reference');
-  }
-  const [directory, file, ...extra] = storagePath.split('/');
-  if (
-    extra.length || !directory || !/^[a-f\d-]{36}$/i.test(directory) ||
-    !file || !/^[a-f\d-]{36}\.(?:jpg|jpeg|png|webp)$/i.test(file)
-  ) {
-    throw new Error('Unsafe account upload reference');
-  }
-  const absolute = path.resolve(root, directory, file);
-  const relative = path.relative(root, absolute);
-  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
-    throw new Error('Account upload escaped its storage directory');
-  }
-  return absolute;
-}
 
 async function removeReferencedFiles(references: string[], photoStorage: PhotoStorage): Promise<void> {
   for (const reference of references) {
@@ -29,6 +9,7 @@ async function removeReferencedFiles(references: string[], photoStorage: PhotoSt
 }
 
 export async function completeAccountDeletionJob(id: string, photoStorage: PhotoStorage): Promise<boolean> {
+  if (!photoStorage.configured) return false;
   const rows = await adminQuery<{ file_paths: string[]; status: 'pending' | 'completed' }>(
     'select file_paths, status from account_deletion_jobs where id = $1',
     [id],

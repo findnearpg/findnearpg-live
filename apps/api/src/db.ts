@@ -1,98 +1,42 @@
-import { AsyncLocalStorage } from 'node:async_hooks';
 import { Pool, type PoolClient, type QueryResultRow } from 'pg';
 import { config } from './config.js';
-import { postgresUrl } from './database-config.js';
 import { checkLedger, DatabaseGateError, inspectSecurity, violation } from './database-security.js';
 import { readOnly } from './security-catalog.js';
 
-type DatabaseRole = 'admin' | 'app';
-type DatabasePools = Record<DatabaseRole, Pool>;
-const databaseScope = new AsyncLocalStorage<DatabasePools>();
-const workerRuntime = process.env.FINDNEARPG_WORKER === '1';
-
-class ContextPool {
-  private readonly fallback: Pool;
-
-  constructor(private readonly role: DatabaseRole, options: ConstructorParameters<typeof Pool>[0]) {
-    this.fallback = new Pool(options);
-    this.fallback.on('error', (error) => {
-      console.error('[db] idle client error', error.name);
-    });
-  }
-
-  private current(): Pool {
-    const scoped = databaseScope.getStore()?.[this.role];
-    if (scoped) return scoped;
-    if (workerRuntime) throw new Error('Worker database access requires a request scope');
-    return this.fallback;
-  }
-
-  query<T extends QueryResultRow = QueryResultRow>(text: string, values: unknown[] = []) {
-    return this.current().query<T>(text, values as never[]);
-  }
-
-  connect(): Promise<PoolClient> {
-    return this.current().connect();
-  }
-
-  on(event: 'error', listener: (error: Error) => void): this {
-    this.fallback.on(event, listener);
-    return this;
-  }
-
-  end(): Promise<void> {
-    return this.fallback.end();
-  }
+function createPool(options: ConstructorParameters<typeof Pool>[0], label: string): Pool {
+  const pool = new Pool(options);
+  pool.on('error', (error) => {
+    console.error(`[db] ${label} idle client error`, error.name);
+  });
+  return pool;
 }
 
-export const pool = new ContextPool('admin', {
+export const pool = createPool({
   ...config.database.connection,
   connectionTimeoutMillis: 10_000,
-  max: workerRuntime ? 1 : config.isProduction ? 12 : 5,
+  max: config.isProduction ? 12 : 5,
   idleTimeoutMillis: 10_000,
-});
+}, 'admin');
 
 /** Request data pool. In staging and production it uses a separate login that
  * is a member only of the restricted findnearpg_runtime role. */
-export const appPool = new ContextPool('app', {
+const runtimePool = createPool({
   ...config.runtimeDatabase.connection,
   connectionTimeoutMillis: 10_000,
-  max: workerRuntime ? 1 : config.isProduction ? 12 : 5,
+  max: config.isProduction ? 12 : 5,
   idleTimeoutMillis: 10_000,
-});
-
-/** Workers discard database pools after each invocation and let PostgreSQL
- * handle transactions inside that request. Local Node servers keep warm pools. */
-export async function withRequestDatabase<T>(
-  origins: { ADMIN_DB: { connectionString: string }; RUNTIME_DB: { connectionString: string } },
-  operation: () => Promise<T>,
-): Promise<T> {
-  if (!workerRuntime) throw new Error('Hyperdrive requires the Worker runtime');
-  const adminUrl = postgresUrl(origins.ADMIN_DB.connectionString);
-  const runtimeUrl = postgresUrl(origins.RUNTIME_DB.connectionString);
-  const pools: DatabasePools = {
-    admin: new Pool({ connectionString: adminUrl.href, connectionTimeoutMillis: 10_000, max: 1 }),
-    app: new Pool({ connectionString: runtimeUrl.href, connectionTimeoutMillis: 10_000, max: 1 }),
-  };
-  for (const scoped of Object.values(pools)) {
-    scoped.on('error', (error) => {
-      // pg-cloudflare has a pending read when pool.end() closes the socket.
-      // Keep identical errors during a live request and all other failures visible.
-      if (scoped.ending && error instanceof TypeError && error.message === 'This socket has been closed.') return;
-      console.error('[db] request client error', error.name);
-    });
-  }
-  return databaseScope.run(pools, async () => {
-    try {
-      // pg opens a connection on first use. The startup gate verifies both
-      // identities before serving, and health exercises the actual runtime role.
-      // Do not open an administrative connection for every anonymous read.
-      return await operation();
-    } finally {
-      await Promise.all([pools.admin.end(), pools.app.end()]);
-    }
-  });
-}
+}, 'runtime');
+export const appPool = {
+  query<T extends QueryResultRow = QueryResultRow>(text: string, params: unknown[] = []) {
+    return runtimePool.query<T>(text, params as never[]);
+  },
+  connect(): Promise<PoolClient> {
+    return runtimePool.connect();
+  },
+  end(): Promise<void> {
+    return runtimePool.end();
+  },
+};
 
 /** Server-level query (migrations, auth, mail). Bypasses row level security. */
 export async function adminQuery<T extends QueryResultRow>(

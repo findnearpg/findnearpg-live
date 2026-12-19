@@ -22,6 +22,7 @@
 .rf-main nav { display: flex; flex-direction: column; align-items: start; min-width: 0 }
 .rf-main h2 { margin: 4px 0 8px; font: 16px/1.5 Inter_700Bold, sans-serif }
 .rf-main p { margin: 10px 0 0; max-width: 28ch; color: var(--muted) }
+.rf-brand > a, .rf-brand > a > div { max-width: 100%; flex-wrap: wrap }
 .renter-footer a {
   display: inline-flex;
   align-items: center;

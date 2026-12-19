@@ -3,7 +3,11 @@ import { publicAnswers } from './public-answers.mjs';
 
 const escapeHtml = value => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;')
   .replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-const previewOrigin = origin => origin && new URL(origin).hostname.endsWith('.workers.dev');
+const previewOrigin = origin => {
+  if (!origin) return false;
+  const hostname = new URL(origin).hostname.toLowerCase();
+  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]' || hostname.endsWith('.localhost');
+};
 
 const workspacePages = {
   owner: ['Owner portal', 'Manage FindNearPG listings, room availability, verification and renter visit requests.'],

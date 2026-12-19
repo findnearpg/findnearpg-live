@@ -138,14 +138,12 @@ async function redeem(request: FastifyRequest, email: string, code: string, pass
   const purpose = password ? 'password_reset' : 'signup_verify';
   const result = await withAccount(email, async (client) => {
     // Check before consuming a code, changing a password or revoking other sessions.
-    if (request.portal) {
-      const account = await client.query(
-        'select 1 from app_users where lower(email) = lower($1) and role = $2 for update',
-        [email, request.portal],
-      );
-      if (!account.rowCount || (!password && request.portal === 'admin')) {
-        throw badRequest('Request a new code on the site for your account.');
-      }
+    const { rows: [account] } = await client.query<{ role: AuthUser['role'] }>(
+      'select role from app_users where lower(email) = lower($1) for update', [email],
+    );
+    if (!account || (request.portal && account.role !== request.portal) ||
+        (account.role === 'admin' && (!password || request.portal !== 'admin'))) {
+      throw badRequest('Request a new code on the site for your account.');
     }
     const {
       rows: [token],
@@ -258,7 +256,7 @@ async function loadAuthUser(userId: string): Promise<AuthUser> {
 
 export async function authRoutes(app: FastifyInstance, options: { photos: PhotoStorage }) {
   const limited = {
-    config: { rateLimit: { groupId: 'auth', max: config.appEnv === 'local' ? 60 : 12, timeWindow: '1 minute' } },
+    config: { rateLimit: { groupId: 'auth', max: config.localDiagnostics ? 60 : 12, timeWindow: '1 minute' } },
   };
   const timing = { expiresInMinutes: config.otpTtlMinutes, resendAfterSeconds: OTP_COOLDOWN_SECONDS };
 
@@ -275,7 +273,8 @@ export async function authRoutes(app: FastifyInstance, options: { photos: PhotoS
     const identity = await finishGoogle(request, parse(googleFinishSchema, request.body));
     if (identity.role === 'admin') {
       const [account] = await adminQuery<{ id: string }>(
-        "select id from app_users where lower(email) = 'findnearpg@gmail.com' and role = 'admin' and email_verified_at is not null",
+        "select id from app_users where lower(email) = $1 and role = 'admin' and email_verified_at is not null",
+        [identity.email],
       );
       if (!account) throw unauthorized('The administrator account is not available.');
       return { stepUpRequired: true, email: identity.email, challenge: adminGoogleChallenge(identity.email) };
@@ -326,6 +325,7 @@ export async function authRoutes(app: FastifyInstance, options: { photos: PhotoS
         email,
       ]);
       if (!user || (request.portal && request.portal !== user.role) ||
+          (user.role === 'admin' && request.portal !== 'admin') ||
           (purpose === 'signup_verify' && (user.email_verified_at || user.role === 'admin'))) return null;
       try {
         return await issueOtp(client, email, purpose);
@@ -358,7 +358,7 @@ export async function authRoutes(app: FastifyInstance, options: { photos: PhotoS
 
   app.post('/auth/signin', limited, async (request, reply) => {
     const { email, password } = parse(signInSchema, request.body);
-    if (request.portal === 'admin' && (email.toLowerCase() !== 'findnearpg@gmail.com' ||
+    if (request.portal === 'admin' && (email.toLowerCase() !== config.adminGoogleEmail ||
         !verifyAdminGoogleChallenge((request.body as { googleChallenge?: unknown } | null)?.googleChallenge, email.toLowerCase()))) {
       throw unauthorized('Verify the authorized Google account before signing in.');
     }
@@ -375,7 +375,7 @@ export async function authRoutes(app: FastifyInstance, options: { photos: PhotoS
         throw unauthorized('Email or password is incorrect');
       }
       if (!(await verifyPassword(password, user.password_hash))) throw unauthorized('Email or password is incorrect');
-      if (request.portal && request.portal !== user.role) {
+      if ((request.portal || user.role === 'admin') && request.portal !== user.role) {
         if (request.nativeApp) throw forbidden('This account belongs to a different app. Check which app you opened.');
         if (request.portal === 'tenant' && user.role === 'owner') {
           throw new ApiError(403, 'This is an owner account. Sign in on the owner site.', 'owner_site');
@@ -399,7 +399,7 @@ export async function authRoutes(app: FastifyInstance, options: { photos: PhotoS
 
   app.post('/auth/recover', limited, async (request, reply) => {
     const { email, code, password } = parse(passwordRecoverySchema, request.body);
-    if (request.portal === 'admin' && (email.toLowerCase() !== 'findnearpg@gmail.com' ||
+    if (request.portal === 'admin' && (email.toLowerCase() !== config.adminGoogleEmail ||
         !verifyAdminGoogleChallenge((request.body as { googleChallenge?: unknown } | null)?.googleChallenge, email.toLowerCase()))) {
       throw unauthorized('Verify the authorized Google account before resetting this password.');
     }

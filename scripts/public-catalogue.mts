@@ -1,5 +1,5 @@
 import type { ListingDetail, ListingSummary } from "@findnearpg/shared";
-import { searchForm } from "../../../packages/shared/src/public-shell.mjs";
+import { searchForm } from "../packages/shared/src/public-shell.mjs";
 
 type Api = { fetch(request: Request): Promise<Response> };
 type Catalogue = { status: number; html: string; detail?: ListingSummary; initial?: string; publicResults?: boolean };
@@ -11,8 +11,7 @@ async function readPublic<T>(api: Api, request: Request, path: string) {
 	// Start with fresh headers. Credentials and browser-provided forwarding headers
 	// must never reach the catalogue lookup.
 	const headers = new Headers({ accept: "application/json" });
-	const ip = request.headers.get("cf-connecting-ip");
-	if (ip) headers.set("cf-connecting-ip", ip);
+
 	const controller = new AbortController();
 	const abort = () => controller.abort();
 	// Include cold database verification within the 30 s site proxy budget.
@@ -28,7 +27,8 @@ async function readPublic<T>(api: Api, request: Request, path: string) {
 			return { status: response.status, data: undefined };
 		}
 		// Retain the cancellation deadline until the stream is consumed.
-		return { status: response.status, data: await response.json<T>() };
+		const data: T = await response.json();
+		return { status: response.status, data };
 	} finally {
 		clearTimeout(timer);
 		request.signal.removeEventListener("abort", abort);
@@ -115,11 +115,11 @@ export async function catalogue(api: Api, request: Request, route: string): Prom
 		const result = res.data;
 		if (!result) throw new Error("Catalogue unavailable");
 		const items = detail ? [summary(result.listing)] : result.items.map(summary);
-		if (detail && items[0].id !== id) throw new Error("Listing mismatch");
+		if (detail && items[0]?.id !== id) throw new Error("Listing mismatch");
 		if (!detail && (!Number.isSafeInteger(result.total) || items.length !== Math.min(result.total, 10) ||
 			result.hasMore !== (result.total > items.length))) throw new Error("Invalid search");
 		const location = [query.get("area"), query.get("city")].filter(Boolean).join(", ") || "all cities";
-		const crumbs = '<a href="/">Home</a> / ' + (detail ? '<a href="/search">Search PGs</a> / ' + escape(items[0].title) : "Search PGs");
+		const crumbs = '<a href="/">Home</a> / ' + (detail ? '<a href="/search">Search PGs</a> / ' + escape(result.listing.title) : "Search PGs");
 		const heading = detail ? "" : `<h1>PGs in ${escape(location)}</h1><p>${result.total} results · Monthly rents exclude the deposit.</p>`;
 		const rooms = detail ? roomInformation(result.listing) : "";
 		const cards = items.map((item, i) => card(item, detail, i === 0, items.length === 1, rooms)).join("");

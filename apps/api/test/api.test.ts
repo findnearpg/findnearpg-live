@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID, scrypt as scryptCallback } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -8,30 +8,35 @@ import sharp from 'sharp';
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
-import { createNodePhotoServices } from '../src/node-photo-services.js';
+import { createNodePhotoServices } from '../src/node-image-processing.js';
 import { notifyDevice } from '../src/push.js';
 import * as mailer from '../src/mailer.js';
 import { ApiError } from '../src/errors.js';
 import { hashPassword, hashSecret } from '../src/auth.js';
+import { adminGoogleChallenge } from '../src/google-auth.js';
 import { adminQuery, appPool, closePool, verifyDatabaseBoundaries, withUser } from '../src/db.js';
 import { config } from '../src/config.js';
 import { cleanupRateLimitBuckets, PostgresRateLimitStore } from '../src/rate-limit-store.js';
 import { resetTestDatabase } from './reset-db.js';
 import { migrate } from '../scripts/migrations.js';
-import { reconcileUploads } from '../scripts/reconcile-uploads.js';
+import { TestPhotoStorage } from './support/photo-storage.js';
 
 let app: FastifyInstance;
+const photoStorage = new TestPhotoStorage();
 
 const EMAIL = {
   ownerA: 'owner.a@example.com',
   ownerB: 'owner.b@example.com',
   tenant: 'tenant.a@example.com',
-  admin: 'operator@example.com',
+  admin: config.adminGoogleEmail,
 };
 
 const PASSWORD = 'BrightRoom123!';
 const scrypt = promisify(scryptCallback);
 const tokens: Record<string, string> = {};
+const adminHeaders = {
+  host: 'admin.localhost:3000', origin: 'http://admin.localhost:3000', 'x-findnearpg-client': 'web',
+};
 
 function tokenFor(name: string): string {
   const token = tokens[name];
@@ -58,7 +63,9 @@ async function call(
   } = {},
 ) {
   const headers: Record<string, string> = { ...(options.headers ?? {}) };
-  if (options.token) headers.authorization = `Bearer ${options.token}`;
+  if (options.token && options.token === tokens.admin) {
+    Object.assign(headers, adminHeaders, { cookie: options.token });
+  } else if (options.token) headers.authorization = `Bearer ${options.token}`;
   if (options.body && !headers['content-type']) headers['content-type'] = 'application/json';
   const response = await app.inject({
     // Give portal fixtures a separate loopback client so they do not consume
@@ -194,18 +201,19 @@ beforeAll(async () => {
      values ($1, 'Ops Operator', 'admin', $2, now())`,
     [EMAIL.admin, await hashPassword(PASSWORD)],
   );
-  await mkdir(config.uploadDir, { recursive: true });
-  app = buildApp(createNodePhotoServices(config.uploadDir));
+  app = buildApp(createNodePhotoServices(photoStorage));
   app.route({ method: ['GET', 'POST'], url: '/api/test-unavailable', handler: async () => {
     throw Object.assign(new Error('private driver information'), { code: 'ECONNRESET' });
   } });
   await app.ready();
   const signin = await call('/api/auth/signin', {
     method: 'POST',
-    body: { email: EMAIL.admin, password: PASSWORD },
+    headers: adminHeaders,
+    body: { email: EMAIL.admin, password: PASSWORD, googleChallenge: adminGoogleChallenge(EMAIL.admin) },
   });
   expect(signin.status).toBe(200);
-  tokens.admin = (signin.body as { token: string }).token;
+  tokens.admin = String(signin.headers['set-cookie']).split(';')[0]!;
+  expect(tokens.admin).toMatch(/^fnpg_admin=/);
 });
 
 afterAll(async () => {
@@ -1120,49 +1128,6 @@ describe('uploads and account recovery', () => {
     expect(spoofed.status).toBe(400);
   });
 
-  it('quarantines only old unreferenced uploads after a matching dry run', async () => {
-    const root = await mkdtemp(path.join(tmpdir(), 'fnpg-orphans-'));
-    const [photo] = await adminQuery<{ storage_path: string }>(
-      'select storage_path from property_photos where property_id = $1 limit 1', [state.listingId],
-    );
-    const folder = path.join(root, state.listingId!);
-    const pending = state.listingId + '/' + randomUUID() + '.png';
-    const jobId = randomUUID();
-    const orphan = state.listingId + '/' + randomUUID() + '.jpg';
-    const fresh = state.listingId + '/' + randomUUID() + '.jpg';
-    const document = state.listingId + '/' + randomUUID() + '.png';
-    const docId = randomUUID();
-    const old = new Date(Date.now() - 48 * 3600_000);
-    try {
-      await mkdir(folder);
-      await adminQuery('insert into account_deletion_jobs(id, file_paths) values ($1, $2)', [jobId, [pending]]);
-      await adminQuery(
-        `insert into owner_documents(id, owner_id, doc_type, reference, storage_path)
-         select $1, owner_id, 'property_proof', 'fixture', $2 from properties where id = $3`,
-        [docId, document, state.listingId],
-      );
-      const preserved = [pending, photo!.storage_path, document, state.listingId + '/notes.txt'];
-      for (const ref of [...preserved, orphan, fresh]) {
-        const file = path.join(root, ref);
-        await writeFile(file, 'fixture');
-        if (ref !== fresh) await utimes(file, old, old);
-      }
-      const preview = await reconcileUploads(root);
-      expect(preview.count).toBe(1);
-      await expect(reconcileUploads(root, '0'.repeat(64))).rejects.toThrow('Plan changed');
-      expect(await readFile(path.join(root, orphan), 'utf8')).toBe('fixture');
-      const result = await reconcileUploads(root, preview.plan);
-      await expect(readFile(path.join(root, orphan))).rejects.toMatchObject({ code: 'ENOENT' });
-      expect(await readFile(path.join(root, result.quarantine!, orphan), 'utf8')).toBe('fixture');
-      for (const ref of [...preserved, fresh]) expect(await readFile(path.join(root, ref), 'utf8')).toBe('fixture');
-      expect((await reconcileUploads(root)).count).toBe(0);
-    } finally {
-      await adminQuery('delete from owner_documents where id = $1', [docId]);
-      await adminQuery('delete from account_deletion_jobs where id = $1', [jobId]);
-      await rm(root, { recursive: true, force: true });
-    }
-  });
-
   it('serves an owner their full listing and reorders photos safely', async () => {
     const jpeg = await readFile(new URL('../db/seed-assets/single-room.jpg', import.meta.url));
     for (const boundary of ['----order1', '----order2']) {
@@ -1603,7 +1568,7 @@ describe('release regressions', () => {
       method: 'POST',
       url: '/api/auth/signin',
       headers,
-      payload: { email: EMAIL.admin, password: PASSWORD },
+      payload: { email: EMAIL.admin, password: PASSWORD, googleChallenge: adminGoogleChallenge(EMAIL.admin) },
     });
     expect(signed.json().token).toBe('cookie');
     const raw = String(signed.headers['set-cookie']);
@@ -1756,10 +1721,8 @@ describe('account deletion and operational queues', () => {
     const documentId = randomUUID();
     const relativePhoto = `${owner!.id}/${photoId}.jpg`;
     const relativeDocument = `${owner!.id}/${documentId}.png`;
-    const ownerDirectory = `${config.uploadDir}/${owner!.id}`;
-    await mkdir(ownerDirectory, { recursive: true });
-    await writeFile(`${ownerDirectory}/${photoId}.jpg`, Buffer.from('synthetic account deletion photo'));
-    await writeFile(`${ownerDirectory}/${documentId}.png`, Buffer.from('synthetic account deletion document'));
+    await photoStorage.put(relativePhoto, Buffer.from('synthetic account deletion photo'));
+    await photoStorage.put(relativeDocument, Buffer.from('synthetic account deletion document'));
     await adminQuery(
       `insert into properties(id, owner_id, title, description, address, city, area, gender_policy, status, published_at)
        values ($1, $2, 'Deletion rehearsal PG', 'Synthetic test fixture', '5 Fixture Road', 'Bengaluru', 'Koramangala', 'coed', 'approved', now())`,
@@ -1839,8 +1802,8 @@ describe('account deletion and operational queues', () => {
     expect(ownerDeletion.status).toBe(200);
     const ownerJob = ownerDeletion.body as { requestId: string; status: string };
     expect(ownerJob.status).toBe('completed');
-    await expect(readFile(`${ownerDirectory}/${photoId}.jpg`)).rejects.toMatchObject({ code: 'ENOENT' });
-    await expect(readFile(`${ownerDirectory}/${documentId}.png`)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await photoStorage.get(relativePhoto)).toBeNull();
+    expect(await photoStorage.get(relativeDocument)).toBeNull();
     expect((await call('/api/auth/me', { token: ownerToken })).status).toBe(401);
     const [ownerBooking] = await adminQuery<{ tenant_id: string | null; room_type_id: string | null; status: string; owner_note: string | null }>(
       'select tenant_id,room_type_id,status,owner_note from booking_requests where id = $1', [historyBookingId],

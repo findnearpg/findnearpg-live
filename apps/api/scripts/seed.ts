@@ -1,21 +1,20 @@
 import { cellToLatLng, latLngToCell } from 'h3-js';
-import { copyFile, mkdir } from 'node:fs/promises';
-import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { localPhotoStorage } from '../src/local-photo-storage.js';
 import { hashPassword } from '../src/auth.js';
 import { config } from '../src/config.js';
 import { pool } from '../src/db.js';
 
-if (
-  config.appEnv !== 'local' ||
-  !['127.0.0.1', 'localhost', '[::1]'].includes(new URL(process.env.DATABASE_URL!).hostname)
-) {
+if (!config.localDiagnostics) {
   throw new Error('Only seed demo accounts on an isolated loopback database');
 }
 const mapDemo = process.env.SEED_MAP_DEMO === '1';
 if (mapDemo && new URL(process.env.DATABASE_URL!).pathname !== '/findnearpg_map_qa') {
   throw new Error('Map fixtures require the disposable findnearpg_map_qa database');
 }
+const storage = process.env.LOCAL_UPLOAD_DIR ? await localPhotoStorage(process.env.LOCAL_UPLOAD_DIR) : null;
+const photoFiles = { double: 'single-room.jpg', studio: 'studio.jpg', terrace: 'terrace.jpg', mid: 'bedroom-two.jpg' };
 const client = await pool.connect();
 async function query<T extends import('pg').QueryResultRow = import('pg').QueryResultRow>(
   sql: string,
@@ -50,14 +49,7 @@ const ids = {
   review: 'ccccccc1-0000-4000-8000-000000000001',
 };
 
-const PHOTO_FILES = {
-  double: 'single-room.jpg',
-  studio: 'studio.jpg',
-  terrace: 'terrace.jpg',
-  mid: 'bedroom-two.jpg',
-} as const;
-
-const assetsDir = path.resolve(import.meta.dirname, '../db/seed-assets');
+type PhotoKey = 'double' | 'studio' | 'terrace' | 'mid';
 
 type RoomSeed = {
   key: string;
@@ -81,7 +73,7 @@ type PropertySeed = {
   amenities: string[];
   status: 'approved' | 'pending' | 'rejected';
   moderationNote?: string;
-  photos: (keyof typeof PHOTO_FILES)[];
+  photos: PhotoKey[];
   rooms: RoomSeed[];
 };
 
@@ -447,7 +439,6 @@ async function seed() {
     [ids.ownerPriya, ids.ownerArjun],
   );
 
-  await mkdir(config.uploadDir, { recursive: true });
   const roomIds = new Map<string, string>();
 
   for (const property of properties) {
@@ -504,9 +495,10 @@ async function seed() {
     let order = 0;
     for (const photoKey of property.photos) {
       const fileName = `${property.id}/${randomUUID()}.jpg`;
-      const target = path.join(config.uploadDir, fileName);
-      await mkdir(path.dirname(target), { recursive: true });
-      await copyFile(path.join(assetsDir, PHOTO_FILES[photoKey]), target);
+      if (storage) {
+        const asset = new URL('../db/seed-assets/' + photoFiles[photoKey], import.meta.url);
+        await storage.put(fileName, await readFile(asset));
+      }
       await query(
         `insert into property_photos (property_id, storage_path, alt_text, is_cover, sort_order)
          values ($1, $2, $3, $4, $5)`,

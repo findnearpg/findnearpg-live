@@ -8,6 +8,7 @@ import { colors, radii, shadow, space } from '../../src/theme';
 import { AppText, BrandMark, Button, Field, Notice, Screen } from '../../src/ui';
 import { PortalAppLinks } from '../../src/StoreLinks';
 import { GoogleSignIn } from '../../src/GoogleSignIn';
+import { prepareAdminRecovery } from '../../src/admin-recovery';
 
 export default function SignInScreen() {
   const router = useRouter();
@@ -58,7 +59,7 @@ export default function SignInScreen() {
     }
     setBusy(true);
     try {
-      const user = await signIn(admin ? 'findnearpg@gmail.com' : email.trim(), password, googleChallenge ?? undefined);
+      const user = await signIn(email.trim(), password, googleChallenge ?? undefined);
       const destination =
         next ?? (user.role === 'owner' ? '/owner' : user.role === 'admin' ? '/admin' : '/account');
       router.replace(destination as never);
@@ -71,7 +72,12 @@ export default function SignInScreen() {
   };
 
   const signUpPath = next ? `/auth/sign-up?next=${encodeURIComponent(next)}` : '/auth/sign-up';
-  const recoverPath = `/auth/recover?email=${encodeURIComponent(admin ? 'findnearpg@gmail.com' : email.trim())}${next ? '&next=' + encodeURIComponent(next) : ''}${googleChallenge ? '&googleChallenge=' + encodeURIComponent(googleChallenge) : ''}`;
+  const openRecovery = () => {
+    if (admin && googleChallenge) prepareAdminRecovery(email, googleChallenge);
+    const recoverPath = admin ? '/auth/recover' :
+      `/auth/recover?email=${encodeURIComponent(email.trim())}${next ? '&next=' + encodeURIComponent(next) : ''}`;
+    router.push(recoverPath as never);
+  };
 
   return (
     <Screen title={workspace ? undefined : 'Sign in'} back={audience === 'tenant'} testID="sign-in-screen">
@@ -99,10 +105,8 @@ export default function SignInScreen() {
             Your session ended after a long break. Sign in to carry on with what you were doing.
           </Notice>
         ) : null}
-        {admin && <GoogleSignIn next={next} disabled={busy} busy={googleBusy} setBusy={setGoogleBusy}
-          onAdminChallenge={acceptGoogleAdmin} />}
-        {!admin && <GoogleSignIn next={next} disabled={busy} busy={googleBusy} setBusy={setGoogleBusy} />}
-        {admin && !googleChallenge ? <Notice tone="info">Sign in with Google to continue.</Notice> : null}
+        <GoogleSignIn next={next} disabled={busy} busy={googleBusy} setBusy={setGoogleBusy}
+          onAdminChallenge={admin ? acceptGoogleAdmin : undefined} />
         {admin && googleChallenge ? <Notice tone="success" title="Google account verified">{email}</Notice> : null}
         {!admin && <Field
           label="Email"
@@ -130,9 +134,9 @@ export default function SignInScreen() {
         />}
         {error && !focusedField ? <Notice tone="danger">{error}</Notice> : null}
         {ownerLink && portal === 'tenant' && <Button label="Open owner portal" variant="secondary" onPress={openOwnerSite} />}
-        {(!admin || googleChallenge) && <Button label={busy ? 'Verifying…' : 'Verify password and sign in'} onPress={submit} loading={busy} disabled={googleBusy} />}
+        {(!admin || googleChallenge) && <Button label={busy ? 'Verifying…' : admin ? 'Verify password and sign in' : 'Sign in'} onPress={submit} loading={busy} disabled={googleBusy} />}
         <View style={{ alignItems: 'center', marginTop: -space.xs }}>
-          {(!admin || googleChallenge) && <Button label="Forgot password? Get a code by email" variant="ghost" size="small" onPress={() => router.push(recoverPath as never)} />}
+          {(!admin || googleChallenge) && <Button label="Forgot password? Get a code by email" variant="ghost" size="small" onPress={openRecovery} />}
         </View>
         {!admin && (
           <View style={{ borderTopWidth: 1, borderTopColor: colors.border, paddingTop: space.sm,

@@ -118,7 +118,7 @@ export async function resolveSession(token: string | null, portal: UserRole | nu
     [hashSecret(token)],
   );
   const row = rows[0];
-  if (!row || (portal && row.role !== portal)) return null;
+  if (!row || ((portal || row.role === 'admin') && row.role !== portal)) return null;
   if (Date.now() - row.last_seen_at.getTime() > 300_000)
     await adminQuery('update auth_sessions set last_seen_at = now() where token_hash = $1', [
       hashSecret(token),
@@ -164,7 +164,7 @@ export async function requireAdmin(request: FastifyRequest): Promise<AuthUser> {
 
 export async function requireOwner(request: FastifyRequest): Promise<AuthUser> {
   const user = await requireUser(request);
-  if (user.role !== 'owner' && (request.portal || user.role !== 'admin')) {
+  if (user.role !== 'owner') {
     throw forbidden('Owner accounts only');
   }
   return user;

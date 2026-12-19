@@ -46,8 +46,6 @@ async function health() {
 
 export function buildApp(services: ApiServices): FastifyInstance {
   const app = Fastify({
-    // Workers compile routes at module startup, where timers cannot run.
-    ...(process.env.FINDNEARPG_WORKER === '1' ? { pluginTimeout: 0 } : {}),
     logger: config.isProduction || process.env.API_DEBUG === '1' ? { level: 'error' } : false,
     genReqId: () => randomUUID(),
     bodyLimit: 128 * 1024,
@@ -75,7 +73,7 @@ export function buildApp(services: ApiServices): FastifyInstance {
   });
   app.register(multipart, { limits: { fileSize: 5 * 1024 * 1024, files: 1 } });
   app.register(rateLimit, {
-    max: config.appEnv === 'local' ? 2000 : 180,
+    max: config.localDiagnostics ? 2000 : 180,
     timeWindow: '1 minute',
     store: PostgresRateLimitStore,
   });
@@ -174,6 +172,12 @@ export function buildApp(services: ApiServices): FastifyInstance {
       }
       width = parsedWidth;
       format = requestedFormat;
+    }
+    if (!services.photos.configured) {
+      return reply.status(503).header('cache-control', 'no-store').send({
+        error: 'Image storage is not configured yet.',
+        code: 'service_unavailable',
+      });
     }
     const user = await resolveSession(bearerToken(request), request.portal);
     const visible = await withUser({ userId: user?.id ?? null, role: user?.role ?? 'anon' }, (client) =>

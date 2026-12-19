@@ -85,7 +85,8 @@ export function GoogleSignIn({ next, disabled, busy, setBusy, onAdminChallenge }
       const session = await endpoints.googleFinish({ state: pending.state, verifier: pending.verifier, code }, signal);
       if (signal.aborted) return;
       if ('stepUpRequired' in session && audience === 'admin' && session.stepUpRequired &&
-          session.email === 'findnearpg@gmail.com' && typeof session.challenge === 'string' && session.challenge.length > 20) {
+          typeof session.email === 'string' && session.email.includes('@') &&
+          typeof session.challenge === 'string' && session.challenge.length > 20) {
         onAdminChallenge?.(session.email, session.challenge);
         return;
       }
@@ -111,7 +112,11 @@ export function GoogleSignIn({ next, disabled, busy, setBusy, onAdminChallenge }
     if (query.has('state') && (query.has('code') || query.has('error'))) void run(query);
   }, [ready, run]);
 
-  if (!busy && !error && status.data?.enabled !== true) return null;
+  if (!busy && !error && status.data?.enabled !== true) {
+    return audience === 'admin' && !status.loading
+      ? <Notice tone="warning">Administrator sign-in is unavailable. Ask the operator to check Google sign-in settings.</Notice>
+      : null;
+  }
   return (
     <View style={{ gap: space.sm }}>
       {status.data?.enabled === true || busy ? (

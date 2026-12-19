@@ -1,5 +1,9 @@
 # FindNearPG release and rollback gates
 
+## Current hosting reset · 17 December 2026
+
+The previous hosting, Hyperdrive and upload-storage bindings have been removed from this checkout. The connected Cloudflare account currently lists no Workers, Pages projects, Hyperdrive configurations, D1 databases, KV namespaces or R2 buckets. No replacement host, PostgreSQL endpoint or image store is configured here. The PostgreSQL data layer and migrations remain; photo operations return service unavailable until a separate image provider is configured. Sections below that describe hosted staging, file snapshots or upload reconciliation are historical release guidance and cannot be run against this checkout as-is. No remote host or database was changed by this repository cleanup.
+
 ## Phase 5 release hold · 12 December 2026
 
 **NOT READY FOR PRODUCTION.** Neither [security record A](operations/phase5-security-administrator.md) nor [staging record B](operations/phase5-infrastructure-owner.md) has a supplied signature or approval reference. No target, permitted action, time window or load limit has been accepted. The [owner handoff](PHASE5_OWNER_HANDOFF.md) is the next local action for candidate `6f10a8e24b32`.
@@ -97,7 +101,7 @@ These are responsible roles. Named assignees and independent reviewers have not 
 All provider steps remain pending. The security lead and provider administrator should use the restricted incident record for [F-01](AUDIT.md#f-01--historical-database-credential-remains-in-an-unreachable-git-object).
 
 - [ ] Confirm the affected project and login from owner records. Inventory direct and pooled connections, workers, migration jobs, backup agents and CI consumers. Preserve the exposure timeline and relevant logs. Do not extract the value from Git for a login test.
-- [ ] Obtain change authority and assign a rotation operator and reviewer. Use the [provider's database password procedure](https://supabase.com/kb/troubleshooting/how-do-i-reset-my-supabase-database-password-oTs5sB) for the affected identity. Generate the replacement in the secret manager. Record the new version reference, provider event and UTC timestamp only.
+- [ ] Obtain change authority and assign a rotation operator and reviewer. Use the selected PostgreSQL provider's credential procedure for the affected identity. Generate the replacement in the secret manager. Record the new version reference, provider event and UTC timestamp only.
 - [ ] Update affected consumers in the approved environment, drain old pools, investigate existing sessions and establish fresh connections under the intended privileges. If recovery is needed, use a new protected version and the previous application configuration. Never restore the exposed password.
 - [ ] Obtain a redacted provider record or an authorized operator's controlled check showing the old version no longer works on relevant connection paths. Independently verify the replacement connects with the expected login, TLS and grants. Keep connection strings, screenshots containing secrets and raw request bodies out of this package.
 - [ ] Review available authentication and access logs from the earliest possible exposure through rotation. Document gaps in retention, unusual sources, unexpected reads or privilege changes and incident escalation. Account for forks, clones, mirrors, caches, backups and build logs.
@@ -107,44 +111,46 @@ All provider steps remain pending. The security lead and provider administrator 
 
 Do this only on an authorized, isolated staging clone. The local rehearsal passed with synthetic data; the live schema and migration history remain unknown.
 
-1. Match the approved staging project, cluster, database, schema, snapshot and upload set with the owner record. Isolate the environment from real mail, production storage and live traffic. Sanitize personal data and remove usable sessions, OTPs, credentials and sensitive files before granting rehearsal access. Preserve identifier mappings, relationships and representative distributions. Pause writers and background jobs for consistent comparisons.
-2. Record database and tool versions, extensions, roles, grants, object ownership, schema history and file roots. Keep the encrypted database backup, role definitions without passwords, matched file snapshot, deletion ledger and integrity manifest together. [Supabase database backups](https://supabase.com/docs/guides/platform/backups) exclude storage bytes and custom role passwords. FindNearPG also uses a separate filesystem. Provision new staging-only logins.
-3. Inspect the trusted backup with `pg_restore --list`. Verify digests against the approved manifest before restoration. For an app-only custom archive, provision an empty disposable database and required roles, then use [pg_restore](https://www.postgresql.org/docs/15/app-pgrestore.html) with `--exit-on-error --single-transaction` and the approved target. Use protected connection settings. Preserve ownership and ACL semantics or explicitly map and retest them. Use [Supabase's restore workflow](https://supabase.com/docs/guides/platform/migrating-within-supabase/backup-restore) for managed project backups. Restore files separately and compare hashes. Never use an in-place clean or reset.
+1. Match the approved staging cluster, database, schema and snapshot with the owner record. Isolate the environment from real mail, production services and live traffic. Sanitize personal data and remove usable sessions, OTPs, credentials and sensitive files before granting rehearsal access. Preserve identifier mappings, relationships and representative distributions. Pause writers and background jobs for consistent comparisons.
+2. Record database and tool versions, extensions, roles, grants, object ownership and schema history. Keep the encrypted database backup, role definitions without passwords, deletion ledger and integrity manifest together. Image bytes are handled by a separate provider and are not included in the database backup. Provision new staging-only logins.
+3. Inspect the trusted backup with `pg_restore --list`. Verify digests against the approved manifest before restoration. For an app-only custom archive, provision an empty disposable database and required roles, then use [pg_restore](https://www.postgresql.org/docs/15/app-pgrestore.html) with `--exit-on-error --single-transaction` and the approved target. Use protected connection settings. Preserve ownership and ACL semantics or explicitly map and retest them. Never use an in-place clean or reset.
 4. On the restored staging copy, use the package's `operations/inventory.sql` with `psql -X -w -v expected_db=APPROVED_DB_NAME -v app_schema=public -f operations/inventory.sql`, substituting reviewed inputs and a protected staging connection. This runs read-only counts. It guards the database name, which alone cannot distinguish projects. Independently verify the project and TLS peer. Check the migration file list against the deployed record. Inspect unrelated tables, cross-schema dependencies, definer functions, policies and sequences. Stop on unexplained differences or missing access.
-5. Decide whether the app should keep its schema. Only for an approved schema move, place the restored source and empty destination **inside the same isolated staging database**. The copy tool enumerates every source base table except migration history. Do not use it on a mixed-use schema. Configure `APP_ENV=staging`, the maintenance and restricted logins, distinct `SOURCE_UPLOAD_DIR` and `TARGET_UPLOAD_DIR`, `DATABASE_SCHEMA=findnearpg` and `DATABASE_SCHEMA_COPY_CONFIRM=public->findnearpg`. Review the following commands separately.
+5. Decide whether the app should keep its schema. Only for an approved schema move, place the restored source and empty destination **inside the same isolated staging database**. The copy tool enumerates every source base table except migration history. Do not use it on a mixed-use schema. Configure `APP_ENV=staging`, the maintenance and restricted logins, `DATABASE_SCHEMA=findnearpg` and `DATABASE_SCHEMA_COPY_CONFIRM=public->findnearpg`. Review the following commands separately.
 
    ```sh
    npm run db:schema:copy -- --from=public --to=findnearpg
    npm run db:schema:copy -- --from=public --to=findnearpg --apply
    ```
 
-   The first invocation only counts source tables. Validate target emptiness, schema compatibility and file availability independently. Run the second command only after backup review and explicit staging authorization. The apply path checks table and column compatibility, destination contents, upload paths and hashes. Migrations and file operations can survive a later row-copy rollback.
-6. Repeat the inventory with `app_schema=findnearpg`. Reconcile source and destination counts, row content, primary identifiers, foreign keys, sequences and every referenced upload hash. Explain added migration tables. Compare deletion jobs and the separate deletion ledger before serving restored files. Exercise tenant, owner and administrator workflows, including denied cases. Record recovery time and recovered timestamp against the approved objectives.
-7. Rehearse a switch back to the preserved source and its matching upload set within staging. For a failed copy, retain evidence and use a fresh target for retry. Never run test reset or seed commands against a shared database.
+   The first invocation only counts source tables. Validate target emptiness and schema compatibility independently. Run the second command only after backup review and explicit staging authorization. The apply path checks table and column compatibility and destination contents. Migrations can survive a later row-copy rollback.
+6. Repeat the inventory with `app_schema=findnearpg`. Reconcile source and destination counts, row content, primary identifiers, foreign keys and sequences. Explain added migration tables. Exercise tenant, owner and administrator workflows, including denied cases. Record recovery time and recovered timestamp against the approved objectives.
+7. Rehearse a switch back to the preserved source database within staging. For a failed copy, retain evidence and use a fresh target for retry. Never run test reset or seed commands against a shared database.
 
-**Rollback:** before cutover, restore the encrypted backup into another empty target and rehearse recovery. If the destination has not accepted writes, point the previous application version back to the preserved source schema/storage after confirming health. If writes occurred, reconcile them first; do not overwrite newer rows with a stale restore. No source schema or production data was modified in this audit.
+**Rollback:** before cutover, restore the encrypted backup into another empty target and rehearse recovery. If the destination has not accepted writes, point the previous application version back to the preserved source schema after confirming health. If writes occurred, reconcile them first; do not overwrite newer rows with a stale restore. Configure and verify the separate image provider independently before enabling photo operations. No source schema or production data was modified in this audit.
 
 ## 3. Provision database roles and verify RLS
 
 - Apply the reviewed migrations to staging using the separate migration/admin login.
-- Provision a dedicated runtime login as a member of `findnearpg_runtime`, use it only in `APP_DATABASE_URL`/`APP_DATABASE_PASSWORD`, and keep it distinct from `DATABASE_URL`/`SUPABASE_DB_PASSWORD`.
+- Provision a dedicated runtime login as a member of `findnearpg_runtime`, use it only in `APP_DATABASE_URL`, and keep it distinct from the migration `DATABASE_URL`.
 - Set the explicit staging `DATABASE_SCHEMA`. Verify that runtime is not superuser, owner, `BYPASSRLS`, `CREATEROLE`, or `CREATEDB`; it must not create objects in the app schema.
 - Execute both permitted and denied role tests: public listing search, tenant and owner row boundaries, admin-only operations, direct email-column reads, guarded email function, rate-limit store functions, deletion functions, and file paths.
-- Confirm Supabase TLS certificate validation and connection identity against the staging endpoint. A local role test or bundled CA file is not hosted evidence.
+- Confirm PostgreSQL TLS certificate validation and connection identity against the staging endpoint. A local role test is not hosted evidence.
 
 **Gate evidence:** schema/migration inventory, redacted login identities, role membership and grants, denied-query results, TLS handshake/certificate details, and API health from staging.
 
-## 4. Configure isolated staging services
+## 4. Configure isolated staging services after a host is selected
+
+No host is currently configured. Do not run the staging steps below until a replacement host, database and image provider have been selected and supplied by the owner.
 
 Use a dedicated project/database, API origin, upload target, sender, and synthetic accounts. Do not use production data or credentials.
 
 Set `APP_ENV` explicitly in the service environment. When set to `staging` or `production`, both the API and the web server skip development dotenv files. Supply all required settings through the service environment or its secret manager. For staging, verify the following settings against `apps/api/src/config.ts`.
 
 - `APP_ENV=staging` and a unique random `AUTH_SECRET` of at least 32 characters.
-- `DATABASE_URL`, `SUPABASE_DB_PASSWORD`, `APP_DATABASE_URL`, `APP_DATABASE_PASSWORD`, and explicit `DATABASE_SCHEMA` using the separated logins above.
+- `DATABASE_URL`, `APP_DATABASE_URL`, and explicit `DATABASE_SCHEMA` using the separated logins above.
 - Exact HTTPS `PUBLIC_API_URL`, HTTPS `CORS_ORIGINS`, and `TRUST_PROXY` entries for the actual ingress only. The ingress must overwrite forwarded headers and block direct bypass.
 - Gmail `EMAIL_USER` and `EMAIL_PASSWORD` (Google App Password), or a TLS-authenticated `SMTP_URL` and verified `MAIL_FROM`. Test success, certificate failure, provider rejection, timeout, rate limit, and retry behavior.
-- Absolute `UPLOAD_DIR` and `UPLOAD_STORAGE_DURABLE=true` only after the persistent shared mount/object store is provisioned and restore-tested.
+- Image-provider credentials only in the server secret manager, after its access controls, retention, deletion behavior and restoration have been reviewed. Do not use a filesystem upload directory.
 
 Never place server secrets in `EXPO_PUBLIC_*` or a mobile bundle. For mobile builds, expose only the public HTTPS API origin and a non-secret app environment value.
 
@@ -153,11 +159,11 @@ Never place server secrets in `EXPO_PUBLIC_*` or a mobile bundle. For mobile bui
 Using newly created synthetic accounts, verify:
 
 1. Signup, OTP verification, sign-in/out, recovery, session revocation, rate limits, and role changes denied to non-admins.
-2. Owner verification, evidence upload, listing creation/edit/moderation, status transitions, and deletion behavior.
+2. Owner verification, listing creation/edit/moderation, status transitions, and deletion behavior. Image uploads remain unavailable until a separate provider is configured.
 3. Tenant search/filter, shortlist, visit request, duplicate and concurrent booking behavior, completion, review, and retained history.
 4. Admin moderation, status filtering, queue pagination beyond 100 rows, support open/close, and guarded email visibility.
-5. Account deletion reauthentication/confirmation, session revocation, file cleanup/retry, retained receipt anonymization, and completion status.
-6. Same-origin web routing, cookie flags, HTTPS, CORS, ingress headers, error behavior, upload access, backup/restore, multi-instance rate limits, and SMTP delivery.
+5. Account deletion reauthentication/confirmation, session revocation, retained receipt anonymization, and completion status. Photo cleanup cannot complete until a provider is configured.
+6. Same-origin web routing, cookie flags, HTTPS, CORS, ingress headers, database behavior, backup/restore, multi-instance rate limits, and SMTP delivery. Photo routes should remain unavailable until storage is configured.
 7. Redacted request-ID logs, metrics/alerts for API/database/storage/SMTP/backups, incident escalation, and a named support queue owner/response target.
 
 Local browser tests and the in-app inbox do not prove live email delivery, native accessibility, durable storage, on-call response, or hosted recovery. Push delivery and automatic support email are not implemented; do not advertise them.
@@ -168,23 +174,19 @@ Local browser tests and the in-app inbox do not prove live email delivery, nativ
 
 | Phase | Action and evidence |
 | --- | --- |
-| Baseline | Confirm environment identity, code and lock hashes, replica count, pool limits, data volume, storage path and an idle metrics sample. Validate alarms through a staging-only route to an authorized test destination. |
+| Baseline | Confirm environment identity, code and lock hashes, replica count, pool limits, data volume and an idle metrics sample. Validate alarms through a staging-only route to an authorized test destination. |
 | Ramp and hold | Start with a functional smoke check. Increase traffic only to the approved ceiling. Hold the approved duration and journey mix. Track successes, expected throttles, unexpected 4xx and 5xx, p50/p95/p99 by route, queueing, CPU, memory, lock waits, connection saturation and storage latency. |
-| Recovery | Inject only authorized failures, one at a time, on isolated targets. Exercise API restart, database interruption, volume failover and SMTP rejection. Verify alert delivery and clearance, session isolation, rate limits, upload hashes and absence of duplicate bookings or missing acknowledged writes. |
+| Recovery | Inject only authorized failures, one at a time, on isolated targets. Exercise API restart, database interruption and SMTP rejection. Verify alert delivery and clearance, session isolation, rate limits and absence of duplicate bookings or missing acknowledged writes. Add image-store failure and recovery checks after configuring that provider. |
 | Stop and compare | Stop immediately on an unexpected destination, data exposure, loss of monitoring, an integrity mismatch or an agreed abort threshold. Restore service, reconcile records, measure recovery time and lost writes, and record an independent pass or fail against each approved budget. |
 
 1. **Authentication** — Record peak concurrent users, sign-in arrival rate, legacy share, CPU and memory limits, pool sizes and the agreed latency and error budgets. Measure successful and failed logins plus first and repeat legacy sign-ins. Capture p50, p95, p99, throughput, saturation and failures over a sustained run. Verify upgrades only follow successful authentication. The local samples at 1, 4 and 10 are exploratory.
 2. **Rate limits** — Use two replicas sharing a staging secret and store. Verify the 12-per-minute auth budget across signup, OTP, sign-in and recovery, independent routes, trusted client identity, expiry and rolling restart. Record latency, lock waits, deadlocks, pool use, cleanup backlog and recovery time. Simulate store unavailability only in an isolated test fixture. Confirm requests fail closed, responses stay generic and previously exhausted limits survive recovery.
-3. **Uploads** — Write on host A, read on B with authorized and unauthorized accounts, restart or replace A, and compare file hashes. Restore a coordinated encrypted database and file snapshot to an independent host. Reconcile pending and completed deletions before serving restored content. Test volume loss and failback. Record actual data loss and recovery time against agreed objectives.
+3. **Images** — Blocked until a separate image provider is selected. Then write on host A, read on B with authorized and unauthorized accounts, restart or replace A, compare file hashes, restore a coordinated database and image snapshot, and reconcile deletions before serving restored content.
 4. **Database** — Record table sizes, skew and expected read/write mix from authorized staging. Compare identical snapshots before and after migration 008. Use `EXPLAIN (ANALYZE, BUFFERS)` for the six lookups in [DELIVERY.md](DELIVERY.md) plus actual listing, booking, admin and deletion queries. Measure migration blocking, WAL, index growth, p95 and throughput. Use disposable copies for write trials. Verify cursor traversal under concurrent updates.
 
-### Offline upload reconciliation
+### Photo storage reset
 
-Use only an isolated local or authorized staging copy with writers and deletion workers paused. Verify the database, schema and upload root belong together. Back up both and check that no other installation shares this root. Use the maintenance login with complete visibility. From the repository root, preview with `npm --workspace @findnearpg/api exec -- tsx scripts/reconcile-uploads.ts`.
-
-The preview returns a count and plan digest. Review the storage inventory against `property_photos`, `owner_documents` and pending `account_deletion_jobs` before applying. The command only considers ordinary UUID-named images in UUID directories older than 24 hours. The delay protects recent writes and does not define retention. To quarantine the same set, append `--quarantine=<reviewed-plan-digest>` to the preview command. Production mode is disabled.
-
-Check the returned `.quarantine-*` folder, verify file hashes and rerun the preview. A stopped run can leave a partial quarantine because filesystem moves do not roll back with SQL. For recovery, inspect all such folders and restore reviewed files to their original relative paths without overwriting existing files. Keep restricted access and apply the approved retention policy to snapshots and quarantine. No periodic sweep or permanent purge is configured.
+The previous upload storage and reconciliation command have been removed. Database photo metadata remains part of the data layer, but bytes are not written or served until a separate provider is configured. Before enabling it, define access controls, retention, backup and restore, orphan cleanup, account-deletion behavior and cross-host verification. Test those workflows against an isolated provider and synthetic data.
 
 ## 6. Build and verify signed mobile candidates
 

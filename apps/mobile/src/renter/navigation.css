@@ -48,6 +48,17 @@
   background: var(--accent); color: white; border-radius: 14px; padding: 0 16px;
 }
 .renter-header .renter-account:hover { background: var(--accentPressed) }
+.renter-header .renter-account-avatar {
+  width: 44px; min-width: 44px; height: 44px; min-height: 44px; padding: 0;
+  justify-content: center; border-radius: 50%;
+  background: var(--accentSoft); color: var(--accentPressed);
+  outline: 1px solid var(--border);
+}
+.renter-header .renter-account-avatar:hover { background: var(--surfaceAlt) }
+.renter-header .renter-account-avatar > span {
+  display: grid; place-items: center; width: 100%; height: 100%; border-radius: 50%;
+  font: 14px/1 Inter_600SemiBold, system-ui, sans-serif;
+}
 .renter-header nav [aria-current="page"] { background: transparent; color: var(--accent) }
 .renter-header .renter-owner { color: var(--accentPressed) }
 .renter-header .renter-menu, .renter-header .renter-nav-mobile { display: none }
@@ -61,10 +72,12 @@
 }
 @media (max-width: 380px) {
   .renter-header-actions { gap: 4px }
-  .renter-header .renter-account { width: 44px; justify-content: center; padding: 0 }
-  .renter-header .renter-account span { display: none }
+  .renter-header .renter-account:not(.renter-account-avatar) { width: 44px; justify-content: center; padding: 0 }
+  .renter-header .renter-account:not(.renter-account-avatar) span { display: none }
 }
 @media (width < 900px) {
+  .renter-header-inner { flex-wrap: wrap }
+  .renter-header-actions { margin-left: auto }
   .renter-header .renter-menu, .renter-header .renter-nav-mobile { display: inline-flex }
   .renter-header-actions .renter-owner { display: none }
   .renter-header nav {

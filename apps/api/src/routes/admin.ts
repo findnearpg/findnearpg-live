@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { QueryResultRow } from 'pg';
 import { z } from 'zod';
-import { moderationDecisionSchema } from '@findnearpg/shared';
+import { moderationDecisionSchema, PROPERTY_STATUSES } from '@findnearpg/shared';
 import { requireAdmin } from '../auth.js';
 import { withUser } from '../db.js';
 import { badRequest, notFound } from '../errors.js';
@@ -201,11 +201,17 @@ export async function adminRoutes(app: FastifyInstance) {
 
   app.get('/admin/listings', async (request) => {
     const admin = await requireAdmin(request);
-    const { status, cursor: rawCursor } = request.query as { status?: string; cursor?: unknown };
+    const query = parse(z.strictObject({
+      status: z.enum(PROPERTY_STATUSES).optional(),
+      cursor: z.string().max(512).optional(),
+    }), request.query);
+    const { status, cursor: rawCursor } = query;
     const cursor = decodeCursor(rawCursor);
     const rows = await withUser({ userId: admin.id, role: admin.role }, async (client) =>
       client.query<ListingRow & CursorRow>(
-        `select ${LISTING_FIELDS}, p.created_at as cursor_time, p.id as cursor_id ${LISTING_FROM}
+        `select ${LISTING_FIELDS},
+           to_char(p.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor_time,
+           p.id as cursor_id ${LISTING_FROM}
          where ($1::text is null or p.status = $1) and
            ($2::uuid is null or (p.created_at, p.id) < ($3::timestamptz, $2::uuid))
          order by p.created_at desc, p.id desc limit $4`,
@@ -213,6 +219,20 @@ export async function adminRoutes(app: FastifyInstance) {
       ),
     );
     return { items: rows.rows.slice(0, PAGE_SIZE).map(mapListing), nextCursor: nextCursor(rows.rows) };
+  });
+
+  app.post('/admin/listings/:id/restore', async (request) => {
+    const admin = await requireAdmin(request);
+    const { id } = parse(z.object({ id: z.uuid() }), request.params);
+    const listing = await withUser({ userId: admin.id, role: admin.role }, async (client) => {
+      await client.query('select fn_restore_archived_property($1)', [id]);
+      const result = await client.query<ListingRow>(
+        `select ${LISTING_FIELDS} ${LISTING_FROM} where p.id = $1`, [id],
+      );
+      return result.rows[0];
+    });
+    if (!listing) throw notFound('Listing not found');
+    return { listing: mapListing(listing) };
   });
 
   app.post('/admin/owners/:id/decision', async (request) => {

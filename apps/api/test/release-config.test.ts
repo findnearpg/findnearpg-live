@@ -1,5 +1,4 @@
 import { createRequire } from 'node:module';
-import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -10,18 +9,14 @@ describe('release configuration', () => {
   beforeEach(() => {
     vi.resetModules();
     vi.stubEnv('APP_ENV', 'production');
-    vi.stubEnv('DATABASE_URL', 'postgresql://postgres@db.example.supabase.co:5432/postgres');
-    vi.stubEnv('APP_DATABASE_URL', 'postgresql://findnearpg_app@db.example.supabase.co:5432/postgres');
-    vi.stubEnv('SUPABASE_DB_PASSWORD', 'test-only-owner-password');
-    vi.stubEnv('APP_DATABASE_PASSWORD', 'test-only-runtime-password');
+    vi.stubEnv('DATABASE_URL', 'postgresql://postgres@db.example.test:5432/findnearpg?sslmode=verify-full');
+    vi.stubEnv('APP_DATABASE_URL', 'postgresql://findnearpg_app@db.example.test:5432/findnearpg?sslmode=verify-full');
     vi.stubEnv('DATABASE_SCHEMA', 'findnearpg');
     vi.stubEnv('AUTH_SECRET', randomBytes(32).toString('hex'));
     vi.stubEnv('SMTP_URL', 'smtps://smtp.test');
     vi.stubEnv('MAIL_FROM', 'qa@site.test');
     vi.stubEnv('CORS_ORIGINS', 'https://site.test');
     vi.stubEnv('PUBLIC_API_URL', 'https://api.site.test');
-    vi.stubEnv('UPLOAD_DIR', path.resolve('findnearpg-staging-uploads'));
-    vi.stubEnv('UPLOAD_STORAGE_DURABLE', 'true');
     vi.stubEnv('EAS_BUILD_PROFILE', 'production');
     vi.stubEnv('EXPO_PUBLIC_APP_VARIANT', 'renter');
     vi.stubEnv('EXPO_PUBLIC_ENABLE_PUSH', '0');
@@ -35,6 +30,7 @@ describe('release configuration', () => {
     ['PUBLIC_API_URL', 'http://localhost:4000'],
     ['SMTP_URL', ''],
     ['MAIL_FROM', 'invalid'],
+    ['DATABASE_URL', 'postgresql://postgres@db.example.test:5432/findnearpg?sslmode=disable'],
   ])('rejects unsafe %s before opening a connection', async (key, value) => {
     vi.stubEnv(key, value);
     await expect(import('../src/config.js')).rejects.toThrow();
@@ -78,11 +74,36 @@ describe('release configuration', () => {
     vi.stubEnv('EMAIL_USER', 'sender@example.test');
     vi.stubEnv('EMAIL_PASSWORD', '');
     if (environment === 'local') {
+      vi.stubEnv('DATABASE_URL', process.env.TEST_DATABASE_URL);
+      vi.stubEnv('APP_DATABASE_URL', process.env.TEST_APP_DATABASE_URL);
       const { config } = await import('../src/config.js');
       expect(config.smtpUrl).toBe('');
     } else {
       await expect(import('../src/config.js')).rejects.toThrow('Google SMTP requires both EMAIL_USER and EMAIL_PASSWORD.');
     }
+  });
+
+  it('keeps local diagnostics away from remote databases', async () => {
+    vi.stubEnv('APP_ENV', 'local');
+    await expect(import('../src/config.js')).rejects.toThrow('loopback databases');
+  });
+
+  it('requires an explicit matching target and disables local diagnostics for Supabase previews', async () => {
+    const ref = 'a'.repeat(20);
+    vi.stubEnv('APP_ENV', 'local');
+    vi.stubEnv('LOCAL_SUPABASE_PROJECT_REF', ref);
+    vi.stubEnv('LOCAL_UPLOAD_DIR', '/private/photos');
+    vi.stubEnv('DATABASE_URL', `postgresql://operator@db.${ref}.supabase.co/postgres?sslmode=verify-full`);
+    vi.stubEnv('APP_DATABASE_URL', `postgresql://requests@db.${ref}.supabase.co/postgres?sslmode=verify-full`);
+    vi.stubEnv('E2E_DISPOSABLE', undefined);
+    expect((await import('../src/config.js')).config.localDiagnostics).toBe(false);
+    vi.resetModules();
+    vi.stubEnv('E2E_DISPOSABLE', '1');
+    await expect(import('../src/config.js')).rejects.toThrow('loopback databases');
+    vi.resetModules();
+    vi.stubEnv('E2E_DISPOSABLE', undefined);
+    vi.stubEnv('LOCAL_SUPABASE_PROJECT_REF', 'b'.repeat(20));
+    await expect(import('../src/config.js')).rejects.toThrow('loopback databases');
   });
 
   it('allows explicit HTTPS origins and server-only mail settings', async () => {

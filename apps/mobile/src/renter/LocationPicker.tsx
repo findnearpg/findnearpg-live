@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Keyboard, Modal, Platform, Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { areaNames, cityNames, currentPlace } from './current-place';
+import { cityNames, currentPlace } from './current-place';
+import { googleAreaNames } from './google-places';
 import { isComingSoon, normalizeCity as normalize, popularCities, type City } from './places';
 import { endpoints } from '../api';
 import { ChevronDown, MapPin, Search, X } from '../icons';
@@ -103,13 +104,13 @@ function LocationSheet({ cities, close, onSelect, mode }: Props & { close: () =>
         if (controller.signal.aborted) return;
         const items = data.items.filter(item => !filters.city || normalize(item.city) === normalize(filters.city));
         setResults({ ...data, items });
-        if (!items.length && query.length >= 2 && page === 1 && web && normalize(filters.city) === 'bengaluru') {
+        if (!items.length && query.length >= 3 && page === 1 && web && filters.city) {
           const deadline = setTimeout(() => controller.abort(), 5000);
           try {
-            const names = await areaNames(query, controller.signal);
+            const names = await googleAreaNames(query, filters.city, controller.signal);
             if (!controller.signal.aborted) setAlternatives(names.slice(0, 3));
           } catch {
-            // Manual search remains available if the optional local index fails.
+            // Manual search remains available if Google Places is unavailable.
           } finally {
             clearTimeout(deadline);
           }
@@ -121,10 +122,10 @@ function LocationSheet({ cities, close, onSelect, mode }: Props & { close: () =>
     return () => { clearTimeout(timer); controller.abort(); };
   }, [query, page, retry, choosingCity, filters.city]);
 
-  const select = ({ city, area }: Place) => {
+  const select = ({ city, area }: Place, remember = true) => {
     setFilters({ city, area, cell: undefined, radius: undefined });
     onSelect?.({ city, area });
-    if (city) library.rememberPlace({ city, area });
+    if (remember && city) library.rememberPlace({ city, area });
     close();
   };
 
@@ -243,8 +244,15 @@ function LocationSheet({ cities, close, onSelect, mode }: Props & { close: () =>
           </> : !results ? <AppText accessibilityLiveRegion="polite">Finding localities…</AppText>
             : !results.items.length ? <View style={{ gap: space.sm }}>
               <AppText muted accessibilityLiveRegion="polite">{query ? 'No matching localities with listings. You can still select this area.' : 'No localities have listings yet.'}</AppText>
-              {alternatives.map(area => <Chip key={area} label={area} selected={false}
-                onPress={() => select({ city: filters.city, area })} />)}
+              {web && !query && !!filters.city && <AppText variant="caption" muted>Search an area to see Google Maps suggestions.</AppText>}
+              {!!alternatives.length && <View style={{ gap: space.sm, padding: space.sm,
+                borderWidth: 1, borderColor: colors.border, borderRadius: 12, backgroundColor: colors.surface }}>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  {alternatives.map(area => <Chip key={area} label={area} selected={false}
+                    onPress={() => select({ city: filters.city, area }, false)} />)}
+                </View>
+                {web && <div translate="no" style={{ color: colors.muted, fontSize: 12, lineHeight: '16px' }}>Google Maps</div>}
+              </View>}
             </View>
             : results.items.map(item => <Pressable key={label(item)} accessibilityRole="button" accessibilityLabel={'Search ' + label(item)}
               onPress={() => select(item)} style={{ flexDirection: 'row', alignItems: 'center', gap: 12,
@@ -259,7 +267,6 @@ function LocationSheet({ cities, close, onSelect, mode }: Props & { close: () =>
           {page > 1 && <Button label="Previous locations" variant="secondary" onPress={() => setPage(page - 1)} />}
           {results?.hasMore && <Button label="More locations" variant="secondary" onPress={() => setPage(page + 1)} />}
           </>}
-          {web && <AppText variant="caption" muted>Approximate location data from <a href="https://www.geonames.org/" target="_blank" rel="noreferrer">GeoNames</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>), filtered for India.</AppText>}
         </ScrollView>
       </SafeAreaView>
     </View>

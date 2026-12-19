@@ -56,6 +56,7 @@ function command(mode: 'verify' | 'monitor', exit: number, overrides: NodeJS.Pro
   const result = spawnSync(process.execPath, ['--import', 'tsx', 'scripts/database-security.ts', mode, '--json'], {
     cwd: path.resolve(import.meta.dirname, '..'), encoding: 'utf8', windowsHide: true, timeout: 15000,
     env: {
+      APP_ENV: 'local',
       PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP,
       SECURITY_DATABASE_URL: readerUrl.toString(), SECURITY_RUNTIME_ROLE: runtime,
       SECURITY_EXPECTED_HOST: readerUrl.hostname, SECURITY_EXPECTED_DATABASE: 'findnearpg_test',
@@ -76,8 +77,8 @@ function command(mode: 'verify' | 'monitor', exit: number, overrides: NodeJS.Pro
   expect(record.status).toBe(['pass', 'blocked', 'unavailable'][exit]);
   expect(record.findings.length === 0).toBe(exit === 0);
   if (exit === 0) {
-    expect(record.matched).toMatchObject({ schema: 'findnearpg', tables: 19, policies: 35,
-      routines: 31, definers: 23, triggers: 10 });
+    expect(record.matched).toMatchObject({ schema: 'findnearpg', tables: 19, policies: 34,
+      routines: 32, definers: 24, triggers: 10 });
     expect(record.matched?.profile).toMatch(/^[a-f0-9]{64}$/);
   } else {
     expect(record.matched).toBeUndefined();
@@ -132,6 +133,8 @@ const cases = [
     `revoke temporary on database findnearpg_test from ${runtime}`],
   ['D18', 'routine', 'alter function fn_require_admin() cost 101',
     'alter function fn_require_admin() cost 100'],
+  ['D19', 'routine', 'alter function guard_user_update() reset search_path',
+    'alter function guard_user_update() set search_path=findnearpg,pg_temp'],
 ] as const;
 
 it.each(cases)('%s rejects %s and verifies restoration', async (id, category, change, restore) => {
@@ -201,6 +204,7 @@ it('detects a changed definer body even with the same signature, owner, ACL and 
 });
 
 it('fails closed without printing connection details', () => {
+  expect(command('verify', 2, { APP_ENV: 'production' })).toContain('unavailable');
   expect(command('verify', 2, { SECURITY_DATABASE_URL: 'redaction-marker' })).toContain('unavailable');
   expect(command('monitor', 2, { SECURITY_EXPECTED_DATABASE: 'redaction-marker' })).toContain('unavailable');
 });

@@ -1,5 +1,3 @@
-import { Socket } from 'node:net';
-import tls from 'node:tls';
 import { describe, expect, it, vi } from 'vitest';
 import { sendMail } from '../src/mailer.js';
 import { createSmtpTransport, SMTP_TRANSPORT_OPTIONS } from '../src/smtp-transport.js';
@@ -15,40 +13,15 @@ describe('SMTP transport security', () => {
     });
   });
 
-  it('opens a fresh verified TLS socket by hostname for each Worker send and rejects untrusted peers', async () => {
+  it('uses verified TLS for standard SMTP providers', () => {
     const url = 'smtps://test%40example.test:dummy@smtp.gmail.com:465';
-    const { options } = createSmtpTransport(url, true);
+    const { options } = createSmtpTransport(url);
     expect(options.secure).toBe(true);
     expect(options.auth?.user).toBe('test@example.test');
-    expect(createSmtpTransport(url, false).options.getSocket).toBeUndefined();
-    expect(createSmtpTransport('smtp://mail.example.test:587', true).options.getSocket).toBeUndefined();
-    const connect = vi.spyOn(tls, 'connect');
-    const trusted = new tls.TLSSocket(new Socket());
-    const untrusted = new tls.TLSSocket(new Socket());
-    try {
-      connect.mockReturnValueOnce(trusted).mockReturnValueOnce(untrusted);
-      const ready = vi.fn();
-      options.getSocket!(options, ready);
-      expect(connect).toHaveBeenCalledWith({
-        host: 'smtp.gmail.com', servername: 'smtp.gmail.com', port: 465,
-        rejectUnauthorized: true, minVersion: 'TLSv1.2',
-      });
-      expect(ready).not.toHaveBeenCalled();
-      trusted.authorized = true;
-      trusted.emit('secureConnect');
-      await vi.waitFor(() => expect(ready).toHaveBeenCalledExactlyOnceWith(null, { connection: trusted, secured: true }));
-
-      const rejected = vi.fn();
-      options.getSocket!(options, rejected);
-      untrusted.emit('secureConnect');
-      await vi.waitFor(() => expect(rejected).toHaveBeenCalledExactlyOnceWith(expect.any(Error)));
-      expect(untrusted.destroyed).toBe(true);
-      expect(connect).toHaveBeenCalledTimes(2);
-    } finally {
-      trusted.destroy();
-      untrusted.destroy();
-      connect.mockRestore();
-    }
+    expect(options.requireTLS).toBe(true);
+    expect(options.tls).toEqual({ minVersion: 'TLSv1.2', rejectUnauthorized: true });
+    expect(options.connectionTimeout).toBe(5000);
+    expect(createSmtpTransport('smtp://mail.example.test:587').options.requireTLS).toBe(true);
   });
 
   it('never writes staging codes to the local mail sink when SMTP is absent', async () => {

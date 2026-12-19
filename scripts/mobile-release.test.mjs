@@ -16,7 +16,8 @@ function resolve(name, override = {}) {
   const script = "const config = require('./app.config.js')({config: require('./app.json').expo}); process.stdout.write(JSON.stringify(config))";
   return JSON.parse(execFileSync(process.execPath, ['-e', script], {
     cwd: mobile, encoding: 'utf8', windowsHide: true, stdio: 'pipe',
-    env: { SystemRoot: process.env.SystemRoot, ...settings(name), EAS_BUILD_PROFILE: name, ...override },
+    env: { SystemRoot: process.env.SystemRoot, EXPO_PUBLIC_API_URL: 'https://api.release-qa.invalid',
+      ...settings(name), EAS_BUILD_PROFILE: name, ...override },
   }));
 }
 

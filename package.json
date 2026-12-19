@@ -11,6 +11,7 @@
   },
   "scripts": {
     "dev": "node scripts/serve-web.mjs",
+    "dev:supabase": "node --env-file=.env.supabase.local scripts/serve-web.mjs --supabase",
     "api": "npm --workspace @findnearpg/api run dev",
     "api:start": "npm --workspace @findnearpg/api run start",
     "db:migrate": "npm --workspace @findnearpg/api run db:migrate",

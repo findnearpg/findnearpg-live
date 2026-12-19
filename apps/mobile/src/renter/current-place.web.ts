@@ -7,7 +7,7 @@ function point(value: unknown): value is Point {
 }
 
 // Compare short distances locally. Neither the request for the index nor its URL includes coordinates.
-function nearest(points: Point[], coords: GeolocationCoordinates, limitKm: number) {
+function nearest(points: Point[], coords: { latitude: number; longitude: number }, limitKm: number) {
   const longitudeScale = Math.cos(coords.latitude * Math.PI / 180);
   let closest: string | undefined;
   for (const [name, latitude, longitude] of points) {
@@ -54,7 +54,7 @@ export async function currentPlace(signal: AbortSignal, cities: City[]): Promise
   return placeAt(coords, signal, cities);
 }
 
-export async function placeAt(coords: GeolocationCoordinates, signal: AbortSignal, cities: City[]): Promise<LocationResult> {
+export async function placeAt(coords: { latitude: number; longitude: number; accuracy: number }, signal: AbortSignal, cities: City[]): Promise<LocationResult> {
   const index = await placeIndex(signal);
   const available = new Set([...popularCities.map(normalizeCity), ...cities.map(entry => normalizeCity(entry.city))]);
   const city = nearest(index.cities.filter(([name]) => available.has(normalizeCity(name))), coords, 25) ?? nearest(index.cities, coords, 15);

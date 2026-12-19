@@ -15,7 +15,7 @@ import { requireOwner } from '../auth.js';
 import type { ApiServices } from '../photo-services.js';
 import type { PoolClient } from 'pg';
 import { withUser } from '../db.js';
-import { badRequest, notFound } from '../errors.js';
+import { badRequest, notFound, serviceUnavailable } from '../errors.js';
 import { iso, parse } from '../http.js';
 import {
   BOOKING_FIELDS,
@@ -363,6 +363,9 @@ export async function ownerRoutes(app: FastifyInstance, services: ApiServices) {
 
   app.post('/owner/properties/:id/photos', async (request) => {
     const user = await requireOwner(request);
+    if (!services.photos.configured) {
+      throw serviceUnavailable('Image storage is not configured yet.');
+    }
     const { id } = request.params as { id: string };
 
     await withUser({ userId: user.id, role: user.role }, async (client) => {
@@ -416,6 +419,9 @@ export async function ownerRoutes(app: FastifyInstance, services: ApiServices) {
 
   app.delete('/owner/photos/:photoId', async (request) => {
     const user = await requireOwner(request);
+    if (!services.photos.configured) {
+      throw serviceUnavailable('Image storage is not configured yet.');
+    }
     const { photoId } = request.params as { photoId: string };
     const storagePath = await withUser({ userId: user.id, role: user.role }, async (client) => {
       const {

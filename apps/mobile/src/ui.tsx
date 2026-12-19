@@ -901,6 +901,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 2,
   },
   badge: {
+    maxWidth: '100%',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,

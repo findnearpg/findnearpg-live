@@ -1,7 +1,23 @@
+import { ApiError } from './errors.js';
+
 export interface PhotoStorage {
+  /** False until a separate image-storage provider has been configured. */
+  readonly configured: boolean;
   get(key: string): Promise<Uint8Array | null>;
   put(key: string, value: Uint8Array): Promise<void>;
   delete(key: string): Promise<void>;
+}
+
+export class UnconfiguredPhotoStorage implements PhotoStorage {
+  readonly configured = false;
+
+  private unavailable(): never {
+    throw new ApiError(503, 'Image storage is not configured yet.', 'service_unavailable');
+  }
+
+  async get(_key: string): Promise<Uint8Array | null> { return this.unavailable(); }
+  async put(_key: string, _value: Uint8Array): Promise<void> { return this.unavailable(); }
+  async delete(_key: string): Promise<void> { return this.unavailable(); }
 }
 
 export interface PhotoNormalizer {
